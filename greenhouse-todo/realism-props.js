@@ -70,6 +70,7 @@ const _qFinal = new THREE.Quaternion();
 const _axisY = new THREE.Vector3(0, 1, 0);
 const _axisZ = new THREE.Vector3(0, 0, 1);
 const _axisX = new THREE.Vector3(1, 0, 0);
+const _impactDetail = { propKind: 'ceramic', hitKind: 'kick' };
 
 function randomSource(seed) {
     let state = seed >>> 0;
@@ -2413,13 +2414,15 @@ export function createInteractiveFloorProps(scene, {
         return clamp(pan, -1, 1);
     }
 
-    function emitImpact(prop, speed, now, playerPos, cameraRight) {
+    function emitImpact(prop, speed, now, playerPos, cameraRight, hitKind = 'prop') {
         if (!onImpact || speed < IMPACT_MIN_SPEED) return;
         const ts = Number.isFinite(now) ? now : lastNow;
         if (ts - prop.lastImpactAt < IMPACT_COOLDOWN_MS) return;
         prop.lastImpactAt = ts;
         const pan = computePan(prop, playerPos, cameraRight);
-        onImpact(prop.kind, clamp(speed, 0, 5), pan);
+        _impactDetail.propKind = prop.subtype === 'shard' ? 'shard' : prop.kind;
+        _impactDetail.hitKind = hitKind;
+        onImpact(prop.kind, clamp(speed, 0, 5), pan, _impactDetail);
     }
 
     // Zero-allocation scratch result for computeCrateSupport() inside update().
@@ -2527,7 +2530,7 @@ export function createInteractiveFloorProps(scene, {
                 p.vroll += potSpeed / POT_BODY_ROLL_RADIUS;
             }
 
-            emitImpact(p, potSpeed, now, playerPos, cameraRight);
+            emitImpact(p, potSpeed, now, playerPos, cameraRight, 'topple');
         }
     }
 
@@ -2585,7 +2588,7 @@ export function createInteractiveFloorProps(scene, {
             }
         }
 
-        emitImpact(prop, clampedSpeed, now, playerPos, cameraRight);
+        emitImpact(prop, clampedSpeed, now, playerPos, cameraRight, 'kick');
     }
 
     function pRollBoost(prop, spd) {
@@ -3257,7 +3260,7 @@ export function createInteractiveFloorProps(scene, {
                         prop.y = supportY;
                         const downSpeed = -prop.vy;
                         if (downSpeed > 0.35) {
-                            emitImpact(prop, downSpeed * 0.85, lastNow, playerPos, cameraRight);
+                            emitImpact(prop, downSpeed * 0.85, lastNow, playerPos, cameraRight, downSpeed >= 0.9 ? 'drop' : 'floor');
                         }
                         if (downSpeed * prop.restitution > 0.14) {
                             prop.vy = downSpeed * prop.restitution;
@@ -3321,7 +3324,7 @@ export function createInteractiveFloorProps(scene, {
                         prop.y = 0;
                         const downSpeed = -prop.vy;
                         if (downSpeed > 0.35) {
-                            emitImpact(prop, downSpeed * 0.75, lastNow, playerPos, cameraRight);
+                            emitImpact(prop, downSpeed * 0.75, lastNow, playerPos, cameraRight, 'floor');
                         }
                         if (downSpeed * prop.restitution > 0.14) {
                             prop.vy = downSpeed * prop.restitution;
@@ -3346,7 +3349,7 @@ export function createInteractiveFloorProps(scene, {
                             prop.tiltAngle = HALF_PI;
                             const slamSpeed = Math.abs(prop.vtilt) * 0.22;
                             if (slamSpeed > 0.2) {
-                                emitImpact(prop, slamSpeed, lastNow, playerPos, cameraRight);
+                                emitImpact(prop, slamSpeed, lastNow, playerPos, cameraRight, 'floor');
                             }
                             if (prop.vtilt > 1.4) {
                                 prop.vtilt = -prop.vtilt * (isCan ? 0.18 : 0.20);
@@ -3478,7 +3481,7 @@ export function createInteractiveFloorProps(scene, {
                 }
             }
             if (wallImpact > IMPACT_MIN_SPEED) {
-                emitImpact(prop, wallImpact, lastNow, playerPos, cameraRight);
+                emitImpact(prop, wallImpact, lastNow, playerPos, cameraRight, 'wall');
             }
 
             // 4. Bench collisions (full footprints for tall crates; legs only for low floor props)
@@ -3486,7 +3489,7 @@ export function createInteractiveFloorProps(scene, {
                 ? collideWithBenchFootprints(prop, benches)
                 : collideWithBenchLegs(prop, benches);
             if (benchImpact > IMPACT_MIN_SPEED) {
-                emitImpact(prop, benchImpact, lastNow, playerPos, cameraRight);
+                emitImpact(prop, benchImpact, lastNow, playerPos, cameraRight, 'bench');
             }
         }
 
@@ -3573,9 +3576,11 @@ export function createInteractiveFloorProps(scene, {
                         let louder = a;
                         if (a.kind === 'metal') louder = a;
                         else if (b.kind === 'metal') louder = b;
+                        else if (a.kind === 'ceramic' && a.subtype !== 'shard') louder = a;
+                        else if (b.kind === 'ceramic' && b.subtype !== 'shard') louder = b;
                         else if (a.kind === 'ceramic') louder = a;
                         else if (b.kind === 'ceramic') louder = b;
-                        emitImpact(louder, impactSpeed, lastNow, playerPos, cameraRight);
+                        emitImpact(louder, impactSpeed, lastNow, playerPos, cameraRight, 'prop');
                     }
                 }
             }

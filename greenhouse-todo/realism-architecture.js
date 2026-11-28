@@ -118,12 +118,14 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
         uWetness: weatherUniforms?.uWetness ?? { value: 0.03 },
         uCondensation: weatherUniforms?.uCondensation ?? weatherUniforms?.uWetness ?? { value: 0.03 },
         uWindDir: weatherUniforms?.uWindDir ?? { value: new THREE.Vector2(0.18, 0.08) },
+        uSunClarity: weatherUniforms?.uSunClarity ?? { value: 0.7 },
+        uCloudCover: weatherUniforms?.uCloudCover ?? { value: 0.3 },
         uIsRoof: { value: roof ? 1.0 : 0.0 },
     };
 
     const mat = new THREE.MeshStandardMaterial({
         color: roof ? 0xd2dfd4 : 0xe2e9df, metalness: 1,
-        roughness: roof ? 0.19 : 0.11, envMapIntensity: 0.78,
+        roughness: roof ? 0.20 : 0.13, envMapIntensity: 0.58,
         transparent: true, depthWrite: false, side: THREE.FrontSide,
     });
     mat.name = roof ? 'Weathered roof glazing' : 'Thin horticultural glazing';
@@ -134,6 +136,8 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
         shader.uniforms.uWetness = uniforms.uWetness;
         shader.uniforms.uCondensation = uniforms.uCondensation;
         shader.uniforms.uWindDir = uniforms.uWindDir;
+        shader.uniforms.uSunClarity = uniforms.uSunClarity;
+        shader.uniforms.uCloudCover = uniforms.uCloudCover;
         shader.uniforms.uIsRoof = uniforms.uIsRoof;
 
         shader.vertexShader = shader.vertexShader
@@ -156,6 +160,8 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
                 uniform float uWetness;
                 uniform float uCondensation;
                 uniform vec2 uWindDir;
+                uniform float uSunClarity;
+                uniform float uCloudCover;
                 uniform float uIsRoof;
                 varying vec3 vGhWorldPos;
                 varying vec3 vGhWorldNormal;
@@ -297,7 +303,11 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
 
                 // Sliding rivulets wipe crisp glossy paths through misty condensation.
                 ghCondensation *= (1.0 - ghTrailClear * 0.85);
-                roughnessFactor = clamp(roughnessFactor + ghCondensation * 0.36, 0.04, 0.60);
+                // Soften diffuse sky/woodland glazing sheen under overcast, fog, rain, or snow
+                // (~0.13-0.21 walls, ~0.20-0.26 roof) while keeping rain beads & wiped streaks crisp.
+                float ghOvercast = clamp(max(1.0 - clamp(uSunClarity, 0.0, 1.0), clamp(uCloudCover, 0.0, 1.0) * 0.85), 0.0, 1.0);
+                float ghOvercastRough = mix(0.08, 0.06, uIsRoof) * ghOvercast;
+                roughnessFactor = clamp(roughnessFactor + ghOvercastRough + ghCondensation * 0.36, 0.04, 0.62);
                 roughnessFactor = mix(roughnessFactor, 0.04, clamp(ghDropMask + ghTrailClear * 0.50, 0.0, 1.0));
             `)
             .replace('#include <normal_fragment_maps>', /* glsl */ `
@@ -313,12 +323,18 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
                 float fresnel = 0.04 + 0.96 * pow(1.0 - cosView, 5.0);
                 float humidVeil = ghCondensation * mix(0.105, 0.078, uIsRoof) + ghDropMask * 0.042;
                 diffuseColor.a = clamp(fresnel + mix(0.012, 0.025, uIsRoof) + humidVeil, 0.0, 0.76);
+            `)
+            .replace('#include <lights_fragment_end>', /* glsl */ `
+                #include <lights_fragment_end>
+                // Restrain indirect sky/woodland IBL sheen under overcast skies (~0.58 -> ~0.42)
+                // without dimming direct warm interior Edison lamp reflections.
+                reflectedLight.indirectSpecular *= mix(1.0, 0.72, ghOvercast);
             `);
     };
     mat.customProgramCacheKey = () => 'thin-glazing-v3';
     mat.userData.dayTint = mat.color.clone();
     mat.userData.dayRoughness = mat.roughness;
-    mat.userData.nightRoughness = mat.roughness;
+    mat.userData.nightRoughness = roof ? 0.19 : 0.12;
     return mat;
 }
 

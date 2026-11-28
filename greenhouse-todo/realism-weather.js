@@ -1142,6 +1142,25 @@ function deriveRainPuddleWetness(rain) {
     return rain >= VISIBILITY_THRESHOLD ? THREE.MathUtils.clamp(0.35 + rain * 0.65, 0, 1) : 0.0;
 }
 
+/** Direct-sun optical clarity [0..1] derived from cloud cover, fog, rain, and snow:
+ * clear -> 1.0, partly -> ~0.62, overcast -> ~0.12, fog/rain/storm/snow -> 0.0-0.08. */
+export function computeSunClarity(wx) {
+    if (!wx || typeof wx !== 'object') return 0.62;
+    const cloudFrac = THREE.MathUtils.clamp((wx.cloudCover ?? 42) / 100, 0, 1);
+    const fog = THREE.MathUtils.clamp(wx.fogDensity ?? 0.28, 0, 1);
+    const rain = THREE.MathUtils.clamp(wx.rainIntensity ?? 0, 0, 1);
+    const snow = THREE.MathUtils.clamp(wx.snowIntensity ?? 0, 0, 1);
+
+    const cloudTrans = THREE.MathUtils.clamp(1.0 - Math.max(0, cloudFrac - 0.08) / 0.92 * 0.88, 0.08, 1.0);
+    const fogTrans = THREE.MathUtils.clamp(1.0 - Math.max(0, fog - 0.22) / 0.78 * 0.96, 0.04, 1.0);
+    const precipTrans = THREE.MathUtils.clamp(1.0 - rain * 0.92 - snow * 0.88, 0.0, 1.0);
+
+    const raw = cloudTrans * fogTrans * precipTrans;
+    if (raw >= 0.96) return 1.0;
+    if (raw < 0.015) return 0.0;
+    return THREE.MathUtils.clamp(raw, 0, 1);
+}
+
 function lerpScalar(cur, target, alpha) {
     const next = cur + (target - cur) * alpha;
     return Math.abs(target - next) < 0.001 ? target : next;
@@ -1164,6 +1183,8 @@ export function createGreenhouseWeather(scene, options = {}) {
         uWetness: { value: deriveRainWetness(cur.rainIntensity) },
         uCondensation: { value: cur.condensation },
         uPuddleWetness: { value: cur.puddleWetness },
+        uCloudCover: { value: THREE.MathUtils.clamp(cur.cloudCover / 100, 0, 1) },
+        uSunClarity: { value: computeSunClarity(cur) },
         uWindDir: { value: new THREE.Vector2(cur.windDirX, cur.windDirZ) },
     };
 
@@ -1213,6 +1234,8 @@ export function createGreenhouseWeather(scene, options = {}) {
         uniforms.uSnowIntensity.value = cur.snowIntensity;
         uniforms.uCondensation.value = cur.condensation;
         uniforms.uPuddleWetness.value = cur.puddleWetness;
+        uniforms.uCloudCover.value = THREE.MathUtils.clamp(cur.cloudCover / 100, 0, 1);
+        uniforms.uSunClarity.value = computeSunClarity(cur);
         uniforms.uWetness.value = THREE.MathUtils.clamp(
             Math.max(cur.rainIntensity, cur.puddleWetness * 0.92, cur.condensation * 0.65),
             0,
@@ -1534,6 +1557,8 @@ export function createGreenhouseWeather(scene, options = {}) {
             snowIntensity: cur.snowIntensity,
             condensation: cur.condensation,
             puddleWetness: cur.puddleWetness,
+            cloudCover: cur.cloudCover,
+            sunClarity: uniforms.uSunClarity.value,
             wetness: uniforms.uWetness.value,
             lightningFlash,
             prefersReducedMotion,

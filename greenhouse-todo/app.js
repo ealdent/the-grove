@@ -20,11 +20,11 @@ import { PlantBatches } from './plant-batches.js';
 import { FrameProfiler } from './frame-profiler.js';
 import { warmRenderer } from './warm-renderer.js';
 import { createWoodlandGroundGeometry, getWoodlandGroundHeight } from './realism-terrain.js';
-import { createForestAtmosphere, attenuateWoodlandRadiance, fitForestShadow } from './forest-atmosphere.js';
+import { createForestAtmosphere, attenuateWoodlandRadiance, softClampWoodlandHotspots, fitForestShadow } from './forest-atmosphere.js';
 import { createWoodlandUnderstory } from './realism-understory.js';
 import { createFlowerPrototype } from './realism-flowers.js';
 import { createGreenhouseAtmosphere } from './realism-atmosphere.js';
-import { createGreenhouseWeather } from './realism-weather.js';
+import { createGreenhouseWeather, computeSunClarity } from './realism-weather.js';
 import { createLocalWeatherController, getWeatherPreset, DEFAULT_BENCHMARK_WEATHER } from './local-weather.js';
 import { createInteractiveFloorProps } from './realism-props.js';
 import {
@@ -531,10 +531,11 @@ function setupLighting() {
     moonLight.visible = false;
     scene.add(moonLight);
 
-    skyFill = new THREE.HemisphereLight(0xb6dbff, 0x4a3a2a, 0);
+    skyFill = new THREE.HemisphereLight(0xb6dbff, 0x5c4935, 0);
     scene.add(skyFill);
 
-    // Warm interior fill — mimics light bouncing off the wood and floor
+    // Warm night lamp bounce — active only at dusk/night with lit lamps so no
+    // floating daytime point light reflects as phantom orbs on the glass walls.
     warmFill = new THREE.PointLight(0xffd9a0, 0, 30, 1.6);
     warmFill.position.set(0, 3.5, -20);
     scene.add(warmFill);
@@ -791,19 +792,22 @@ function applyWeatherLighting(wx, lightning = 0, force = false) {
 
     const dayness = currentDayness;
     const nightness = 1 - dayness;
+    const clarity = computeSunClarity(wx);
 
     if (sunLight) {
         const cloudScale = cloudFrac <= 0.42
             ? THREE.MathUtils.lerp(1.14, 1.0, cloudFrac / 0.42)
-            : THREE.MathUtils.lerp(1.0, 0.64, (cloudFrac - 0.42) / 0.58);
-        const precipDim = 1.0 - rainAmt * 0.42 - snowAmt * 0.12;
-        const fogDim = 1.0 - Math.max(0, wxFog - 0.55) * 0.22;
+            : THREE.MathUtils.lerp(1.0, 0.22, (cloudFrac - 0.42) / 0.58);
+        const precipDim = Math.max(0.55, 1.0 - rainAmt * 0.42 - snowAmt * 0.28);
+        const fogDim = 1.0 - Math.max(0, wxFog - 0.35) * 0.42;
         sunLight.intensity = baseLighting.sunIntensity * cloudScale * precipDim * fogDim;
     }
 
     if (skyFill) {
-        const overcastLift = (snowAmt * 0.08 + Math.max(0, cloudFrac - 0.5) * 0.04) * dayness;
-        const stormDim = rainAmt * 0.05 * dayness;
+        const overcastAmt = Math.max(0, cloudFrac - 0.42) / 0.58;
+        const fogLift = Math.max(0, wxFog - 0.45) * 0.14;
+        const overcastLift = (overcastAmt * 0.20 + snowAmt * 0.16 + fogLift) * dayness;
+        const stormDim = rainAmt * 0.12 * dayness;
         const flashLift = flash * (0.55 + 0.45 * nightness);
         skyFill.intensity = Math.max(0.08, baseLighting.skyFillIntensity + overcastLift - stormDim + flashLift);
         skyFill.color.copy(baseLighting.skyFillColor);
@@ -833,7 +837,9 @@ function applyWeatherLighting(wx, lightning = 0, force = false) {
         if (flash > 0.002) {
             scene.fog.color.lerp(_wxLightningColor, flash * (0.15 + 0.15 * nightness));
         }
-        forestAtmosphere?.update(scene.fog.color, dayness, nightness, sunDir);
+        forestAtmosphere?.update(scene.fog.color, dayness, nightness, sunDir, clarity);
+    } else {
+        forestAtmosphere?.update(baseLighting.fogColor, dayness, nightness, sunDir, clarity);
     }
 }
 
@@ -1300,7 +1306,7 @@ function init() {
         potRimGeometry: sharedGeometry('pot-rim', createPatinaPotRimGeometry),
         persist: !benchmarkMode,
         bounds: { minX: -7.75, maxX: 7.75, minZ: -44.75, maxZ: 4.75 },
-        onImpact: (kind, speed, pan) => greenhouseAudio.playPropImpact(kind, speed, pan),
+        onImpact: (kind, speed, pan, detail) => greenhouseAudio.playPropImpact(kind, speed, pan, detail),
         onSettled: () => invalidateShadows(false)
     });
 
@@ -1415,6 +1421,7 @@ function loadWoodlandEnvironment() {
             clearTimeout(timer);
             texture.mapping = THREE.EquirectangularReflectionMapping;
             attenuateWoodlandRadiance(texture);
+            softClampWoodlandHotspots(texture);
             woodlandEnvRT = pmremGen.fromEquirectangular(texture);
             texture.dispose(); // PMREM owns its result; no visible panorama retains the source.
             updateSunAndLighting();
@@ -1840,23 +1847,33 @@ function buildGreenhouse() {
     const glassWallY = baseHeight - glassSink + glassWallH / 2;
     const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.008, glassWallH, totalLength), glassMat);
     leftWall.position.set(-8, glassWallY, zCenter);
+    leftWall.castShadow = false;
+    leftWall.receiveShadow = true;
     ghGroup.add(leftWall);
 
     const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.008, glassWallH, totalLength), glassMat);
     rightWall.position.set(8, glassWallY, zCenter);
+    rightWall.castShadow = false;
+    rightWall.receiveShadow = true;
     ghGroup.add(rightWall);
 
     const frontWall = new THREE.Mesh(new THREE.BoxGeometry(totalWidth, glassWallH, 0.008), glassMat);
     frontWall.position.set(0, glassWallY, -45);
+    frontWall.castShadow = false;
+    frontWall.receiveShadow = true;
     ghGroup.add(frontWall);
 
     // Back Wall Glass (also with a gap for the door)
     const backWallLeft = new THREE.Mesh(new THREE.BoxGeometry(backBaseLeftWidth, glassWallH, 0.008), glassMat);
     backWallLeft.position.set(-doorWidth / 2 - backBaseLeftWidth / 2, glassWallY, 5);
+    backWallLeft.castShadow = false;
+    backWallLeft.receiveShadow = true;
     ghGroup.add(backWallLeft);
 
     const backWallRight = new THREE.Mesh(new THREE.BoxGeometry(backBaseLeftWidth, glassWallH, 0.008), glassMat);
     backWallRight.position.set(doorWidth / 2 + backBaseLeftWidth / 2, glassWallY, 5);
+    backWallRight.castShadow = false;
+    backWallRight.receiveShadow = true;
     ghGroup.add(backWallRight);
 
     // Top glass above the door — offset 16 cm behind the wall plane so its side
@@ -1870,6 +1887,8 @@ function buildGreenhouse() {
             glassMat
         );
         topGlass.position.set(0, (doorHeight + 0.06 + wallTopY) / 2, 5.16);
+        topGlass.castShadow = false;
+        topGlass.receiveShadow = true;
         ghGroup.add(topGlass);
     }
 
@@ -1879,11 +1898,15 @@ function buildGreenhouse() {
     const leftRoof = new THREE.Mesh(roofGeomBox, roofGlassMat);
     leftRoof.position.set(-halfWidth / 2, (wallTopY + ridgeY) / 2, zCenter);
     leftRoof.rotation.z = slopeAngle;
+    leftRoof.castShadow = false;
+    leftRoof.receiveShadow = true;
     ghGroup.add(leftRoof);
 
     const rightRoof = new THREE.Mesh(roofGeomBox, roofGlassMat);
     rightRoof.position.set(halfWidth / 2, (wallTopY + ridgeY) / 2, zCenter);
     rightRoof.rotation.z = -slopeAngle;
+    rightRoof.castShadow = false;
+    rightRoof.receiveShadow = true;
     ghGroup.add(rightRoof);
 
     // Triangular gable ends (front and back) — glass panes filling the gable
@@ -1897,10 +1920,14 @@ function buildGreenhouse() {
     const frontGable = new THREE.Mesh(gableGeom, glassMat);
     frontGable.position.set(0, wallTopY, -45);
     frontGable.rotation.y = Math.PI; // face inward
+    frontGable.castShadow = false;
+    frontGable.receiveShadow = true;
     ghGroup.add(frontGable);
 
     const backGable = new THREE.Mesh(gableGeom, glassMat);
     backGable.position.set(0, wallTopY, 5);
+    backGable.castShadow = false;
+    backGable.receiveShadow = true;
     ghGroup.add(backGable);
 
     // ---- Verdigris copper mullions (vertical bars dividing each glass wall into panes) ----
@@ -2000,6 +2027,8 @@ function buildGreenhouse() {
     // header so neither edge touches another surface exactly.
     const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(doorWidth - 0.2, doorHeight - 0.08, 0.1), glassMat);
     doorGlass.position.set(0, -0.02, 0);
+    doorGlass.castShadow = false;
+    doorGlass.receiveShadow = true;
     doorGroup.add(doorGlass);
 
     // Door handle
@@ -2241,8 +2270,9 @@ function buildGreenhouse() {
     });
 
     // Selectively set shadow casting/receiving:
-    // - Skip detail & noShadow meshes (mullions, slats, bulbs) and transparent glass —
-    //   they don't produce useful shadows, and static noShadow bars merge cleanly below.
+    // - Skip detail & noShadow meshes (mullions, slats, bulbs) for shadows;
+    //   transparent glazing never casts shadows (0 extra shadow-map draws) but
+    //   always receives shadows so trees and rafters block phantom sun glare.
     // - Opaque structural meshes still cast and receive shadows.
     ghGroup.traverse(obj => {
         if (!obj.isMesh) return;
@@ -2252,7 +2282,7 @@ function buildGreenhouse() {
         if (obj.material === woodMat || obj.material === rafterMat) timberUV(obj.geometry);
         if (obj.material === glazingFrameMat) metalUV(obj.geometry);
         obj.castShadow = !noShadow && !isGlass;
-        obj.receiveShadow = !noShadow;
+        obj.receiveShadow = isGlass || !noShadow;
     });
 
     mergeStaticArchitecture(ghGroup);
@@ -2393,8 +2423,9 @@ function updateLamps(now, delta) {
 
     const lvl = lampState.level;
     // Indirect lamp bounce follows the filament, including snapped debug clocks.
-    // Updating it only on the solar tick left it stale for up to two minutes.
-    warmFill.intensity = 0.6 * currentDayness + 2.4 * (1 - currentDayness) * lvl;
+    // Zero during full daytime / when lamps are off so no invisible floating
+    // point light reflects as phantom orbs on the left and right glass walls.
+    warmFill.intensity = 2.4 * (1 - currentDayness) * lvl;
     const lit = lvl > 0.004;
     const wasLit = !!lampState._wasLit;
     lampState._wasLit = lit;
@@ -3250,7 +3281,9 @@ function updateSunAndLighting() {
     baseLighting.skyFillColor.setHex(0xb6dbff).lerp(_skyNightTint, nightness);
     skyFill.intensity = baseLighting.skyFillIntensity;
     skyFill.color.copy(baseLighting.skyFillColor);
-    skyFill.groundColor.setHex(0x4a3a2a).lerp(new THREE.Color(0x554431), nightness);
+    // Warm daytime wood/floor bounce lives in skyFill.groundColor so the
+    // hemisphere light lifts interior timber with zero pinpoint glass orbs.
+    skyFill.groundColor.setHex(0x5c4935).lerp(new THREE.Color(0x554431), nightness);
     // updateLamps() keeps the warm interior bounce in step with the filament.
 
 

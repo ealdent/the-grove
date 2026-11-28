@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import {
     createGreenhouseWeather,
+    computeSunClarity,
     evaluateRainStreakWorldBounds,
     evaluateSnowFlakeWorldPos,
     greenhouseRoofY,
@@ -81,6 +82,8 @@ test('createGreenhouseWeather starts dry (0 visible draws), exposes all shared u
         weather.uniforms.uWetness &&
         weather.uniforms.uCondensation &&
         weather.uniforms.uPuddleWetness &&
+        weather.uniforms.uCloudCover &&
+        weather.uniforms.uSunClarity &&
         weather.uniforms.uWindDir
     );
     // Dry by default so weather isn't nonstop rain until local weather/preset enables it.
@@ -410,17 +413,69 @@ test('createThinGlazing preserves backwards compatibility and compiles world-spa
         assert.ok(mockShader.fragmentShader.includes('ghGlassRivuletLayer'));
         assert.ok(mockShader.fragmentShader.includes('ghCondensation'));
         assert.ok(mockShader.fragmentShader.includes('uCondensation'));
-        assert.ok(mockShader.uniforms.uTime && mockShader.uniforms.uRainIntensity && mockShader.uniforms.uWetness && mockShader.uniforms.uCondensation);
+        assert.ok(mockShader.fragmentShader.includes('uSunClarity'));
+        assert.ok(mockShader.fragmentShader.includes('ghOvercast'));
+        assert.ok(mockShader.fragmentShader.includes('reflectedLight.indirectSpecular'));
+        assert.ok(mat.envMapIntensity <= 0.60, `${label}: envMapIntensity should stay physically restrained, got ${mat.envMapIntensity}`);
+        assert.ok(
+            mockShader.uniforms.uTime &&
+            mockShader.uniforms.uRainIntensity &&
+            mockShader.uniforms.uWetness &&
+            mockShader.uniforms.uCondensation &&
+            mockShader.uniforms.uSunClarity &&
+            mockShader.uniforms.uCloudCover
+        );
         assert.equal(mockShader.uniforms.uIsRoof?.value, isRoof ? 1 : 0);
         if (shared) {
             assert.equal(mockShader.uniforms.uTime, weather.uniforms.uTime);
             assert.equal(mockShader.uniforms.uRainIntensity, weather.uniforms.uRainIntensity);
             assert.equal(mockShader.uniforms.uWetness, weather.uniforms.uWetness);
             assert.equal(mockShader.uniforms.uCondensation, weather.uniforms.uCondensation);
+            assert.equal(mockShader.uniforms.uSunClarity, weather.uniforms.uSunClarity);
+            assert.equal(mockShader.uniforms.uCloudCover, weather.uniforms.uCloudCover);
             assert.equal(mockShader.uniforms.uWindDir, weather.uniforms.uWindDir);
         }
         mat.dispose();
     }
+
+    weather.dispose();
+});
+
+test('uSunClarity and uCloudCover synchronize cleanly across clear, partly, overcast, fog, rain, storm, and snow presets', () => {
+    const scene = new THREE.Scene();
+    const weather = createGreenhouseWeather(scene);
+
+    weather.setWeatherState(getWeatherPreset('clear'), { immediate: true });
+    assert.equal(weather.uniforms.uSunClarity.value, 1.0);
+    assert.ok(weather.uniforms.uCloudCover.value < 0.15);
+
+    weather.setWeatherState(getWeatherPreset('partly'), { immediate: true });
+    assert.ok(weather.uniforms.uSunClarity.value >= 0.55 && weather.uniforms.uSunClarity.value <= 0.70,
+        `expected partly clarity near 0.62, got ${weather.uniforms.uSunClarity.value}`);
+
+    weather.setWeatherState(getWeatherPreset('overcast'), { immediate: true });
+    assert.ok(weather.uniforms.uSunClarity.value >= 0.05 && weather.uniforms.uSunClarity.value <= 0.16,
+        `expected overcast clarity near 0.12, got ${weather.uniforms.uSunClarity.value}`);
+    assert.ok(weather.uniforms.uCloudCover.value >= 0.9);
+
+    for (const kind of ['fog', 'drizzle', 'rain', 'storm', 'snow']) {
+        const preset = getWeatherPreset(kind);
+        weather.setWeatherState(preset, { immediate: true });
+        assert.ok(
+            weather.uniforms.uSunClarity.value >= 0 && weather.uniforms.uSunClarity.value <= 0.08,
+            `${kind}: expected clarity in [0, 0.08], got ${weather.uniforms.uSunClarity.value}`
+        );
+        assert.equal(weather.uniforms.uSunClarity.value, computeSunClarity(preset));
+    }
+
+    // Smooth lerp from fog -> clear advances uSunClarity monotonically without snapping.
+    weather.setWeatherState(getWeatherPreset('fog'), { immediate: true });
+    weather.setWeatherState(getWeatherPreset('clear'), { immediate: false });
+    weather.update({ dt: 0.25, dayness: 1 });
+    const midClarity = weather.uniforms.uSunClarity.value;
+    assert.ok(midClarity > 0.02 && midClarity < 0.9, `expected smooth clarity ramp, got ${midClarity}`);
+    for (let i = 0; i < 24; i++) weather.update({ dt: 0.25, dayness: 1 });
+    assert.equal(weather.uniforms.uSunClarity.value, 1.0);
 
     weather.dispose();
 });

@@ -5,7 +5,9 @@ import vm from 'node:vm';
 import * as THREE from 'three';
 import { FrameProfiler } from '../frame-profiler.js';
 import { PlantBatches } from '../plant-batches.js';
-import { attenuateWoodlandRadiance } from '../forest-atmosphere.js';
+import { attenuateWoodlandRadiance, softClampWoodlandHotspots } from '../forest-atmosphere.js';
+import { computeSunClarity } from '../realism-weather.js';
+import { getWeatherPreset } from '../local-weather.js';
 
 // Run the actual app helpers without starting its DOM, audio or WebGL renderer.
 const app = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
@@ -17,13 +19,25 @@ function appFunction(name) {
 
 test('forest lighting HDR accepts a 48-second download and retains bounded failure cleanup', async () => {
     function fixture() {
-        let callback, timeout, deadline, now = 0, sunUpdates = 0;
+        let callback, timeout, deadline, now = 0, sunUpdates = 0, envProcessedMaxLum = null;
         const context = vm.createContext({
-            URL, THREE, attenuateWoodlandRadiance,
+            URL, THREE, attenuateWoodlandRadiance, softClampWoodlandHotspots,
             setTimeout(fn, ms) { timeout = fn; deadline = now + ms; return 1; },
             clearTimeout() { timeout = null; },
             RGBELoader: class { load(url, loaded) { callback = loaded; } },
-            pmremGen: { fromEquirectangular: () => ({ texture: {} }) },
+            pmremGen: {
+                fromEquirectangular(tex) {
+                    const data = tex?.image?.data;
+                    if (data) {
+                        let peak = 0;
+                        for (let i = 0; i < data.length; i += 4) {
+                            peak = Math.max(peak, 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]);
+                        }
+                        envProcessedMaxLum = peak;
+                    }
+                    return { texture: {} };
+                }
+            },
             scene: { getObjectByName: () => null },
             updateSunAndLighting() { sunUpdates++; },
         });
@@ -34,15 +48,24 @@ test('forest lighting HDR accepts a 48-second download and retains bounded failu
             advance(ms) { now += ms; if (timeout && now >= deadline) timeout(); },
             deliver(texture) { callback(texture); },
             updates: () => sunUpdates,
+            maxLum: () => envProcessedMaxLum,
         };
     }
     const slow = fixture(), successful = slow.load();
     slow.advance(48000);
-    const texture = { disposed: false, dispose() { this.disposed = true; } };
+    const spikeData = new Float32Array([0.8, 1.0, 0.5, 1.0, 35.58, 35.58, 35.58, 1.0]);
+    const texture = {
+        type: THREE.FloatType,
+        image: { data: spikeData },
+        disposed: false,
+        dispose() { this.disposed = true; },
+    };
     slow.deliver(texture);
     assert.equal((await successful).failed.length, 0, '5 Mbps downloads must not be discarded at 30 seconds');
     assert.equal(texture.disposed, true, 'lighting-only source is released after PMREM');
     assert.equal(slow.updates(), 1);
+    assert.ok(slow.maxLum() !== null && slow.maxLum() <= 3.21,
+        `woodland HDR solar hotspot must be soft-clamped before PMREM, got ${slow.maxLum()}`);
 
     const stalled = fixture(), failed = stalled.load();
     stalled.advance(120001);
@@ -121,7 +144,7 @@ function lightingFixture() {
     return context;
 }
 
-test('interior lamp bounce follows warmup and snapped night clocks immediately', () => {
+test('interior lamp bounce follows warmup and snapped night clocks immediately without daytime glass orbs', () => {
     const context = vm.createContext({
         THREE, lampState: { on: false, level: 0 }, currentDayness: 0,
         warmFill: new THREE.PointLight(), LAMP_WARMUP: 4, LAMP_COOLDOWN: 2,
@@ -137,9 +160,22 @@ test('interior lamp bounce follows warmup and snapped night clocks immediately',
     context.lampState.level = 1;
     context.updateLamps(2000, 0);
     assert.equal(context.warmFill.intensity, 2.4);
+    // Full daytime must suppress the mid-air warmFill point light completely
+    // (both with lamps off and during snapped daylight transitions) so it never
+    // creates phantom twin glare orbs on the left and right glass walls.
     context.currentDayness = 1;
     context.updateLamps(2000, 0);
-    assert.equal(context.warmFill.intensity, .6);
+    assert.equal(context.warmFill.intensity, 0);
+    context.lampState.on = false;
+    context.lampState.level = 0;
+    context.updateLamps(4000, 0);
+    assert.equal(context.warmFill.intensity, 0);
+    // Snapping back to night with lit lamps restores full warm lamp bounce.
+    context.currentDayness = 0;
+    context.lampState.on = true;
+    context.lampState.level = 1;
+    context.updateLamps(4000, 0);
+    assert.equal(context.warmFill.intensity, 2.4);
 });
 
 test('walking assigns the nearest pair to shadow casters without duplicate slots or flag changes', () => {
@@ -352,5 +388,78 @@ test('index.html declares <script type="importmap"> before every modulepreload l
             importMapPos < match.index,
             `importmap (pos ${importMapPos}) must appear before ${match[0]} (pos ${match.index})`
         );
+    }
+});
+
+test('app.js enables receiveShadow on all greenhouse glass panes and suppresses phantom overcast glare', () => {
+    for (const pane of [
+        'leftWall', 'rightWall', 'frontWall', 'backWallLeft', 'backWallRight',
+        'topGlass', 'leftRoof', 'rightRoof', 'frontGable', 'backGable', 'doorGlass',
+    ]) {
+        assert.ok(
+            app.includes(`${pane}.receiveShadow = true;`),
+            `expected ${pane}.receiveShadow = true in app.js`
+        );
+        assert.ok(
+            app.includes(`${pane}.castShadow = false;`),
+            `expected ${pane}.castShadow = false in app.js (0 extra shadow draws)`
+        );
+    }
+    assert.ok(
+        app.includes('attenuateWoodlandRadiance(texture);') && app.includes('softClampWoodlandHotspots(texture);'),
+        'loadWoodlandEnvironment must soft-clamp HDR solar spikes after attenuation'
+    );
+
+    // Run actual applyWeatherLighting helper across clear, overcast, fog, rain, storm, and snow.
+    const sunLight = new THREE.DirectionalLight(0xfff0d6, 1.65);
+    const skyFill = new THREE.HemisphereLight(0xb6dbff, 0x4a3a2a, 0.25);
+    const fog = new THREE.FogExp2(0x667568, 0.02);
+    const skyCalls = [];
+    const context = vm.createContext({
+        THREE,
+        computeSunClarity,
+        sunLight,
+        skyFill,
+        scene: { fog },
+        currentDayness: 1,
+        sunDir: new THREE.Vector3(0.4, 0.6, -0.7).normalize(),
+        baseLighting: {
+            sunIntensity: 1.65,
+            skyFillIntensity: 0.25,
+            skyFillColor: new THREE.Color(0xb6dbff),
+            fogDensity: 0.02,
+            fogColor: new THREE.Color(0x667568),
+        },
+        _lastLightingWx: { cloudFrac: NaN, rainAmt: NaN, snowAmt: NaN, wxFog: NaN, flash: NaN },
+        _wxSnowSkyTint: new THREE.Color(0xd2e0ec),
+        _wxStormSkyTint: new THREE.Color(0x6b7c8a),
+        _wxLightningColor: new THREE.Color(0xd8e8ff),
+        _wxStormFog: new THREE.Color(0x3b4852),
+        _wxSnowFog: new THREE.Color(0x8899a6),
+        _wxOvercastFog: new THREE.Color(0x5e696d),
+        forestAtmosphere: {
+            update(fogColor, dayness, nightness, sunDirection, clarity) {
+                skyCalls.push({ fogColor: fogColor.clone(), dayness, nightness, clarity });
+            },
+        },
+    });
+    vm.runInContext(appFunction('applyWeatherLighting'), context);
+
+    context.applyWeatherLighting(getWeatherPreset('clear'), 0, true);
+    const clearSun = sunLight.intensity;
+    assert.ok(clearSun > 1.7, `clear sun should stay bright, got ${clearSun}`);
+    assert.equal(skyCalls.at(-1).clarity, 1.0);
+
+    context.applyWeatherLighting(getWeatherPreset('overcast'), 0, true);
+    assert.ok(sunLight.intensity <= 1.65 * 0.30, `overcast sun should be dimmed <= 0.30x, got ${sunLight.intensity / 1.65}`);
+    assert.ok(skyFill.intensity > 0.35, `overcast skyFill should compensate so interior stays readable, got ${skyFill.intensity}`);
+    assert.ok(skyCalls.at(-1).clarity <= 0.16);
+
+    for (const kind of ['fog', 'snow', 'rain', 'storm']) {
+        context.applyWeatherLighting(getWeatherPreset(kind), 0, true);
+        const ratio = sunLight.intensity / 1.65;
+        assert.ok(ratio <= 0.25, `${kind}: expected direct sun ratio <= 0.25x, got ${ratio.toFixed(3)}`);
+        assert.ok(skyFill.intensity > 0.30, `${kind}: expected skyFill compensation, got ${skyFill.intensity.toFixed(3)}`);
+        assert.ok(skyCalls.at(-1).clarity <= 0.08, `${kind}: expected low clarity passed to sky dome, got ${skyCalls.at(-1).clarity}`);
     }
 });

@@ -44,6 +44,24 @@ const ONESHOT_FILES = {
     squirrel: 'audio/squirrel.mp3',
     woodpecker: 'audio/woodpecker.mp3'
 };
+const PROP_SFX_FILES = {
+    propPotBump: 'audio/prop-pot-bump.mp3',
+    propPotClatter: 'audio/prop-pot-clatter.mp3',
+    propShardScrape: 'audio/prop-shard-scrape.mp3',
+    propCanClang: 'audio/prop-can-clang.mp3',
+    propCanRoll: 'audio/prop-can-roll.mp3',
+    propCrateThud: 'audio/prop-crate-thud.mp3',
+    propCrateTumble: 'audio/prop-crate-tumble.mp3'
+};
+const PROP_CLIP_GAIN = {
+    propPotBump: 0.52,
+    propPotClatter: 0.56,
+    propShardScrape: 0.48,
+    propCanClang: 0.48,
+    propCanRoll: 0.44,
+    propCrateThud: 0.58,
+    propCrateTumble: 0.62
+};
 
 // Both bed files are normalised to the same integrated loudness (-32.5 LUFS,
 // ffmpeg loudnorm-measured), so these are the actual mix: crickets a touch
@@ -66,8 +84,12 @@ const DEFAULT_RAIN_INTENSITY = 0;
 const RAIN_BODY_LEVEL = 0.24;
 const RAIN_SHEEN_LEVEL = 0.11;
 const IMPACT_MIN_SPEED = 0.06;
-const IMPACT_COOLDOWN_MS = 65;
-const IMPACT_GLOBAL_COOLDOWN_MS = 35;
+const IMPACT_COOLDOWN_MS = 50;
+const IMPACT_GLOBAL_COOLDOWN_MS = 28;
+const PROP_MAX_VOICES = 6;
+const CERAMIC_ALTERNATE_WINDOW_MS = 280;
+const PROP_LP_MIN_HZ = 2600;
+const PROP_LP_MAX_HZ = 14000;
 const THUNDER_COOLDOWN_S = 3.0;
 
 function getStorage() {
@@ -117,7 +139,10 @@ class GreenhouseAudio {
         this._windBed = null;
         this._nextRainTapAt = 0;
         this._lastThunderAt = -Infinity;
-        this._lastImpactAt = { global: -Infinity, metal: -Infinity, ceramic: -Infinity, wood: -Infinity };
+        this._lastImpactAt = { global: -Infinity, metal: -Infinity, ceramic: -Infinity, shard: -Infinity, wood: -Infinity };
+        this._lastCeramicClip = null;
+        this._lastCeramicAt = -Infinity;
+        this._activePropVoices = [];
 
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
             document.addEventListener('visibilitychange', () => {
@@ -469,14 +494,91 @@ class GreenhouseAudio {
         return true;
     }
 
-    // Synthesized metallic watering-can clank/ring, hollow terracotta ceramic clink/scrape,
-    // or resonant hollow wooden crate thud scaled by impact speed with stereo panning & rate limiting.
-    playPropImpact(kind = 'ceramic', speed = 0.5, pan = 0) {
+    _prunePropVoices(now) {
+        for (let i = this._activePropVoices.length - 1; i >= 0; i--) {
+            const v = this._activePropVoices[i];
+            if (v.ended || now >= v.endsAt) {
+                v.ended = true;
+                v.disconnect();
+                this._activePropVoices.splice(i, 1);
+            }
+        }
+    }
+
+    _evictOldestPropVoice(now) {
+        while (this._activePropVoices.length >= PROP_MAX_VOICES) {
+            const oldest = this._activePropVoices.shift();
+            if (!oldest || oldest.ended) continue;
+            oldest.ended = true;
+            oldest.stop(now);
+            oldest.disconnect();
+        }
+    }
+
+    _selectPropClip(kind, spd, detail, nowMs) {
+        const propKind = detail && typeof detail.propKind === 'string' ? detail.propKind : null;
+        const hitKind = detail && typeof detail.hitKind === 'string' ? detail.hitKind : null;
+
+        if (propKind === 'shard' || kind === 'shard') {
+            return this.buffers.propShardScrape ? 'propShardScrape' : null;
+        }
+        if (kind === 'metal' || propKind === 'metal') {
+            const wantClang = spd >= 0.8 || hitKind === 'kick' || hitKind === 'wall';
+            const primary = wantClang ? 'propCanClang' : 'propCanRoll';
+            const secondary = wantClang ? 'propCanRoll' : 'propCanClang';
+            if (this.buffers[primary]) return primary;
+            if (this.buffers[secondary]) return secondary;
+            return null;
+        }
+        if (kind === 'wood' || propKind === 'wood') {
+            const wantTumble = hitKind === 'drop' || hitKind === 'topple' || (hitKind === 'floor' && spd >= 0.75);
+            const primary = wantTumble ? 'propCrateTumble' : 'propCrateThud';
+            const secondary = wantTumble ? 'propCrateThud' : 'propCrateTumble';
+            if (this.buffers[primary]) return primary;
+            if (this.buffers[secondary]) return secondary;
+            return null;
+        }
+
+        // Ceramic (terracotta pots): prefer clatter on firm/cascade/prop hits and bump on
+        // gentle nudges/settles, alternating within rapid cascades so knocks stay organic.
+        const wantClatter = spd >= 0.85 || hitKind === 'prop' || hitKind === 'topple';
+        let chosen = null;
+        if (wantClatter) {
+            if (
+                this.buffers.propPotClatter
+                && this.buffers.propPotBump
+                && this._lastCeramicClip === 'propPotClatter'
+                && (nowMs - this._lastCeramicAt) < CERAMIC_ALTERNATE_WINDOW_MS
+            ) {
+                chosen = 'propPotBump';
+            } else if (this.buffers.propPotClatter) {
+                chosen = 'propPotClatter';
+            } else if (this.buffers.propPotBump) {
+                chosen = 'propPotBump';
+            }
+        } else if (this.buffers.propPotBump) {
+            chosen = 'propPotBump';
+        } else if (this.buffers.propPotClatter) {
+            chosen = 'propPotClatter';
+        }
+
+        if (chosen) {
+            this._lastCeramicClip = chosen;
+            this._lastCeramicAt = nowMs;
+        }
+        return chosen;
+    }
+
+    // Plays recorded ElevenLabs prop foley when decoded (with velocity-scaled gain,
+    // lowpass warmth, subtle playbackRate jitter, stereo panning, and voice capping),
+    // falling back seamlessly to Web Audio synth before buffers finish decoding.
+    playPropImpact(kind = 'ceramic', speed = 0.5, pan = 0, detail = null) {
         if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return false;
         const spd = Number.isFinite(speed) ? Math.abs(speed) : 0;
         if (spd < IMPACT_MIN_SPEED) return false;
 
-        const bucket = kind === 'metal' ? 'metal' : (kind === 'wood' ? 'wood' : 'ceramic');
+        const isShard = (detail && detail.propKind === 'shard') || kind === 'shard';
+        const bucket = isShard ? 'shard' : (kind === 'metal' ? 'metal' : (kind === 'wood' ? 'wood' : 'ceramic'));
         const nowMs = this.ctx.currentTime * 1000;
         if (nowMs - this._lastImpactAt.global < IMPACT_GLOBAL_COOLDOWN_MS) return false;
         if (nowMs - this._lastImpactAt[bucket] < IMPACT_COOLDOWN_MS) return false;
@@ -486,21 +588,81 @@ class GreenhouseAudio {
         const ctx = this.ctx;
         const now = ctx.currentTime;
         const strength = Math.min(1, Math.max(0.06, (spd - IMPACT_MIN_SPEED) / 2.4));
+
+        this._prunePropVoices(now);
+        this._evictOldestPropVoice(now);
+
+        const clipName = this._selectPropClip(kind, spd, detail, nowMs);
+        const sampleBuf = clipName ? this.buffers[clipName] : null;
+        if (sampleBuf) {
+            const src = ctx.createBufferSource();
+            src.buffer = sampleBuf;
+            const rate = rand(0.93, 1.08);
+            if (src.playbackRate) src.playbackRate.value = rate;
+
+            // Gentle nudges stay warm (~2600 Hz); firm kicks/topples open to full brightness (~14000 Hz).
+            const lp = ctx.createBiquadFilter();
+            lp.type = 'lowpass';
+            const lpT = Math.min(1, Math.max(0, (strength - 0.06) / 0.94));
+            lp.frequency.value = PROP_LP_MIN_HZ * Math.pow(PROP_LP_MAX_HZ / PROP_LP_MIN_HZ, lpT);
+            lp.Q.value = 0.65;
+
+            const baseGain = PROP_CLIP_GAIN[clipName] ?? 0.50;
+            const gainCurve = Math.pow(strength, 0.75);
+            const outGain = ctx.createGain();
+            outGain.gain.value = baseGain * (0.24 + 0.76 * gainCurve);
+
+            const panner = this._createPanner(pan);
+            src.connect(lp).connect(outGain).connect(panner).connect(this.ambienceGain);
+
+            const estDur = ((sampleBuf.duration || 0.8) / rate) + 0.05;
+            const voice = {
+                clipName,
+                startedAt: now,
+                endsAt: now + estDur,
+                ended: false,
+                stop: (t) => {
+                    try {
+                        if (outGain.gain && typeof outGain.gain.setTargetAtTime === 'function') {
+                            outGain.gain.setTargetAtTime(0.0001, t, 0.006);
+                        }
+                        src.stop(t + 0.02);
+                    } catch (e) { /* already stopped */ }
+                },
+                disconnect: () => {
+                    try { panner.disconnect(); } catch (e) { /* already gone */ }
+                }
+            };
+            this._activePropVoices.push(voice);
+
+            src.onended = () => {
+                if (voice.ended) return;
+                voice.ended = true;
+                const idx = this._activePropVoices.indexOf(voice);
+                if (idx !== -1) this._activePropVoices.splice(idx, 1);
+                voice.disconnect();
+            };
+            src.start(now);
+            return true;
+        }
+
+        // Seamless Web Audio procedural synth fallback when MP3 buffers are not yet decoded.
+        const synthBucket = bucket === 'shard' ? 'ceramic' : bucket;
         const panner = this._createPanner(pan);
         panner.connect(this.ambienceGain);
 
         const outGain = ctx.createGain();
-        outGain.gain.value = (bucket === 'metal' ? 0.24 : (bucket === 'wood' ? 0.26 : 0.20)) * strength;
+        outGain.gain.value = (synthBucket === 'metal' ? 0.24 : (synthBucket === 'wood' ? 0.26 : 0.20)) * strength;
         outGain.connect(panner);
 
-        const detune = rand(0.93, 1.07);
-        const partials = bucket === 'metal'
+        const detune = rand(0.93, 1.07) * (bucket === 'shard' ? 1.32 : 1);
+        const partials = synthBucket === 'metal'
             ? [
                 { freq: 418 * detune, type: 'triangle', gain: 0.55, decay: 0.24 + strength * 0.14, drop: 0.96 },
                 { freq: 792 * detune, type: 'sine', gain: 0.36, decay: 0.18 + strength * 0.11, drop: 0.96 },
                 { freq: 1385 * detune, type: 'sine', gain: 0.22, decay: 0.11 + strength * 0.08, drop: 0.96 },
             ]
-            : bucket === 'wood'
+            : synthBucket === 'wood'
                 ? [
                     { freq: 142 * detune, type: 'triangle', gain: 0.68, decay: 0.105 + strength * 0.055, drop: 0.80 },
                     { freq: 295 * detune, type: 'sine', gain: 0.38, decay: 0.068 + strength * 0.035, drop: 0.86 },
@@ -511,6 +673,7 @@ class GreenhouseAudio {
                     { freq: 1490 * detune, type: 'sine', gain: 0.34, decay: 0.055 + strength * 0.035, drop: 0.96 },
                 ];
 
+        const oscList = [];
         let longestOsc = null;
         let maxDecay = 0;
         for (const p of partials) {
@@ -527,36 +690,64 @@ class GreenhouseAudio {
             osc.connect(env).connect(outGain);
             osc.start(now);
             osc.stop(now + p.decay + 0.015);
+            oscList.push(osc);
             if (p.decay >= maxDecay) {
                 maxDecay = p.decay;
                 longestOsc = osc;
             }
         }
-        if (longestOsc) {
-            longestOsc.onended = () => { try { panner.disconnect(); } catch (e) { /* already gone */ } };
-        }
 
         // Crisp strike/scrape/scuff transient from noise buffer.
+        let nSrc = null;
         const buf = this._ensureNoiseBuffer();
         if (buf) {
-            const nSrc = ctx.createBufferSource();
+            nSrc = ctx.createBufferSource();
             nSrc.buffer = buf;
             const nFilter = ctx.createBiquadFilter();
-            nFilter.type = bucket === 'metal' ? 'highpass' : 'bandpass';
-            nFilter.frequency.value = bucket === 'metal' ? 2350 : (bucket === 'wood' ? 480 : 1650);
-            nFilter.Q.value = bucket === 'metal' ? 0.7 : (bucket === 'wood' ? 1.35 : 1.8);
+            nFilter.type = synthBucket === 'metal' ? 'highpass' : 'bandpass';
+            nFilter.frequency.value = synthBucket === 'metal' ? 2350 : (synthBucket === 'wood' ? 480 : 1650);
+            nFilter.Q.value = synthBucket === 'metal' ? 0.7 : (synthBucket === 'wood' ? 1.35 : 1.8);
 
-            const nDur = bucket === 'metal'
+            const nDur = synthBucket === 'metal'
                 ? 0.032
-                : (bucket === 'wood' ? (0.052 + strength * 0.035) : (0.045 + strength * 0.03));
+                : (synthBucket === 'wood' ? (0.052 + strength * 0.035) : (0.045 + strength * 0.03));
             const nEnv = ctx.createGain();
             nEnv.gain.setValueAtTime(0.0001, now);
-            nEnv.gain.linearRampToValueAtTime(bucket === 'metal' ? 0.42 : (bucket === 'wood' ? 0.48 : 0.36), now + 0.0025);
+            nEnv.gain.linearRampToValueAtTime(synthBucket === 'metal' ? 0.42 : (synthBucket === 'wood' ? 0.48 : 0.36), now + 0.0025);
             nEnv.gain.exponentialRampToValueAtTime(0.0001, now + nDur);
 
             nSrc.connect(nFilter).connect(nEnv).connect(outGain);
             nSrc.start(now, Math.random() * Math.max(0.1, (buf.duration || 3) - nDur));
             nSrc.stop(now + nDur + 0.01);
+        }
+
+        const voice = {
+            clipName: null,
+            startedAt: now,
+            endsAt: now + maxDecay + 0.03,
+            ended: false,
+            stop: (t) => {
+                for (const o of oscList) {
+                    try { o.stop(t); } catch (e) { /* already stopped */ }
+                }
+                if (nSrc) {
+                    try { nSrc.stop(t); } catch (e) { /* already stopped */ }
+                }
+            },
+            disconnect: () => {
+                try { panner.disconnect(); } catch (e) { /* already gone */ }
+            }
+        };
+        this._activePropVoices.push(voice);
+
+        if (longestOsc) {
+            longestOsc.onended = () => {
+                if (voice.ended) return;
+                voice.ended = true;
+                const idx = this._activePropVoices.indexOf(voice);
+                if (idx !== -1) this._activePropVoices.splice(idx, 1);
+                voice.disconnect();
+            };
         }
         return true;
     }
@@ -565,7 +756,8 @@ class GreenhouseAudio {
         const entries = [
             ['bedDay', BED_FILES.day], ['bedNight', BED_FILES.night],
             ...VIOLIN_FILES.map((f, i) => [`violin${i}`, f]),
-            ...Object.entries(ONESHOT_FILES)
+            ...Object.entries(ONESHOT_FILES),
+            ...Object.entries(PROP_SFX_FILES)
         ];
         await Promise.all(entries.map(async ([name, url]) => {
             try {
@@ -829,5 +1021,5 @@ class GreenhouseAudio {
     }
 }
 
-export { GreenhouseAudio };
+export { GreenhouseAudio, PROP_SFX_FILES };
 export const greenhouseAudio = new GreenhouseAudio();
