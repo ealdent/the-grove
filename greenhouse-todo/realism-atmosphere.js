@@ -564,7 +564,7 @@ function createExteriorMistMesh(roof, getGroundHeight) {
                 float nearFade = smoothstep(4.5, 11.5, dist);
                 float farFade = 1.0 - smoothstep(46.0, 74.0, dist);
 
-                float alpha = clamp(uDensity * wisps * edgeX * edgeY * grazing * nearFade * farFade, 0.0, 0.24);
+                float alpha = clamp(uDensity * wisps * edgeX * edgeY * grazing * nearFade * farFade, 0.0, 0.34);
                 if (alpha < 0.003) discard;
                 gl_FragColor = vec4(uColor, alpha);
             }
@@ -766,11 +766,15 @@ export function createGreenhouseAtmosphere(scene, options = {}) {
     const _sunDir = new THREE.Vector3(0.32, 0.82, 0.47).normalize();
     const _lastBuiltSun = new THREE.Vector3(NaN, NaN, NaN);
     const _daySunColor = new THREE.Color(0xfff1d4);
+    const _clearSunColor = new THREE.Color(0xfff3c8);
+    const _coolSunColor = new THREE.Color(0xdbe8f2);
     const _twilightSunColor = new THREE.Color(0xffb56b);
     const _emberLampColor = new THREE.Color(0xff5a14);
     const _warmLampColor = new THREE.Color(0xffd7a4);
     const _defaultDayFog = new THREE.Color(0x667568);
     const _defaultNightFog = new THREE.Color(0x0b141b);
+    const _snowMistTint = new THREE.Color(0xc8d8e6);
+    const _lightningMistTint = new THREE.Color(0xcbdcff);
     const _mistColorScratch = new THREE.Color();
 
     let elapsed = 0;
@@ -857,6 +861,16 @@ export function createGreenhouseAtmosphere(scene, options = {}) {
             ? THREE.MathUtils.clamp(state.twilight, 0, 1) : (1 - Math.abs(dayness * 2 - 1));
         const rainIntensity = Number.isFinite(state.rainIntensity)
             ? THREE.MathUtils.clamp(state.rainIntensity, 0, 1) : 0;
+        const snowIntensity = Number.isFinite(state.snowIntensity)
+            ? THREE.MathUtils.clamp(state.snowIntensity, 0, 1) : 0;
+        const lightningFlash = Number.isFinite(state.lightningFlash)
+            ? THREE.MathUtils.clamp(state.lightningFlash, 0, 1) : 0;
+        const hasCloudCover = Number.isFinite(state.cloudCover);
+        const cloudFrac = hasCloudCover
+            ? THREE.MathUtils.clamp(state.cloudCover > 1 ? state.cloudCover / 100 : state.cloudCover, 0, 1)
+            : null;
+        const hasSunbeamScale = Number.isFinite(state.sunbeamScale);
+        const hasFogDensity = Number.isFinite(state.fogDensity);
 
         const rawLampLevel = Number.isFinite(state.lampLevel)
             ? state.lampLevel
@@ -867,26 +881,41 @@ export function createGreenhouseAtmosphere(scene, options = {}) {
             : (Number.isFinite(state.lampState?.flicker) ? state.lampState.flicker : 1);
         const lampFlicker = THREE.MathUtils.clamp(rawFlicker, 0, 1.5);
 
-        // 1) Volumetric sunbeams: restrained, warm through twilight, softly attenuated by heavy rain.
+        // 1) Volumetric sunbeams: crisp golden shafts on clear sunny days, diffused & muted under clouds/rain/storm.
         const elevGate = THREE.MathUtils.smoothstep(_sunDir.y, 0.14, 0.48);
-        const overcastDamp = 1.0 - rainIntensity * 0.42;
-        const beamIntensity = Math.min(MAX_SUNBEAM_OPACITY, 0.132 * dayness * elevGate * overcastDamp);
+        let weatherBeamFactor;
+        if (hasSunbeamScale) {
+            weatherBeamFactor = THREE.MathUtils.clamp(state.sunbeamScale, 0, 1.5);
+        } else if (hasCloudCover) {
+            weatherBeamFactor = (1.18 - cloudFrac * 0.78) * (1.0 - rainIntensity * 0.45 - snowIntensity * 0.35);
+        } else {
+            weatherBeamFactor = (1.0 - rainIntensity * 0.42) * (1.0 - snowIntensity * 0.35);
+        }
+        const beamBase = hasSunbeamScale ? 0.112 : 0.132;
+        const beamIntensity = Math.min(MAX_SUNBEAM_OPACITY, Math.max(0, beamBase * dayness * elevGate * weatherBeamFactor));
         sunbeams.uniforms.uTime.value = elapsed;
         sunbeams.uniforms.uIntensity.value = beamIntensity;
-        sunbeams.uniforms.uColor.value.copy(_daySunColor).lerp(_twilightSunColor, twilight * 0.78);
+        sunbeams.uniforms.uColor.value.copy(_daySunColor);
+        if (weatherBeamFactor > 1.0) {
+            sunbeams.uniforms.uColor.value.lerp(_clearSunColor, Math.min(1, (weatherBeamFactor - 1.0) * 2.5));
+        } else if (snowIntensity > 0.05 || (hasCloudCover && cloudFrac > 0.65)) {
+            const coolMix = Math.min(0.45, snowIntensity * 0.45 + (hasCloudCover ? Math.max(0, cloudFrac - 0.65) * 0.5 : 0));
+            sunbeams.uniforms.uColor.value.lerp(_coolSunColor, coolMix);
+        }
+        sunbeams.uniforms.uColor.value.lerp(_twilightSunColor, twilight * 0.78);
         sunbeams.mesh.visible = beamIntensity > 0.0015 && activeBeams > 0;
 
         // 2) Floating sunlit & lamp-lit dust/pollen motes.
         motes.uniforms.uTime.value = elapsed;
-        motes.uniforms.uDayness.value = dayness * overcastDamp;
+        motes.uniforms.uDayness.value = dayness * THREE.MathUtils.clamp(weatherBeamFactor, 0.08, 1.25);
         motes.uniforms.uTwilight.value = twilight;
         motes.uniforms.uLampLevel.value = lampLevel;
         motes.uniforms.uLampFlicker.value = lampFlicker;
         motes.uniforms.uSunColor.value.copy(sunbeams.uniforms.uColor.value);
         motes.uniforms.uLampColor.value.copy(_emberLampColor).lerp(_warmLampColor, THREE.MathUtils.smoothstep(lampLevel, 0.05, 0.75));
-        motes.points.visible = (dayness * elevGate > 0.01) || (lampLevel > 0.004);
+        motes.points.visible = (dayness * elevGate * Math.max(0.1, weatherBeamFactor) > 0.01) || (lampLevel > 0.004);
 
-        // 3) Exterior drifting woodland mist harmonized with scene fog/sky.
+        // 3) Exterior drifting woodland mist harmonized with scene fog/sky & local weather fogDensity.
         mist.uniforms.uTime.value = elapsed;
         const fogCol = state.fogColor ?? scene?.fog?.color;
         if (fogCol && fogCol.isColor) {
@@ -894,10 +923,22 @@ export function createGreenhouseAtmosphere(scene, options = {}) {
         } else {
             _mistColorScratch.copy(_defaultDayFog).lerp(_defaultNightFog, nightness * nightness);
         }
+        if (snowIntensity > 0.01) {
+            _mistColorScratch.lerp(_snowMistTint, snowIntensity * 0.24 * (0.35 + 0.65 * dayness));
+        }
+        if (lightningFlash > 0.005) {
+            _mistColorScratch.lerp(_lightningMistTint, lightningFlash * 0.55);
+        }
         // Subtle lift so mist reads as illuminated humid air without glowing at night.
-        const lift = 1.08 + twilight * 0.08 - nightness * 0.12;
+        const lift = 1.08 + twilight * 0.08 - nightness * 0.12 + lightningFlash * 0.35;
         mist.uniforms.uColor.value.copy(_mistColorScratch).multiplyScalar(lift);
-        mist.uniforms.uDensity.value = 0.13 + twilight * 0.045 + rainIntensity * 0.055 + nightness * 0.02;
+        if (hasFogDensity) {
+            const fd = THREE.MathUtils.clamp(state.fogDensity, 0, 1);
+            // Clear (~0.14): light airy veil (~0.10); Fog (1.0): rich moody woodland layers (~0.34, no whiteout).
+            mist.uniforms.uDensity.value = 0.065 + fd * 0.275 + twilight * 0.025 + nightness * 0.015;
+        } else {
+            mist.uniforms.uDensity.value = 0.13 + twilight * 0.045 + rainIntensity * 0.055 + snowIntensity * 0.04 + nightness * 0.02;
+        }
 
         // 4) Warm volumetric lantern glow halos & downward lit-air veils (hidden cleanly in daylight).
         const lampsLit = lampLevel > 0.004;

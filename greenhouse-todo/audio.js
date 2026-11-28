@@ -62,12 +62,13 @@ const smoothstep = (lo, hi, x) => {
     return t * t * (3 - 2 * t);
 };
 
-const DEFAULT_RAIN_INTENSITY = 0.55;
+const DEFAULT_RAIN_INTENSITY = 0;
 const RAIN_BODY_LEVEL = 0.24;
 const RAIN_SHEEN_LEVEL = 0.11;
 const IMPACT_MIN_SPEED = 0.06;
 const IMPACT_COOLDOWN_MS = 65;
 const IMPACT_GLOBAL_COOLDOWN_MS = 35;
+const THUNDER_COOLDOWN_S = 3.0;
 
 function getStorage() {
     try {
@@ -107,11 +108,16 @@ class GreenhouseAudio {
         this.lastDayness = 1;
         this._bedTargets = { day: -1, night: -1 };
         this.rainIntensity = DEFAULT_RAIN_INTENSITY;
+        this.snowIntensity = 0;
+        this.windSpeed = 0;
         this._rainTarget = -1;
+        this._windTarget = -1;
         this._noiseBuffer = null;
         this._rainBed = null;
+        this._windBed = null;
         this._nextRainTapAt = 0;
-        this._lastImpactAt = { global: -Infinity, metal: -Infinity, ceramic: -Infinity };
+        this._lastThunderAt = -Infinity;
+        this._lastImpactAt = { global: -Infinity, metal: -Infinity, ceramic: -Infinity, wood: -Infinity };
 
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
             document.addEventListener('visibilitychange', () => {
@@ -155,6 +161,7 @@ class GreenhouseAudio {
         this.ambienceGain.connect(this.masterGain);
 
         this._startRainAmbience();
+        this._startWindAmbience();
         this._loadAll();
     }
 
@@ -240,6 +247,43 @@ class GreenhouseAudio {
         this._nextRainTapAt = this.ctx.currentTime + rand(0.15, 0.55);
     }
 
+    _startWindAmbience() {
+        if (!this.ctx || this._windBed) return;
+        const buf = this._ensureNoiseBuffer();
+        if (!buf) return;
+
+        const windGain = this.ctx.createGain();
+        const level = this._windTargetLevel(this.snowIntensity, this.windSpeed);
+        windGain.gain.value = level;
+        windGain.connect(this.ambienceGain);
+        this._windTarget = level;
+
+        const windSrc = this.ctx.createBufferSource();
+        windSrc.buffer = buf;
+        windSrc.loop = true;
+
+        // Soft airy winter wind whisper through eaves & glass panes.
+        const windFilter = this.ctx.createBiquadFilter();
+        windFilter.type = 'bandpass';
+        windFilter.frequency.value = 390;
+        windFilter.Q.value = 1.65;
+
+        windSrc.connect(windFilter).connect(windGain);
+        const dur = buf.duration || 3;
+        windSrc.start(0, (Math.random() * dur + dur * 0.61) % dur);
+
+        this._windBed = { windGain, windSrc, windFilter };
+    }
+
+    _windTargetLevel(snowIntensity, windSpeed) {
+        const snowAmt = snowIntensity > 0.01 ? snowIntensity : 0;
+        const windNorm = Math.min(1, Math.max(0, (windSpeed || 0) / 45));
+        const snowWhisper = snowAmt > 0 ? snowAmt * (0.075 + windNorm * 0.085) : 0;
+        const galeWhisper = windSpeed > 32 ? Math.min(0.06, ((windSpeed - 32) / 35) * 0.06) : 0;
+        const total = Math.max(snowWhisper, galeWhisper);
+        return total <= 0.004 ? 0 : total;
+    }
+
     _rainTargetLevel(intensity) {
         if (intensity <= 0.005) return 0;
         return Math.pow(intensity, 1.15);
@@ -272,12 +316,100 @@ class GreenhouseAudio {
         this.rainIntensity = Math.min(1, Math.max(0, v));
         if (this.ctx && this._rainBed) {
             const target = this._rainTargetLevel(this.rainIntensity);
-            if (Math.abs(this._rainTarget - target) > 0.004) {
+            if (Math.abs(this._rainTarget - target) > 0.004 || (target === 0 && this._rainTarget !== 0)) {
                 this._rainTarget = target;
-                this._rainBed.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.35);
+                this._rainBed.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, target === 0 ? 0.25 : 0.35);
             }
         }
         return this.rainIntensity;
+    }
+
+    // Unified weather ambience control (rain on glass + winter wind whisper).
+    setWeatherAudio(wx = {}) {
+        if (!wx || typeof wx !== 'object') {
+            return { rainIntensity: this.rainIntensity, snowIntensity: this.snowIntensity, windSpeed: this.windSpeed };
+        }
+        if (Number.isFinite(wx.rainIntensity)) {
+            this.setRainIntensity(wx.rainIntensity);
+        }
+        if (Number.isFinite(wx.snowIntensity)) {
+            this.snowIntensity = Math.min(1, Math.max(0, wx.snowIntensity));
+        }
+        const rawWind = Number.isFinite(wx.windSpeed) ? wx.windSpeed : wx.windSpeedKmh;
+        if (Number.isFinite(rawWind)) {
+            this.windSpeed = Math.min(160, Math.max(0, rawWind));
+        }
+        if (this.ctx && this._windBed) {
+            const target = this._windTargetLevel(this.snowIntensity, this.windSpeed);
+            if (Math.abs(this._windTarget - target) > 0.003 || (target === 0 && this._windTarget !== 0)) {
+                this._windTarget = target;
+                this._windBed.windGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.55);
+            }
+            const windNorm = Math.min(1, Math.max(0, this.windSpeed / 45));
+            this._windBed.windFilter.frequency.setTargetAtTime(340 + windNorm * 260, this.ctx.currentTime, 0.65);
+        }
+        return { rainIntensity: this.rainIntensity, snowIntensity: this.snowIntensity, windSpeed: this.windSpeed };
+    }
+
+    // Subtle distant low-passed rolling thunder rumble routed through ambienceGain (zero assets).
+    playThunder(intensity = 0.7) {
+        if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return false;
+        const buf = this._ensureNoiseBuffer();
+        if (!buf) return false;
+
+        const ctx = this.ctx;
+        const now = ctx.currentTime;
+        if (now - this._lastThunderAt < THUNDER_COOLDOWN_S) return false;
+        this._lastThunderAt = now;
+
+        const level = Math.min(1.0, Math.max(0.15, Number.isFinite(intensity) ? intensity : 0.7));
+        const duration = rand(3.2, 4.4);
+        const panner = this._createPanner(rand(-0.55, 0.55));
+        panner.connect(this.ambienceGain);
+
+        // Deep distant rolling lowpass thunder bed.
+        const rumbleSrc = ctx.createBufferSource();
+        rumbleSrc.buffer = buf;
+        rumbleSrc.loop = true;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.Q.value = 1.4;
+        lp.frequency.setValueAtTime(145, now);
+        lp.frequency.exponentialRampToValueAtTime(64, now + duration);
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.28 * level, now + 0.22);
+        env.gain.linearRampToValueAtTime(0.14 * level, now + 0.85);
+        env.gain.linearRampToValueAtTime(0.21 * level, now + 1.35);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        rumbleSrc.connect(lp).connect(env).connect(panner);
+        rumbleSrc.start(now, Math.random() * Math.max(0.1, (buf.duration || 3) * 0.5));
+        rumbleSrc.stop(now + duration + 0.06);
+        rumbleSrc.onended = () => { try { panner.disconnect(); } catch (e) { /* already gone */ } };
+
+        // Restrained muffled low-mid initial pressure swell.
+        const crackSrc = ctx.createBufferSource();
+        crackSrc.buffer = buf;
+        crackSrc.loop = true;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = 0.9;
+        bp.frequency.setValueAtTime(260, now);
+        bp.frequency.exponentialRampToValueAtTime(105, now + 0.65);
+
+        const cEnv = ctx.createGain();
+        cEnv.gain.setValueAtTime(0.0001, now);
+        cEnv.gain.linearRampToValueAtTime(0.12 * level, now + 0.06);
+        cEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
+
+        crackSrc.connect(bp).connect(cEnv).connect(panner);
+        crackSrc.start(now, Math.random() * Math.max(0.1, (buf.duration || 3) * 0.5));
+        crackSrc.stop(now + 0.74);
+
+        return true;
     }
 
     // Crisp organic water-pouring/sprinkling burst when tending a plant.
@@ -337,14 +469,14 @@ class GreenhouseAudio {
         return true;
     }
 
-    // Synthesized metallic watering-can clank/ring or hollow terracotta ceramic clink/scrape
-    // scaled by impact speed with stereo panning and rate limiting to prevent rolling spam.
+    // Synthesized metallic watering-can clank/ring, hollow terracotta ceramic clink/scrape,
+    // or resonant hollow wooden crate thud scaled by impact speed with stereo panning & rate limiting.
     playPropImpact(kind = 'ceramic', speed = 0.5, pan = 0) {
         if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return false;
         const spd = Number.isFinite(speed) ? Math.abs(speed) : 0;
         if (spd < IMPACT_MIN_SPEED) return false;
 
-        const bucket = kind === 'metal' ? 'metal' : 'ceramic';
+        const bucket = kind === 'metal' ? 'metal' : (kind === 'wood' ? 'wood' : 'ceramic');
         const nowMs = this.ctx.currentTime * 1000;
         if (nowMs - this._lastImpactAt.global < IMPACT_GLOBAL_COOLDOWN_MS) return false;
         if (nowMs - this._lastImpactAt[bucket] < IMPACT_COOLDOWN_MS) return false;
@@ -358,20 +490,26 @@ class GreenhouseAudio {
         panner.connect(this.ambienceGain);
 
         const outGain = ctx.createGain();
-        outGain.gain.value = (bucket === 'metal' ? 0.24 : 0.20) * strength;
+        outGain.gain.value = (bucket === 'metal' ? 0.24 : (bucket === 'wood' ? 0.26 : 0.20)) * strength;
         outGain.connect(panner);
 
         const detune = rand(0.93, 1.07);
         const partials = bucket === 'metal'
             ? [
-                { freq: 418 * detune, type: 'triangle', gain: 0.55, decay: 0.24 + strength * 0.14 },
-                { freq: 792 * detune, type: 'sine', gain: 0.36, decay: 0.18 + strength * 0.11 },
-                { freq: 1385 * detune, type: 'sine', gain: 0.22, decay: 0.11 + strength * 0.08 },
+                { freq: 418 * detune, type: 'triangle', gain: 0.55, decay: 0.24 + strength * 0.14, drop: 0.96 },
+                { freq: 792 * detune, type: 'sine', gain: 0.36, decay: 0.18 + strength * 0.11, drop: 0.96 },
+                { freq: 1385 * detune, type: 'sine', gain: 0.22, decay: 0.11 + strength * 0.08, drop: 0.96 },
             ]
-            : [
-                { freq: 675 * detune, type: 'triangle', gain: 0.58, decay: 0.085 + strength * 0.045 },
-                { freq: 1490 * detune, type: 'sine', gain: 0.34, decay: 0.055 + strength * 0.035 },
-            ];
+            : bucket === 'wood'
+                ? [
+                    { freq: 142 * detune, type: 'triangle', gain: 0.68, decay: 0.105 + strength * 0.055, drop: 0.80 },
+                    { freq: 295 * detune, type: 'sine', gain: 0.38, decay: 0.068 + strength * 0.035, drop: 0.86 },
+                    { freq: 540 * detune, type: 'sine', gain: 0.16, decay: 0.038 + strength * 0.020, drop: 0.90 },
+                ]
+                : [
+                    { freq: 675 * detune, type: 'triangle', gain: 0.58, decay: 0.085 + strength * 0.045, drop: 0.96 },
+                    { freq: 1490 * detune, type: 'sine', gain: 0.34, decay: 0.055 + strength * 0.035, drop: 0.96 },
+                ];
 
         let longestOsc = null;
         let maxDecay = 0;
@@ -379,7 +517,7 @@ class GreenhouseAudio {
             const osc = ctx.createOscillator();
             osc.type = p.type;
             osc.frequency.setValueAtTime(p.freq, now);
-            osc.frequency.exponentialRampToValueAtTime(p.freq * 0.96, now + p.decay);
+            osc.frequency.exponentialRampToValueAtTime(p.freq * p.drop, now + p.decay);
 
             const env = ctx.createGain();
             env.gain.setValueAtTime(0.0001, now);
@@ -398,20 +536,22 @@ class GreenhouseAudio {
             longestOsc.onended = () => { try { panner.disconnect(); } catch (e) { /* already gone */ } };
         }
 
-        // Crisp strike/scrape transient from noise buffer.
+        // Crisp strike/scrape/scuff transient from noise buffer.
         const buf = this._ensureNoiseBuffer();
         if (buf) {
             const nSrc = ctx.createBufferSource();
             nSrc.buffer = buf;
             const nFilter = ctx.createBiquadFilter();
             nFilter.type = bucket === 'metal' ? 'highpass' : 'bandpass';
-            nFilter.frequency.value = bucket === 'metal' ? 2350 : 1650;
-            nFilter.Q.value = bucket === 'metal' ? 0.7 : 1.8;
+            nFilter.frequency.value = bucket === 'metal' ? 2350 : (bucket === 'wood' ? 480 : 1650);
+            nFilter.Q.value = bucket === 'metal' ? 0.7 : (bucket === 'wood' ? 1.35 : 1.8);
 
-            const nDur = bucket === 'metal' ? 0.032 : (0.045 + strength * 0.03);
+            const nDur = bucket === 'metal'
+                ? 0.032
+                : (bucket === 'wood' ? (0.052 + strength * 0.035) : (0.045 + strength * 0.03));
             const nEnv = ctx.createGain();
             nEnv.gain.setValueAtTime(0.0001, now);
-            nEnv.gain.linearRampToValueAtTime(bucket === 'metal' ? 0.42 : 0.36, now + 0.002);
+            nEnv.gain.linearRampToValueAtTime(bucket === 'metal' ? 0.42 : (bucket === 'wood' ? 0.48 : 0.36), now + 0.0025);
             nEnv.gain.exponentialRampToValueAtTime(0.0001, now + nDur);
 
             nSrc.connect(nFilter).connect(nEnv).connect(outGain);
@@ -577,13 +717,13 @@ class GreenhouseAudio {
     }
 
     // Called every frame from animate() with the lighting's dayness (1 = noon,
-    // 0 = midnight) and optional rainIntensity (0..1). Cheap: bed gains only
-    // get an automation event when their target actually moves, and the
-    // schedulers are simple timestamp comparisons.
-    update(dayness, rainIntensity) {
+    // 0 = midnight) and optional rainIntensity (0..1) or weather state object.
+    update(dayness, rainOrWeather) {
         this.lastDayness = dayness;
-        if (rainIntensity !== undefined && Number.isFinite(rainIntensity)) {
-            this.setRainIntensity(rainIntensity);
+        if (rainOrWeather && typeof rainOrWeather === 'object') {
+            this.setWeatherAudio(rainOrWeather);
+        } else if (rainOrWeather !== undefined && Number.isFinite(rainOrWeather)) {
+            this.setRainIntensity(rainOrWeather);
         }
         if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return;
         const now = this.ctx.currentTime;
@@ -671,6 +811,8 @@ class GreenhouseAudio {
             musicVolume: +this.settings.music.toFixed(2),
             ambienceVolume: +this.settings.ambience.toFixed(2),
             rainIntensity: +this.rainIntensity.toFixed(2),
+            snowIntensity: +this.snowIntensity.toFixed(2),
+            windSpeed: +this.windSpeed.toFixed(1),
             bedTargets: {
                 day: +Math.max(0, this._bedTargets.day).toFixed(3),
                 night: +Math.max(0, this._bedTargets.night).toFixed(3)

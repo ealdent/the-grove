@@ -323,3 +323,34 @@ test('invalidateShadows skips inactive zero-intensity lights unless forced', () 
     assert.equal(moonLight.shadow.needsUpdate, true);
     assert.ok(context.bulbLights.filter(l => l.castShadow).every(l => l.shadow.needsUpdate));
 });
+
+test('index.html declares <script type="importmap"> before every modulepreload link and module script', () => {
+    const rawHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const html = rawHtml.replace(/<!--[\s\S]*?-->/g, '');
+    const importMapMatch = html.match(/<script\s+type="importmap"\s*>([\s\S]*?)<\/script>/i);
+    assert.ok(importMapMatch, 'index.html must contain a <script type="importmap"> block');
+    const importMapPos = importMapMatch.index;
+    const headClosePos = html.indexOf('</head>');
+    assert.ok(headClosePos > importMapPos, '<script type="importmap"> must live inside <head>');
+
+    const parsed = JSON.parse(importMapMatch[1]);
+    assert.ok(parsed.imports?.three, 'import map must define the bare "three" specifier');
+
+    const preloadMatches = [...html.matchAll(/<link\b[^>]*\brel="modulepreload"[^>]*>/gi)];
+    assert.ok(preloadMatches.length > 0, 'expected modulepreload links in index.html');
+    for (const match of preloadMatches) {
+        assert.ok(
+            importMapPos < match.index,
+            `importmap (pos ${importMapPos}) must appear before ${match[0]} (pos ${match.index})`
+        );
+    }
+
+    const moduleScripts = [...html.matchAll(/<script\b[^>]*\btype="module"[^>]*>/gi)];
+    assert.ok(moduleScripts.length > 0, 'expected module script entry in index.html');
+    for (const match of moduleScripts) {
+        assert.ok(
+            importMapPos < match.index,
+            `importmap (pos ${importMapPos}) must appear before ${match[0]} (pos ${match.index})`
+        );
+    }
+});

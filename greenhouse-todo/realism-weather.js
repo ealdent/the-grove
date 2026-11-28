@@ -10,13 +10,16 @@ const DEFAULT_ROOF_SHAPE = Object.freeze({
     zMax: 5.0,
 });
 
-const DEFAULT_RAIN_INTENSITY = 0.55;
+const DEFAULT_RAIN_INTENSITY = 0;
 const RAIN_STREAK_COUNT = 1200;
+const SNOW_FLAKE_COUNT = 1400;
 const SPLASH_DROP_COUNT = 220;
 const WATER_SPRAY_COUNT = 48;
 const WATER_SPRAY_DURATION = 1.22;
 const EXTERIOR_MARGIN = 0.24;
 const ROOF_CLEARANCE = 0.16;
+const VISIBILITY_THRESHOLD = 0.01;
+const WEATHER_LERP_TAU = 1.0; // ~3 s to reach 95% of new weather target
 
 function makeRng(seed) {
     let s = seed >>> 0;
@@ -158,6 +161,52 @@ export function evaluateRainStreakWorldBounds(anchor, params, state, env) {
         visible: true,
         top: { x: tx, y: ty, z: tz },
         bottom: { x: bx, y: by, z: bz },
+    };
+}
+
+/** Mirror of the GPU exterior snowfall kinematics used for deterministic interior-exclusion verification. */
+export function evaluateSnowFlakeWorldPos(anchor, params, state, env) {
+    const { x: ax, y: groundY, z: az } = anchor;
+    const { phase, speed, size, rank, overhead, flutterAmp, flutterFreq } = params;
+    const { time, snowIntensity, windX, windZ, motion = 1 } = state;
+
+    if (snowIntensity < VISIBILITY_THRESHOLD || rank > snowIntensity) {
+        return { visible: false, pos: null, radius: size };
+    }
+
+    const cycleHeight = overhead > 0.5 ? 9.0 : 12.0;
+    const t = time * (0.10 + 0.90 * motion);
+    const frac = ((t * speed) / cycleHeight + phase) % 1;
+    const u = frac < 0 ? frac + 1 : frac;
+    const fallDist = u * cycleHeight;
+
+    const roofAtAnchor = env.ridgeY - Math.abs(ax) * env.slope + ROOF_CLEARANCE + size;
+    const baseY = (overhead > 0.5 ? roofAtAnchor : groundY) + (1.0 - u) * cycleHeight;
+
+    const wobbleT = t * flutterFreq + phase * Math.PI * 2;
+    const cx = ax + (fallDist - cycleHeight * 0.5) * (windX * 0.48) + Math.sin(wobbleT) * flutterAmp;
+    const cz = az + (fallDist - cycleHeight * 0.5) * (windZ * 0.48) + Math.cos(wobbleT * 0.83 + phase * 3.1) * flutterAmp;
+
+    const margin = EXTERIOR_MARGIN + size;
+    const clearance = ROOF_CLEARANCE + size;
+    const inFoot = Math.abs(cx) < env.halfWidth + margin
+        && cz > env.zMin - margin && cz < env.zMax + margin;
+
+    if (inFoot) {
+        const roofAtPos = env.ridgeY - Math.abs(cx) * env.slope + clearance;
+        if (baseY <= roofAtPos) {
+            return { visible: false, pos: null, radius: size };
+        }
+    }
+
+    if (baseY <= groundY + size * 0.5) {
+        return { visible: false, pos: null, radius: size };
+    }
+
+    return {
+        visible: true,
+        pos: { x: cx, y: baseY, z: cz },
+        radius: size,
     };
 }
 
@@ -362,6 +411,221 @@ function createRainStreaksMesh(env, getGroundHeight, sharedUniforms) {
     mesh.renderOrder = 3;
     const identity = new THREE.Matrix4();
     for (let i = 0; i < RAIN_STREAK_COUNT; i++) mesh.setMatrixAt(i, identity);
+    mesh.instanceMatrix.needsUpdate = true;
+
+    return { mesh, uniforms, anchorArr, paramArr, metaArr };
+}
+
+function createSnowflakesMesh(env, getGroundHeight, sharedUniforms) {
+    const rng = makeRng(0x52c87f19);
+    const geom = new THREE.PlaneGeometry(1, 1, 1, 1);
+
+    const anchorArr = new Float32Array(SNOW_FLAKE_COUNT * 3); // x, groundY, z
+    const paramArr = new Float32Array(SNOW_FLAKE_COUNT * 4);  // phase, fallSpeed, size, rank
+    const metaArr = new Float32Array(SNOW_FLAKE_COUNT * 4);   // overheadFlag, flutterAmp, flutterFreq, spinRate
+
+    const overheadCount = Math.floor(SNOW_FLAKE_COUNT * 0.30);
+    const nearShellCount = Math.floor(SNOW_FLAKE_COUNT * 0.48); // overhead + nearShell = 78% close to glass
+    const padX = env.halfWidth + 0.85;
+    const padZMin = env.zMin - 0.85;
+    const padZMax = env.zMax + 0.85;
+
+    for (let i = 0; i < SNOW_FLAKE_COUNT; i++) {
+        let ax, az, overhead;
+        if (i < overheadCount) {
+            // Overhead snow tumbling directly above the pitched glass roof panels.
+            ax = (rng() * 2 - 1) * (env.halfWidth + 1.4);
+            az = env.zMin - 1.5 + rng() * (env.zMax - env.zMin + 3.0);
+            overhead = 1.0;
+        } else if (i < overheadCount + nearShellCount) {
+            // Concentrated near exterior shell (0.85–11.0 m outside glass walls) for crisp readability.
+            const sidePick = rng();
+            const band = 0.85 + Math.pow(rng(), 1.35) * 10.15;
+            if (sidePick < 0.40) {
+                ax = -(env.halfWidth + band);
+                az = env.zMin - 3.5 + rng() * (env.zMax - env.zMin + 7.0);
+            } else if (sidePick < 0.80) {
+                ax = env.halfWidth + band;
+                az = env.zMin - 3.5 + rng() * (env.zMax - env.zMin + 7.0);
+            } else if (sidePick < 0.91) {
+                ax = (rng() * 2 - 1) * (env.halfWidth + 8.5);
+                az = env.zMin - band;
+            } else {
+                ax = (rng() * 2 - 1) * (env.halfWidth + 8.5);
+                az = env.zMax + band;
+            }
+            overhead = 0.0;
+        } else {
+            // Outer woodland depth layer (11–21 m outside greenhouse) for layered parallax.
+            for (let tries = 0; tries < 24; tries++) {
+                ax = (rng() * 2 - 1) * 28.0;
+                az = (env.zMin - 18.0) + rng() * ((env.zMax + 18.0) - (env.zMin - 18.0));
+                const insidePad = Math.abs(ax) < padX && az > padZMin && az < padZMax;
+                if (!insidePad) break;
+            }
+            if (Math.abs(ax) < padX && az > padZMin && az < padZMax) {
+                ax = ax < 0 ? -padX - 1.2 - rng() * 8 : padX + 1.2 + rng() * 8;
+            }
+            overhead = 0.0;
+        }
+
+        const groundY = safeGroundY(getGroundHeight, ax, az);
+        anchorArr[i * 3 + 0] = ax;
+        anchorArr[i * 3 + 1] = groundY;
+        anchorArr[i * 3 + 2] = az;
+
+        paramArr[i * 4 + 0] = rng();                                     // phase 0..1
+        paramArr[i * 4 + 1] = 1.05 + rng() * 1.15;                       // gentle snow fall m/s
+        paramArr[i * 4 + 2] = 0.022 + rng() * 0.018;                     // flake radius 0.022..0.040 m
+        paramArr[i * 4 + 3] = (i + rng() * 0.85) / SNOW_FLAKE_COUNT;     // progressive density rank
+
+        metaArr[i * 4 + 0] = overhead;
+        metaArr[i * 4 + 1] = 0.14 + rng() * 0.24;                        // flutter amplitude m
+        metaArr[i * 4 + 2] = 0.65 + rng() * 0.80;                        // flutter frequency rad/s
+        metaArr[i * 4 + 3] = (rng() * 2 - 1) * 1.65;                     // tumble spin rad/s
+    }
+
+    geom.setAttribute('aAnchor', new THREE.InstancedBufferAttribute(anchorArr, 3));
+    geom.setAttribute('aParam', new THREE.InstancedBufferAttribute(paramArr, 4));
+    geom.setAttribute('aMeta', new THREE.InstancedBufferAttribute(metaArr, 4));
+
+    const uniforms = {
+        uTime: sharedUniforms.uTime,
+        uSnowIntensity: sharedUniforms.uSnowIntensity,
+        uWindDir: sharedUniforms.uWindDir,
+        uMotion: { value: 1 },
+        uColor: { value: new THREE.Color(0xeef5fb) },
+        uHalfWidth: { value: env.halfWidth },
+        uZMin: { value: env.zMin },
+        uZMax: { value: env.zMax },
+        uRoofRidgeY: { value: env.ridgeY },
+        uRoofSlope: { value: env.slope },
+    };
+
+    const material = new THREE.ShaderMaterial({
+        uniforms,
+        vertexShader: /* glsl */ `
+            uniform float uTime;
+            uniform float uSnowIntensity;
+            uniform vec2 uWindDir;
+            uniform float uMotion;
+            uniform float uHalfWidth;
+            uniform float uZMin;
+            uniform float uZMax;
+            uniform float uRoofRidgeY;
+            uniform float uRoofSlope;
+
+            attribute vec3 aAnchor;
+            attribute vec4 aParam;
+            attribute vec4 aMeta;
+
+            varying vec2 vUv;
+            varying float vAlpha;
+            varying float vSpin;
+
+            void main() {
+                vUv = uv;
+                float phase = aParam.x;
+                float speed = aParam.y;
+                float flakeSize = aParam.z;
+                float rank = aParam.w;
+                float overhead = aMeta.x;
+                float flutterAmp = aMeta.y;
+                float flutterFreq = aMeta.z;
+                float spinRate = aMeta.w;
+
+                if (uSnowIntensity < 0.01 || rank > uSnowIntensity) {
+                    vAlpha = 0.0;
+                    vSpin = 0.0;
+                    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                    return;
+                }
+
+                float cycleHeight = mix(12.0, 9.0, overhead);
+                float t = uTime * mix(0.10, 1.0, uMotion);
+                float u = fract((t * speed) / cycleHeight + phase);
+                float fallDist = u * cycleHeight;
+
+                float roofAtAnchor = uRoofRidgeY - abs(aAnchor.x) * uRoofSlope + 0.16 + flakeSize;
+                float baseY = mix(aAnchor.y, roofAtAnchor, overhead) + (1.0 - u) * cycleHeight;
+
+                float wobbleT = t * flutterFreq + phase * 6.2831853;
+                float cx = aAnchor.x + (fallDist - cycleHeight * 0.5) * (uWindDir.x * 0.48) + sin(wobbleT) * flutterAmp;
+                float cz = aAnchor.z + (fallDist - cycleHeight * 0.5) * (uWindDir.y * 0.48) + cos(wobbleT * 0.83 + phase * 3.1) * flutterAmp;
+
+                // Exact analytic roof and glass-wall envelope clipping so ZERO flakes enter interior.
+                float margin = 0.24 + flakeSize;
+                float clearance = 0.16 + flakeSize;
+                bool inFoot = abs(cx) < (uHalfWidth + margin) && cz > (uZMin - margin) && cz < (uZMax + margin);
+                if (inFoot) {
+                    float roofAtPos = uRoofRidgeY - abs(cx) * uRoofSlope + clearance;
+                    if (baseY <= roofAtPos) {
+                        vAlpha = 0.0;
+                        vSpin = 0.0;
+                        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                        return;
+                    }
+                }
+
+                if (baseY <= aAnchor.y + flakeSize * 0.5) {
+                    vAlpha = 0.0;
+                    vSpin = 0.0;
+                    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                    return;
+                }
+
+                vec3 center = vec3(cx, baseY, cz);
+                float camDist = length(cameraPosition - center);
+                vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+                vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+                float distScale = flakeSize * clamp(1.0 + camDist * 0.030, 1.0, 2.2);
+                vec3 worldPos = center + (camRight * (uv.x - 0.5) + camUp * (uv.y - 0.5)) * (2.0 * distScale);
+
+                float nearFade = smoothstep(0.55, 1.9, camDist);
+                float farFade = 1.0 - smoothstep(22.0, 36.0, camDist);
+                float densityFade = smoothstep(rank, min(1.0, rank + 0.12), uSnowIntensity);
+                float cycleFade = smoothstep(0.0, 0.06, u) * (1.0 - smoothstep(0.93, 1.0, u));
+                vAlpha = nearFade * farFade * densityFade * cycleFade * mix(0.60, 0.90, uSnowIntensity);
+                vSpin = phase * 6.2831853 + t * spinRate;
+
+                gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+            }
+        `,
+        fragmentShader: /* glsl */ `
+            uniform vec3 uColor;
+            varying vec2 vUv;
+            varying float vAlpha;
+            varying float vSpin;
+
+            void main() {
+                if (vAlpha < 0.005) discard;
+                vec2 p = vUv - vec2(0.5);
+                float r = length(p);
+                if (r > 0.5) discard;
+                float cs = cos(vSpin);
+                float sn = sin(vSpin);
+                vec2 rp = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+                float ang = atan(rp.y, rp.x);
+                float petals = 0.88 + 0.12 * cos(ang * 6.0);
+                float disc = smoothstep(0.5 * petals, 0.16, r);
+                float alpha = disc * vAlpha;
+                if (alpha < 0.004) discard;
+                gl_FragColor = vec4(uColor, alpha);
+            }
+        `,
+        transparent: true,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+    });
+
+    const mesh = new THREE.InstancedMesh(geom, material, SNOW_FLAKE_COUNT);
+    mesh.name = 'Exterior drifting snowfall';
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 3;
+    const identity = new THREE.Matrix4();
+    for (let i = 0; i < SNOW_FLAKE_COUNT; i++) mesh.setMatrixAt(i, identity);
     mesh.instanceMatrix.needsUpdate = true;
 
     return { mesh, uniforms, anchorArr, paramArr, metaArr };
@@ -641,6 +905,7 @@ function createPuddlesMesh(env, getGroundHeight, sharedUniforms) {
         shader.uniforms.uTime = sharedUniforms.uTime;
         shader.uniforms.uRainIntensity = sharedUniforms.uRainIntensity;
         shader.uniforms.uWetness = sharedUniforms.uWetness;
+        shader.uniforms.uPuddleWetness = sharedUniforms.uPuddleWetness;
         shader.uniforms.uMotion = motionUniform;
 
         shader.vertexShader = shader.vertexShader
@@ -662,6 +927,7 @@ function createPuddlesMesh(env, getGroundHeight, sharedUniforms) {
                 uniform float uTime;
                 uniform float uRainIntensity;
                 uniform float uWetness;
+                uniform float uPuddleWetness;
                 uniform float uMotion;
                 varying vec3 vPuddleWorldPos;
                 varying vec2 vPuddleData;
@@ -712,11 +978,13 @@ function createPuddlesMesh(env, getGroundHeight, sharedUniforms) {
                 vec3 ghViewPerturb = (viewMatrix * vec4(ghWorldPerturb, 0.0)).xyz;
                 normal = normalize(normal + ghViewPerturb);
 
-                float ghWetTrim = mix(0.32, 0.02, clamp(uWetness, 0.0, 1.0));
-                float ghEdgeAlpha = smoothstep(ghWetTrim, 0.85, ghMask);
+                float ghPuddleAmt = clamp(uPuddleWetness, 0.0, 1.0);
+                float ghWetTrim = mix(0.68, 0.02, ghPuddleAmt);
+                float ghEdgeAlpha = smoothstep(ghWetTrim, 0.88, ghMask);
                 float ghCosV = abs(dot(normal, normalize(vViewPosition)));
                 float ghFresnel = 0.04 + 0.96 * pow(1.0 - ghCosV, 4.5);
-                diffuseColor.a = clamp(ghEdgeAlpha * (0.48 + ghFresnel * 0.44) * mix(0.28, 0.92, uWetness), 0.0, 0.90);
+                float ghEvap = smoothstep(0.01, 0.82, ghPuddleAmt);
+                diffuseColor.a = clamp(ghEdgeAlpha * (0.48 + ghFresnel * 0.44) * ghEvap * 0.92, 0.0, 0.90);
                 if (diffuseColor.a < 0.01) discard;
             `);
     };
@@ -837,19 +1105,66 @@ function createWaterSprayMesh() {
     return { points, uniforms };
 }
 
+function defaultWeatherRecord() {
+    return {
+        kind: 'clear',
+        label: 'Clear sky',
+        code: 0,
+        tempC: 20,
+        humidity: 50,
+        cloudCover: 10,
+        precipMm: 0,
+        windSpeedKmh: 8,
+        windDirDeg: 225,
+        windDirX: 0.08,
+        windDirZ: 0.04,
+        rainIntensity: DEFAULT_RAIN_INTENSITY,
+        snowIntensity: 0,
+        fogDensity: 0.14,
+        condensation: 0.03,
+        puddleWetness: 0,
+        sunbeamScale: 1.25,
+        thunderProbability: 0,
+        isLive: false,
+        observedAt: null,
+    };
+}
+
+function deriveRainWetness(rain) {
+    return rain >= VISIBILITY_THRESHOLD ? THREE.MathUtils.clamp(0.24 + rain * 0.76, 0, 1) : 0.03;
+}
+
+function deriveRainCondensation(rain) {
+    return rain >= VISIBILITY_THRESHOLD ? THREE.MathUtils.clamp(0.30 + rain * 0.62, 0, 1) : 0.03;
+}
+
+function deriveRainPuddleWetness(rain) {
+    return rain >= VISIBILITY_THRESHOLD ? THREE.MathUtils.clamp(0.35 + rain * 0.65, 0, 1) : 0.0;
+}
+
+function lerpScalar(cur, target, alpha) {
+    const next = cur + (target - cur) * alpha;
+    return Math.abs(target - next) < 0.001 ? target : next;
+}
+
 export function createGreenhouseWeather(scene, options = {}) {
     const env = normalizeEnvelope(options.bounds, options.roofShape);
     const getGroundHeight = options.getGroundHeight ?? getWoodlandGroundHeight;
     const prefersReducedMotion = Boolean(options.prefersReducedMotion);
-    const initialRain = Number.isFinite(options.rainIntensity)
-        ? THREE.MathUtils.clamp(options.rainIntensity, 0, 1) : DEFAULT_RAIN_INTENSITY;
+    const onThunder = typeof options.onThunder === 'function' ? options.onThunder : null;
+
+    const cur = defaultWeatherRecord();
+    const target = defaultWeatherRecord();
 
     // Shared uniforms exposed so glazing & surfaces stay 100% synchronized.
     const uniforms = {
         uTime: { value: 0 },
-        uRainIntensity: { value: initialRain },
-        uWetness: { value: THREE.MathUtils.clamp(0.22 + initialRain * 0.78, 0, 1) },
-        uWindDir: { value: new THREE.Vector2(0.18, 0.08) },
+        uRainIntensity: { value: cur.rainIntensity },
+        uSnowIntensity: { value: cur.snowIntensity },
+        uWetness: { value: deriveRainWetness(cur.rainIntensity) },
+        uCondensation: { value: cur.condensation },
+        uPuddleWetness: { value: cur.puddleWetness },
+        uWindDir: { value: new THREE.Vector2(cur.windDirX, cur.windDirZ) },
     };
 
     const group = new THREE.Group();
@@ -858,42 +1173,184 @@ export function createGreenhouseWeather(scene, options = {}) {
     const rain = createRainStreaksMesh(env, getGroundHeight, uniforms);
     const splashes = createEaveSplashMesh(env, getGroundHeight, uniforms);
     const puddles = createPuddlesMesh(env, getGroundHeight, uniforms);
+    const snow = createSnowflakesMesh(env, getGroundHeight, uniforms);
     const spray = createWaterSprayMesh();
 
     const motionVal = prefersReducedMotion ? 0.0 : 1.0;
     rain.uniforms.uMotion.value = motionVal;
     splashes.uniforms.uMotion.value = motionVal;
     puddles.motionUniform.value = motionVal;
+    snow.uniforms.uMotion.value = motionVal;
 
-    rain.mesh.visible = initialRain > 0.005;
-    splashes.points.visible = initialRain > 0.01;
-
-    group.add(rain.mesh, splashes.points, puddles.mesh, spray.points);
+    group.add(rain.mesh, splashes.points, puddles.mesh, snow.mesh, spray.points);
     if (scene && typeof scene.add === 'function') scene.add(group);
 
     // Pre-allocated scratch colors: zero per-frame JS allocations.
     const _dayRainColor = new THREE.Color(0xc6d6de);
     const _nightRainColor = new THREE.Color(0x4b6070);
     const _twilightRainColor = new THREE.Color(0xb8aea8);
+    const _lightningTint = new THREE.Color(0xdceaff);
+    const _daySnowColor = new THREE.Color().setRGB(1.35, 1.42, 1.50);
+    const _nightSnowColor = new THREE.Color().setRGB(0.28, 0.36, 0.48);
+    const _twilightSnowColor = new THREE.Color().setRGB(0.95, 0.86, 0.82);
 
-    let rainIntensity = initialRain;
+    const lightningRng = makeRng(0x4c91e7a3);
+
     let elapsed = 0;
     let lastUpdateTime = null;
     let sprayActive = false;
     let sprayElapsed = 0;
+    let lightningFlash = 0;
+    let strikeAge = -1;
+    let strikePeak = 0;
+    let nextStrikeIn = 12 + lightningRng() * 16;
+    let thunderDelay = -1;
+    let pendingThunderIntensity = 0;
     let disposed = false;
 
+    function syncUniformsAndVisibility() {
+        uniforms.uRainIntensity.value = cur.rainIntensity;
+        uniforms.uSnowIntensity.value = cur.snowIntensity;
+        uniforms.uCondensation.value = cur.condensation;
+        uniforms.uPuddleWetness.value = cur.puddleWetness;
+        uniforms.uWetness.value = THREE.MathUtils.clamp(
+            Math.max(cur.rainIntensity, cur.puddleWetness * 0.92, cur.condensation * 0.65),
+            0,
+            1
+        );
+
+        // Hide precipitation & puddle layers cleanly below 0.01 -> 0 GPU draw calls on dry sunny days.
+        rain.mesh.visible = cur.rainIntensity >= VISIBILITY_THRESHOLD;
+        splashes.points.visible = cur.rainIntensity >= VISIBILITY_THRESHOLD;
+        puddles.mesh.visible = cur.puddleWetness >= VISIBILITY_THRESHOLD;
+        snow.mesh.visible = cur.snowIntensity >= VISIBILITY_THRESHOLD;
+    }
+
+    function copyScalarsTargetToCur() {
+        cur.kind = target.kind;
+        cur.label = target.label;
+        cur.code = target.code;
+        cur.tempC = target.tempC;
+        cur.humidity = target.humidity;
+        cur.cloudCover = target.cloudCover;
+        cur.precipMm = target.precipMm;
+        cur.windSpeedKmh = target.windSpeedKmh;
+        cur.windDirDeg = target.windDirDeg;
+        cur.windDirX = target.windDirX;
+        cur.windDirZ = target.windDirZ;
+        cur.rainIntensity = target.rainIntensity;
+        cur.snowIntensity = target.snowIntensity;
+        cur.fogDensity = target.fogDensity;
+        cur.condensation = target.condensation;
+        cur.puddleWetness = target.puddleWetness;
+        cur.sunbeamScale = target.sunbeamScale;
+        cur.thunderProbability = target.thunderProbability;
+        cur.isLive = target.isLive;
+        cur.observedAt = target.observedAt;
+        uniforms.uWindDir.value.set(cur.windDirX, cur.windDirZ);
+        syncUniformsAndVisibility();
+    }
+
+    function setWeatherState(wx, { immediate = false } = {}) {
+        if (!wx || typeof wx !== 'object') return getWeatherState();
+
+        if (typeof wx.kind === 'string') target.kind = wx.kind;
+        if (typeof wx.label === 'string') target.label = wx.label;
+        if (Number.isFinite(wx.code)) target.code = wx.code;
+        if (Number.isFinite(wx.tempC)) target.tempC = wx.tempC;
+        if (Number.isFinite(wx.humidity)) target.humidity = THREE.MathUtils.clamp(wx.humidity, 0, 100);
+        if (Number.isFinite(wx.cloudCover)) target.cloudCover = THREE.MathUtils.clamp(wx.cloudCover, 0, 100);
+        if (Number.isFinite(wx.precipMm)) target.precipMm = Math.max(0, wx.precipMm);
+        if (Number.isFinite(wx.windSpeedKmh)) target.windSpeedKmh = Math.max(0, wx.windSpeedKmh);
+        if (Number.isFinite(wx.windDirDeg)) target.windDirDeg = ((wx.windDirDeg % 360) + 360) % 360;
+        if (Number.isFinite(wx.windDirX)) target.windDirX = THREE.MathUtils.clamp(wx.windDirX, -0.5, 0.5);
+        if (Number.isFinite(wx.windDirZ)) target.windDirZ = THREE.MathUtils.clamp(wx.windDirZ, -0.5, 0.5);
+        if (Number.isFinite(wx.rainIntensity)) target.rainIntensity = THREE.MathUtils.clamp(wx.rainIntensity, 0, 1);
+        if (Number.isFinite(wx.snowIntensity)) target.snowIntensity = THREE.MathUtils.clamp(wx.snowIntensity, 0, 1);
+        if (Number.isFinite(wx.fogDensity)) target.fogDensity = THREE.MathUtils.clamp(wx.fogDensity, 0, 1);
+        if (Number.isFinite(wx.condensation)) target.condensation = THREE.MathUtils.clamp(wx.condensation, 0, 1);
+        if (Number.isFinite(wx.puddleWetness)) target.puddleWetness = THREE.MathUtils.clamp(wx.puddleWetness, 0, 1);
+        if (Number.isFinite(wx.sunbeamScale)) target.sunbeamScale = THREE.MathUtils.clamp(wx.sunbeamScale, 0, 1.5);
+        if (Number.isFinite(wx.thunderProbability)) target.thunderProbability = THREE.MathUtils.clamp(wx.thunderProbability, 0, 1);
+        if (wx.isLive !== undefined) target.isLive = Boolean(wx.isLive);
+        if (wx.observedAt !== undefined) target.observedAt = wx.observedAt;
+
+        // Keep descriptive metadata up to date immediately; continuous fields lerp smoothly unless immediate.
+        cur.kind = target.kind;
+        cur.label = target.label;
+        cur.code = target.code;
+        cur.isLive = target.isLive;
+        cur.observedAt = target.observedAt;
+
+        if (immediate) {
+            copyScalarsTargetToCur();
+            if (cur.thunderProbability <= 0.2 || prefersReducedMotion) {
+                lightningFlash = 0;
+                strikeAge = -1;
+                thunderDelay = -1;
+            }
+        }
+        return getWeatherState();
+    }
+
+    function getWeatherState() {
+        return { ...cur };
+    }
+
     function setRainIntensity(v) {
-        if (!Number.isFinite(v)) return rainIntensity;
-        rainIntensity = THREE.MathUtils.clamp(v, 0, 1);
-        uniforms.uRainIntensity.value = rainIntensity;
-        rain.mesh.visible = rainIntensity > 0.005;
-        splashes.points.visible = rainIntensity > 0.01;
-        return rainIntensity;
+        if (!Number.isFinite(v)) return cur.rainIntensity;
+        const clamped = THREE.MathUtils.clamp(v, 0, 1);
+        cur.rainIntensity = clamped;
+        target.rainIntensity = clamped;
+
+        // Automatically derive wetness/condensation/puddles when driven directly via setRainIntensity.
+        const wet = deriveRainWetness(clamped);
+        const cond = clamped >= VISIBILITY_THRESHOLD
+            ? deriveRainCondensation(clamped)
+            : (cur.snowIntensity >= VISIBILITY_THRESHOLD ? cur.condensation : 0.03);
+        const puddle = deriveRainPuddleWetness(clamped);
+
+        cur.condensation = cond;
+        target.condensation = cond;
+        cur.puddleWetness = puddle;
+        target.puddleWetness = puddle;
+
+        if (clamped >= VISIBILITY_THRESHOLD) {
+            cur.snowIntensity = 0;
+            target.snowIntensity = 0;
+            cur.kind = clamped > 0.48 ? 'rain' : 'drizzle';
+            target.kind = cur.kind;
+        } else if (cur.snowIntensity < VISIBILITY_THRESHOLD) {
+            cur.kind = 'clear';
+            target.kind = 'clear';
+            cur.thunderProbability = 0;
+            target.thunderProbability = 0;
+            lightningFlash = 0;
+            strikeAge = -1;
+            thunderDelay = -1;
+        }
+
+        syncUniformsAndVisibility();
+        uniforms.uWetness.value = wet;
+        return cur.rainIntensity;
     }
 
     function getRainIntensity() {
-        return rainIntensity;
+        return cur.rainIntensity;
+    }
+
+    function getLightningFlash() {
+        return lightningFlash;
+    }
+
+    // Apply initial options (explicit weather object or explicit numeric rainIntensity; otherwise dry clear).
+    if (options.weather && typeof options.weather === 'object') {
+        setWeatherState(options.weather, { immediate: true });
+    }
+    if (Number.isFinite(options.rainIntensity)) {
+        setRainIntensity(options.rainIntensity);
+    } else if (!options.weather) {
+        syncUniformsAndVisibility();
     }
 
     function triggerWaterSpray(worldPos, intensity = 1) {
@@ -912,6 +1369,53 @@ export function createGreenhouseWeather(scene, options = {}) {
         return true;
     }
 
+    function updateLightning(dt) {
+        if (prefersReducedMotion || cur.thunderProbability <= 0.2) {
+            lightningFlash = 0;
+            strikeAge = -1;
+            thunderDelay = -1;
+            return;
+        }
+        if (dt <= 0) return;
+
+        if (strikeAge >= 0) {
+            strikeAge += dt;
+            if (strikeAge >= 0.65) {
+                strikeAge = -1;
+                lightningFlash = 0;
+            } else {
+                const p1 = Math.exp(-Math.pow((strikeAge - 0.045) / 0.042, 2));
+                const p2 = 0.62 * Math.exp(-Math.pow((strikeAge - 0.21) / 0.062, 2));
+                const tail = strikeAge > 0.21 ? 0.22 * Math.exp(-(strikeAge - 0.21) * 7.5) : 0;
+                lightningFlash = THREE.MathUtils.clamp(strikePeak * Math.max(p1, p2 + tail), 0, 1);
+            }
+        } else {
+            nextStrikeIn -= dt;
+            if (nextStrikeIn <= 0) {
+                strikeAge = 0;
+                strikePeak = 0.68 + lightningRng() * 0.32;
+                lightningFlash = THREE.MathUtils.clamp(strikePeak * 0.85, 0, 1);
+                thunderDelay = 0.9 + lightningRng() * 1.9;
+                pendingThunderIntensity = 0.50 + strikePeak * 0.45;
+                nextStrikeIn = 12 + lightningRng() * 16;
+            }
+        }
+
+        if (thunderDelay >= 0) {
+            thunderDelay -= dt;
+            if (thunderDelay <= 0) {
+                thunderDelay = -1;
+                if (onThunder) {
+                    try {
+                        onThunder(pendingThunderIntensity);
+                    } catch {
+                        // Never let audio callback disrupt frame update.
+                    }
+                }
+            }
+        }
+    }
+
     function update(state = {}) {
         if (disposed) return;
 
@@ -925,29 +1429,49 @@ export function createGreenhouseWeather(scene, options = {}) {
         }
         lastUpdateTime = elapsed;
 
+        if (state.weather && typeof state.weather === 'object') {
+            setWeatherState(state.weather, { immediate: dt <= 0 });
+        }
         if (Number.isFinite(state.rainIntensity)) {
             setRainIntensity(state.rainIntensity);
         }
 
         uniforms.uTime.value = elapsed;
 
-        // Smooth organic wetness response (wets rapidly in rain, lingers & dries slowly).
-        const targetWetness = THREE.MathUtils.clamp(0.18 + rainIntensity * 0.82, 0.15, 1.0);
+        // Smooth ~3 s transition across weather regimes (instant when dt <= 0).
         if (dt > 0) {
-            const rate = targetWetness > uniforms.uWetness.value ? 0.35 : 0.06;
-            uniforms.uWetness.value += (targetWetness - uniforms.uWetness.value) * Math.min(1, dt * rate);
+            const alpha = 1 - Math.exp(-dt / WEATHER_LERP_TAU);
+            cur.rainIntensity = lerpScalar(cur.rainIntensity, target.rainIntensity, alpha);
+            cur.snowIntensity = lerpScalar(cur.snowIntensity, target.snowIntensity, alpha);
+            cur.fogDensity = lerpScalar(cur.fogDensity, target.fogDensity, alpha);
+            cur.condensation = lerpScalar(cur.condensation, target.condensation, alpha);
+            cur.puddleWetness = lerpScalar(cur.puddleWetness, target.puddleWetness, alpha);
+            cur.sunbeamScale = lerpScalar(cur.sunbeamScale, target.sunbeamScale, alpha);
+            cur.thunderProbability = lerpScalar(cur.thunderProbability, target.thunderProbability, alpha);
+            cur.windDirX = lerpScalar(cur.windDirX, target.windDirX, alpha);
+            cur.windDirZ = lerpScalar(cur.windDirZ, target.windDirZ, alpha);
+            cur.windSpeedKmh = lerpScalar(cur.windSpeedKmh, target.windSpeedKmh, alpha);
+            cur.cloudCover = lerpScalar(cur.cloudCover, target.cloudCover, alpha);
+            cur.tempC = lerpScalar(cur.tempC, target.tempC, alpha);
+            cur.humidity = lerpScalar(cur.humidity, target.humidity, alpha);
+            syncUniformsAndVisibility();
         } else {
-            uniforms.uWetness.value = targetWetness;
+            copyScalarsTargetToCur();
         }
 
-        // Gentle organic wind sway modulating rain slant and glass rivulet drift.
+        // Restrained distant storm lightning pulse & delayed thunder callback.
+        updateLightning(dt);
+
+        // Organic wind gust sway centered around live horizontal wind vector.
         const wt = elapsed * (prefersReducedMotion ? 0.02 : 0.18);
+        const windMag = Math.hypot(cur.windDirX, cur.windDirZ);
+        const gust = prefersReducedMotion ? 0.0 : (0.025 + windMag * 0.18);
         uniforms.uWindDir.value.set(
-            0.16 + Math.sin(wt * 0.71) * 0.07 + Math.cos(wt * 0.29) * 0.04,
-            0.07 + Math.cos(wt * 0.53) * 0.05
+            cur.windDirX + (Math.sin(wt * 0.71) * 0.7 + Math.cos(wt * 0.29) * 0.3) * gust,
+            cur.windDirZ + Math.cos(wt * 0.53) * gust * 0.75
         );
 
-        // Lighting harmony for rain streaks & splashes.
+        // Lighting harmony for rain streaks, splashes, and snowfall.
         const dayness = Number.isFinite(state.dayness)
             ? THREE.MathUtils.clamp(state.dayness, 0, 1) : 1;
         const nightness = Number.isFinite(state.nightness)
@@ -960,10 +1484,15 @@ export function createGreenhouseWeather(scene, options = {}) {
             .copy(_dayRainColor)
             .lerp(_twilightRainColor, twilight * 0.45)
             .lerp(_nightRainColor, nightness * 0.85);
+        if (lightningFlash > 0.005) {
+            rain.uniforms.uColor.value.lerp(_lightningTint, lightningFlash * 0.45);
+        }
         splashes.uniforms.uColor.value.copy(rain.uniforms.uColor.value);
 
-        rain.mesh.visible = rainIntensity > 0.005;
-        splashes.points.visible = rainIntensity > 0.01;
+        snow.uniforms.uColor.value
+            .copy(_daySnowColor)
+            .lerp(_twilightSnowColor, twilight * 0.35)
+            .lerp(_nightSnowColor, nightness * 0.72);
 
         // Advance tactile watering spray burst and deactivate cleanly at end.
         if (sprayActive) {
@@ -984,22 +1513,29 @@ export function createGreenhouseWeather(scene, options = {}) {
     }
 
     function stats() {
-        const meshes = [rain.mesh, splashes.points, puddles.mesh, spray.points];
+        const meshes = [rain.mesh, splashes.points, puddles.mesh, snow.mesh, spray.points];
         const visibleDraws = meshes.reduce((acc, obj) => acc + (obj.visible ? 1 : 0), 0);
         const triangles =
             countTriangles(rain.mesh.geometry) * RAIN_STREAK_COUNT +
+            countTriangles(snow.mesh.geometry) * SNOW_FLAKE_COUNT +
             countTriangles(puddles.mesh.geometry);
         return {
             drawCalls: meshes.length,
             visibleDrawCalls: visibleDraws,
             triangles: Math.round(triangles),
             rainStreakCount: RAIN_STREAK_COUNT,
+            snowFlakeCount: SNOW_FLAKE_COUNT,
             splashDropCount: SPLASH_DROP_COUNT,
             puddleCount: puddles.specs.length,
             waterSprayCount: WATER_SPRAY_COUNT,
             sprayActive,
-            rainIntensity,
+            weatherKind: cur.kind,
+            rainIntensity: cur.rainIntensity,
+            snowIntensity: cur.snowIntensity,
+            condensation: cur.condensation,
+            puddleWetness: cur.puddleWetness,
             wetness: uniforms.uWetness.value,
+            lightningFlash,
             prefersReducedMotion,
             envelope: { ...env },
         };
@@ -1009,12 +1545,15 @@ export function createGreenhouseWeather(scene, options = {}) {
         if (disposed) return;
         disposed = true;
         sprayActive = false;
+        lightningFlash = 0;
         rain.mesh.geometry.dispose();
         rain.mesh.material.dispose();
         splashes.points.geometry.dispose();
         splashes.points.material.dispose();
         puddles.mesh.geometry.dispose();
         puddles.mesh.material.dispose();
+        snow.mesh.geometry.dispose();
+        snow.mesh.material.dispose();
         spray.points.geometry.dispose();
         spray.points.material.dispose();
         group.removeFromParent();
@@ -1025,6 +1564,9 @@ export function createGreenhouseWeather(scene, options = {}) {
         uniforms,
         setRainIntensity,
         getRainIntensity,
+        setWeatherState,
+        getWeatherState,
+        getLightningFlash,
         triggerWaterSpray,
         update,
         stats,

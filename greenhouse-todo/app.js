@@ -25,6 +25,7 @@ import { createWoodlandUnderstory } from './realism-understory.js';
 import { createFlowerPrototype } from './realism-flowers.js';
 import { createGreenhouseAtmosphere } from './realism-atmosphere.js';
 import { createGreenhouseWeather } from './realism-weather.js';
+import { createLocalWeatherController, getWeatherPreset, DEFAULT_BENCHMARK_WEATHER } from './local-weather.js';
 import { createInteractiveFloorProps } from './realism-props.js';
 import {
     createPlantShaderController,
@@ -50,6 +51,8 @@ let woodlandReady = Promise.resolve({ loaded: [], failed: [] });
 let forestAtmosphere = null;
 let greenhouseAtmosphere = null;
 let greenhouseWeather = null;
+let localWeather = null;
+let pendingWeatherImmediate = null;
 let greenhouseGroundDetails = null;
 let floorProps = null;
 let plantShaderController = null;
@@ -62,6 +65,44 @@ const _camRight = new THREE.Vector3();
 const _hoverSlotPt = new THREE.Vector3();
 const _hoverCandidates = [];
 const _sprayPos = new THREE.Vector3();
+// Base weather-neutral solar lighting & scratch colors/state for zero-GC weather updates.
+const baseLighting = {
+    sunIntensity: 0,
+    skyFillIntensity: 0,
+    skyFillColor: new THREE.Color(0xb6dbff),
+    fogDensity: 0.020,
+    fogColor: new THREE.Color(0x667568)
+};
+const _lastLightingWx = { cloudFrac: NaN, rainAmt: NaN, snowAmt: NaN, wxFog: NaN, flash: NaN };
+const _skyNightTint = new THREE.Color(0xaeb9c9);
+const _fogTwilightTint = new THREE.Color(0x716e68);
+const _fogNightTint = new THREE.Color(0x070d12);
+const _wxOvercastFog = new THREE.Color(0x5e696d);
+const _wxSnowFog = new THREE.Color(0x8899a6);
+const _wxStormFog = new THREE.Color(0x3b4852);
+const _wxSnowSkyTint = new THREE.Color(0xd2e0ec);
+const _wxStormSkyTint = new THREE.Color(0x6b7c8a);
+const _wxLightningColor = new THREE.Color(0xd8e8ff);
+const _wxWeatherStep = { time: 0, dt: 0, dayness: 1, nightness: 0, twilight: 0 };
+const _wxPlantStep = { time: 0, dt: 0, dayness: 1, lampLevel: 0, sunDir: null, rainIntensity: 0, wetness: 0 };
+const _wxAtmoState = {
+    time: 0,
+    dt: 0,
+    dayness: 1,
+    nightness: 0,
+    twilight: 0,
+    sunDir: null,
+    lampLevel: 0,
+    lampFlicker: 1,
+    fogColor: null,
+    rainIntensity: 0,
+    snowIntensity: 0,
+    sunbeamScale: 0.88,
+    cloudCover: 42,
+    fogDensity: 0.28,
+    lightningFlash: 0
+};
+const _wxAudioState = { rainIntensity: 0, snowIntensity: 0, windSpeed: 0 };
 const frameMetrics = { cpuMs: 0, calls: 0, triangles: 0, pixelRatio: 1, frameMs: 0 };
 const slowFrames = [];
 const quality = { pixelRatio: Math.min(window.devicePixelRatio || 1, 1) };
@@ -227,6 +268,7 @@ const direction = new THREE.Vector3();
 const blocker = document.getElementById('blocker');
 const instructions = document.getElementById('instructions');
 const uiContainer = document.getElementById('ui-container');
+const pauseWeather = document.getElementById('pause-weather');
 const todoModal = document.getElementById('todo-modal');
 const addTodoModal = document.getElementById('add-todo-modal');
 const hoverTooltip = document.getElementById('hover-tooltip');
@@ -709,6 +751,131 @@ function syncAudioControls() {
     ambienceVol.value = Math.round(s.ambience * 100);
 }
 
+function updatePauseWeatherLabel(wx) {
+    if (!pauseWeather) return;
+    if (benchmarkMode || !wx || typeof wx.label !== 'string' || !wx.label) {
+        pauseWeather.style.display = 'none';
+        pauseWeather.textContent = '';
+        return;
+    }
+    if (Number.isFinite(wx.tempC)) {
+        const tempF = Math.round((wx.tempC * 9) / 5 + 32);
+        pauseWeather.textContent = `${wx.label} · ${tempF}°F`;
+    } else {
+        pauseWeather.textContent = wx.label;
+    }
+    pauseWeather.style.display = '';
+}
+
+function applyWeatherLighting(wx, lightning = 0, force = false) {
+    if (!wx) return;
+    const cloudFrac = THREE.MathUtils.clamp((wx.cloudCover ?? 42) / 100, 0, 1);
+    const rainAmt = THREE.MathUtils.clamp(wx.rainIntensity ?? 0, 0, 1);
+    const snowAmt = THREE.MathUtils.clamp(wx.snowIntensity ?? 0, 0, 1);
+    const wxFog = THREE.MathUtils.clamp(wx.fogDensity ?? 0.28, 0, 1);
+    const flash = THREE.MathUtils.clamp(lightning || 0, 0, 1);
+
+    if (!force
+        && Math.abs(cloudFrac - _lastLightingWx.cloudFrac) < 1e-4
+        && Math.abs(rainAmt - _lastLightingWx.rainAmt) < 1e-4
+        && Math.abs(snowAmt - _lastLightingWx.snowAmt) < 1e-4
+        && Math.abs(wxFog - _lastLightingWx.wxFog) < 1e-4
+        && Math.abs(flash - _lastLightingWx.flash) < 1e-4) {
+        return;
+    }
+    _lastLightingWx.cloudFrac = cloudFrac;
+    _lastLightingWx.rainAmt = rainAmt;
+    _lastLightingWx.snowAmt = snowAmt;
+    _lastLightingWx.wxFog = wxFog;
+    _lastLightingWx.flash = flash;
+
+    const dayness = currentDayness;
+    const nightness = 1 - dayness;
+
+    if (sunLight) {
+        const cloudScale = cloudFrac <= 0.42
+            ? THREE.MathUtils.lerp(1.14, 1.0, cloudFrac / 0.42)
+            : THREE.MathUtils.lerp(1.0, 0.64, (cloudFrac - 0.42) / 0.58);
+        const precipDim = 1.0 - rainAmt * 0.42 - snowAmt * 0.12;
+        const fogDim = 1.0 - Math.max(0, wxFog - 0.55) * 0.22;
+        sunLight.intensity = baseLighting.sunIntensity * cloudScale * precipDim * fogDim;
+    }
+
+    if (skyFill) {
+        const overcastLift = (snowAmt * 0.08 + Math.max(0, cloudFrac - 0.5) * 0.04) * dayness;
+        const stormDim = rainAmt * 0.05 * dayness;
+        const flashLift = flash * (0.55 + 0.45 * nightness);
+        skyFill.intensity = Math.max(0.08, baseLighting.skyFillIntensity + overcastLift - stormDim + flashLift);
+        skyFill.color.copy(baseLighting.skyFillColor);
+        if (snowAmt > 0.05) {
+            skyFill.color.lerp(_wxSnowSkyTint, snowAmt * 0.25 * dayness);
+        } else if (rainAmt > 0.1) {
+            skyFill.color.lerp(_wxStormSkyTint, rainAmt * 0.22 * dayness);
+        }
+        if (flash > 0.002) {
+            skyFill.color.lerp(_wxLightningColor, flash * 0.55);
+        }
+    }
+
+    if (scene && scene.fog) {
+        const fogDelta = wxFog < 0.28
+            ? (wxFog - 0.28) * 0.018
+            : (wxFog - 0.28) * 0.0165;
+        scene.fog.density = Math.max(0.012, baseLighting.fogDensity + fogDelta);
+        scene.fog.color.copy(baseLighting.fogColor);
+        if (rainAmt > 0.05) {
+            scene.fog.color.lerp(_wxStormFog, rainAmt * 0.36 * dayness);
+        } else if (snowAmt > 0.05) {
+            scene.fog.color.lerp(_wxSnowFog, snowAmt * 0.32 * dayness);
+        } else if (cloudFrac > 0.65) {
+            scene.fog.color.lerp(_wxOvercastFog, (cloudFrac - 0.65) * 0.42 * dayness);
+        }
+        if (flash > 0.002) {
+            scene.fog.color.lerp(_wxLightningColor, flash * (0.15 + 0.15 * nightness));
+        }
+        forestAtmosphere?.update(scene.fog.color, dayness, nightness, sunDir);
+    }
+}
+
+function syncWeatherSceneImmediate() {
+    const nowSec = performance.now() * 0.001;
+    if (greenhouseWeather) {
+        _wxWeatherStep.time = nowSec;
+        _wxWeatherStep.dt = 0;
+        _wxWeatherStep.dayness = currentDayness;
+        _wxWeatherStep.nightness = 1 - currentDayness;
+        _wxWeatherStep.twilight = skyState.twilight;
+        greenhouseWeather.update(_wxWeatherStep);
+    }
+    const wx = greenhouseWeather ? greenhouseWeather.getWeatherState() : DEFAULT_BENCHMARK_WEATHER;
+    const lightning = greenhouseWeather ? greenhouseWeather.getLightningFlash() : 0;
+    applyWeatherLighting(wx, lightning, true);
+    if (greenhouseAtmosphere) {
+        _wxAtmoState.time = nowSec;
+        _wxAtmoState.dt = 0;
+        _wxAtmoState.dayness = currentDayness;
+        _wxAtmoState.nightness = 1 - currentDayness;
+        _wxAtmoState.twilight = skyState.twilight;
+        _wxAtmoState.sunDir = sunDir;
+        _wxAtmoState.lampLevel = lampState.level;
+        _wxAtmoState.lampFlicker = lampState.flicker;
+        _wxAtmoState.fogColor = scene?.fog?.color;
+        _wxAtmoState.rainIntensity = wx.rainIntensity;
+        _wxAtmoState.snowIntensity = wx.snowIntensity;
+        _wxAtmoState.sunbeamScale = wx.sunbeamScale;
+        _wxAtmoState.cloudCover = wx.cloudCover;
+        _wxAtmoState.fogDensity = wx.fogDensity;
+        _wxAtmoState.lightningFlash = lightning;
+        greenhouseAtmosphere.update(_wxAtmoState);
+    }
+    if (greenhouseAudio) {
+        _wxAudioState.rainIntensity = wx.rainIntensity;
+        _wxAudioState.snowIntensity = wx.snowIntensity;
+        _wxAudioState.windSpeed = wx.windSpeedKmh;
+        greenhouseAudio.setWeatherAudio(_wxAudioState);
+    }
+}
+
 // Everything in this scene is driven by the real position of the sun, which makes
 // it awkward to look at: you cannot see dusk at eleven in the morning. This
 // exposes a settable clock plus a couple of read-backs, which is also how the
@@ -771,28 +938,8 @@ function setupDebugHooks() {
             lastSunUpdate = performance.now();
             lampState.level = lampState.on ? 1 : 0;
             updateLamps(performance.now(), 0);
-            if (typeof greenhouseAtmosphere !== 'undefined' && greenhouseAtmosphere) {
-                greenhouseAtmosphere.update({
-                    time: performance.now() * 0.001,
-                    dt: 0,
-                    dayness: currentDayness,
-                    nightness: 1 - currentDayness,
-                    twilight: skyState.twilight,
-                    sunDir,
-                    lampLevel: lampState.level,
-                    lampFlicker: lampState.flicker,
-                    fogColor: scene?.fog?.color,
-                    rainIntensity: typeof greenhouseWeather !== 'undefined' && greenhouseWeather ? greenhouseWeather.getRainIntensity() : 0
-                });
-            }
-            if (typeof greenhouseWeather !== 'undefined' && greenhouseWeather) {
-                greenhouseWeather.update({
-                    time: performance.now() * 0.001,
-                    dt: 0,
-                    dayness: currentDayness,
-                    nightness: 1 - currentDayness,
-                    twilight: skyState.twilight
-                });
+            if (typeof syncWeatherSceneImmediate === 'function') {
+                syncWeatherSceneImmediate();
             }
             return this.state();
         },
@@ -980,12 +1127,50 @@ function setupDebugHooks() {
         get audio() { return greenhouseAudio; },
         get lights() { return { sunLight, moonLight, skyFill, warmFill, bulbLights }; },
         get weather() { return typeof greenhouseWeather !== 'undefined' ? greenhouseWeather : null; },
+        get localWeather() { return typeof localWeather !== 'undefined' ? localWeather : null; },
         get atmosphere() { return typeof greenhouseAtmosphere !== 'undefined' ? greenhouseAtmosphere : null; },
         get floorProps() { return typeof floorProps !== 'undefined' ? floorProps : null; },
+        setWeather(nameOrState, { immediate = true } = {}) {
+            if (typeof greenhouseWeather === 'undefined' || !greenhouseWeather) return null;
+            if (typeof localWeather !== 'undefined' && localWeather) {
+                let applied = null;
+                pendingWeatherImmediate = immediate;
+                try {
+                    applied = localWeather.setPreset(nameOrState);
+                } finally {
+                    pendingWeatherImmediate = null;
+                }
+                if (applied === null) return null;
+                return greenhouseWeather.getWeatherState();
+            }
+            const resolved = typeof nameOrState === 'string' && typeof getWeatherPreset === 'function'
+                ? getWeatherPreset(nameOrState)
+                : nameOrState;
+            if (!resolved || typeof resolved !== 'object') return null;
+            greenhouseWeather.setWeatherState(resolved, { immediate });
+            if (typeof updatePauseWeatherLabel === 'function') updatePauseWeatherLabel(resolved);
+            if (immediate && typeof syncWeatherSceneImmediate === 'function') {
+                syncWeatherSceneImmediate();
+            }
+            return greenhouseWeather.getWeatherState();
+        },
+        getWeather() {
+            if (typeof greenhouseWeather !== 'undefined' && greenhouseWeather) {
+                return greenhouseWeather.getWeatherState();
+            }
+            if (typeof localWeather !== 'undefined' && localWeather) {
+                return localWeather.getCurrent();
+            }
+            return null;
+        },
         setRainIntensity(v) {
             if (typeof greenhouseWeather === 'undefined' || !greenhouseWeather) return null;
             const applied = greenhouseWeather.setRainIntensity(v);
-            if (typeof greenhouseAudio !== 'undefined' && greenhouseAudio) greenhouseAudio.setRainIntensity(applied);
+            if (typeof syncWeatherSceneImmediate === 'function') {
+                syncWeatherSceneImmediate();
+            } else if (typeof greenhouseAudio !== 'undefined' && greenhouseAudio) {
+                greenhouseAudio.setRainIntensity(applied);
+            }
             return applied;
         },
         state() {
@@ -1003,6 +1188,8 @@ function setupDebugHooks() {
                 lampShadowCasters: lampShadowCount,
                 exposure: +renderer.toneMappingExposure.toFixed(3),
                 fogDensity: scene.fog ? +scene.fog.density.toFixed(5) : null,
+                weatherKind: typeof greenhouseWeather !== 'undefined' && greenhouseWeather
+                    ? greenhouseWeather.getWeatherState().kind : null,
                 drawCalls: renderer.info.render.calls,
                 programs: renderer.info.programs ? renderer.info.programs.length : null
             };
@@ -1081,7 +1268,9 @@ function init() {
         bounds: GREENHOUSE_BOUNDS,
         roofShape: { wallTopY: 6, ridgeY: 11, halfWidth: 8, zMin: -45, zMax: 5 },
         getGroundHeight: getWoodlandGroundHeight,
-        prefersReducedMotion
+        prefersReducedMotion,
+        weather: DEFAULT_BENCHMARK_WEATHER,
+        onThunder: (intensity) => greenhouseAudio.playThunder(intensity)
     });
 
     // 8. Build Greenhouse Environment
@@ -1100,12 +1289,16 @@ function init() {
     botanicalEnvironment = createBotanicalEnvironment(scene);
     buildClutter();
 
-    // 8c. Subtle interactive floor props (weathered watering cans & broken pots/shards)
+    // 8c. Interactive floor props (wooden crates, nested pot stacks, watering cans, broken pots/shards)
     floorProps = createInteractiveFloorProps(scene, {
         renderer,
         potMaterial: getPotMaterial(),
         soilMaterial: getSoilMaterial(),
         metalMaterial: getGlazingFrameMaterial(),
+        woodMaterial: makeWoodMaterial({ repeat: [1, 1] }),
+        potBodyGeometry: sharedGeometry('pot-body', createPatinaPotBodyGeometry),
+        potRimGeometry: sharedGeometry('pot-rim', createPatinaPotRimGeometry),
+        persist: !benchmarkMode,
         bounds: { minX: -7.75, maxX: 7.75, minZ: -44.75, maxZ: 4.75 },
         onImpact: (kind, speed, pan) => greenhouseAudio.playPropImpact(kind, speed, pan),
         onSettled: () => invalidateShadows(false)
@@ -1128,25 +1321,23 @@ function init() {
     // walking into a dark greenhouse and waiting four seconds is not the effect.
     lampState.level = lampState.on ? 1 : 0;
     updateLamps(performance.now(), 0);
-    greenhouseAtmosphere.update({
-        time: 0,
-        dt: 0,
-        dayness: currentDayness,
-        nightness: 1 - currentDayness,
-        twilight: skyState.twilight,
-        sunDir,
-        lampLevel: lampState.level,
-        lampFlicker: lampState.flicker,
-        fogColor: scene.fog?.color,
-        rainIntensity: greenhouseWeather.getRainIntensity()
+    syncWeatherSceneImmediate();
+
+    // 9b. Live local weather (strictly non-blocking; disabled in benchmark mode)
+    localWeather = createLocalWeatherController({
+        disabled: benchmarkMode,
+        search: window.location.search,
+        onWeather: (wx) => {
+            const immediate = pendingWeatherImmediate !== null ? pendingWeatherImmediate : !firstRenderReady;
+            greenhouseWeather?.setWeatherState(wx, { immediate });
+            updatePauseWeatherLabel(wx);
+            if (immediate) {
+                syncWeatherSceneImmediate();
+            }
+        }
     });
-    greenhouseWeather.update({
-        time: 0,
-        dt: 0,
-        dayness: currentDayness,
-        nightness: 1 - currentDayness,
-        twilight: skyState.twilight
-    });
+    const initialWx = localWeather.start();
+    updatePauseWeatherLabel(initialWx);
 
     // 10. Load Saved Data + GPU-sway plant batch controller
     plantShaderController = createPlantShaderController({ prefersReducedMotion });
@@ -1346,31 +1537,15 @@ function syncPlantedMaterials() {
     return changed;
 }
 
-// --- Clutter props (crates, hose, soil bags, nested pot stacks, tabletop stains) ---
-// Interactive watering cans and broken terracotta pots/shards live in realism-props.js.
+// --- Static clutter props (hose, soil bags, tabletop stains) ---
+// Interactive wooden crates, nested terracotta pot stacks, watering cans,
+// and broken terracotta pots/shards live in realism-props.js.
 
 function buildClutter() {
-    const potMat = getPotMaterial();
     const soilMat = getFlatSoilMaterial();
     const _m = new THREE.Matrix4();
     const _q = new THREE.Quaternion();
     const _e = new THREE.Euler();
-
-    // --- Stacked wooden crates in the front corner ---
-    const crateMat = makeWoodMaterial({ repeat: [1, 1] });
-    const crates = [
-        { p: [-6.6, 0.35, -43.2], s: 0.7, ry: 0.1 },
-        { p: [-5.7, 0.3, -43.5], s: 0.6, ry: -0.35 },
-        { p: [-6.4, 0.99, -43.3], s: 0.58, ry: 0.5 }
-    ];
-    for (const c of crates) {
-        const crate = new THREE.Mesh(new THREE.BoxGeometry(c.s, c.s, c.s), crateMat);
-        crate.position.set(c.p[0], c.p[1], c.p[2]);
-        crate.rotation.y = c.ry;
-        crate.castShadow = true;
-        crate.receiveShadow = true;
-        scene.add(crate);
-    }
 
     // --- Coiled garden hose by the door ---
     const galvMat = new THREE.MeshStandardMaterial({ color: 0x8a9298, metalness: 0.85, roughness: 0.4 });
@@ -1412,36 +1587,6 @@ function buildClutter() {
         bagSpill.scale.set(1.3, 1, 0.9);
         scene.add(bagSpill);
     }
-
-    // --- Stacks of empty pots, nested rim-to-rim ---
-    const stacks = [
-        { x: -6.2, z: -18.4, n: 7, lean: 0.035, ry: 0.4 },
-        { x: 6.4, z: -37.2, n: 5, lean: -0.05, ry: -1.1 },
-        { x: 5.95, z: 2.6, n: 4, lean: 0.06, ry: 2.2 }
-    ];
-    const bodyGeom = sharedGeometry('pot-body', createPatinaPotBodyGeometry);
-    const rimGeom = sharedGeometry('pot-rim', createPatinaPotRimGeometry);
-    stacks.forEach((st) => {
-        const g = new THREE.Group();
-        g.position.set(st.x, 0, st.z);
-        g.rotation.y = st.ry;
-        for (let i = 0; i < st.n; i++) {
-            const y = 0.045 * i;
-            const tilt = st.lean * i;
-            const body = new THREE.Mesh(bodyGeom, potMat);
-            body.position.set(Math.sin(tilt) * 0.1 * i, y + 0.1, 0);
-            body.rotation.z = tilt;
-            body.rotation.y = i * 1.3;
-            body.castShadow = true;
-            body.receiveShadow = true;
-            g.add(body);
-            const rim = new THREE.Mesh(rimGeom, potMat);
-            rim.position.set(body.position.x, y + 0.205, 0);
-            rim.rotation.set(Math.PI / 2, 0, tilt);
-            g.add(rim);
-        }
-        scene.add(g);
-    });
 
     // --- Water rings and dirt smudges staining the tabletops ---
     const stainCanvas = document.createElement('canvas');
@@ -3062,7 +3207,8 @@ function updateSunAndLighting() {
     const twilight = 1 - Math.abs(dayness * 2 - 1);
 
     // Canopy-filtered daylight: muted sun, cool skylight and local warm lamps.
-    sunLight.intensity = 1.65 * dayness;
+    baseLighting.sunIntensity = 1.65 * dayness;
+    sunLight.intensity = baseLighting.sunIntensity;
     // Keep the light configuration stable; intensity changes do not compile
     // new shader variants. Shadow maps remain cached between invalidations.
     sunLight.visible = true;
@@ -3100,8 +3246,10 @@ function updateSunAndLighting() {
 
     // A restrained approximation of light bouncing through the room keeps
     // nighttime timber readable instead of crushing every unlit face to black.
-    skyFill.intensity = 0.25 * dayness + 0.24 * nightness;
-    skyFill.color.setHex(0xb6dbff).lerp(new THREE.Color(0xaeb9c9), nightness);
+    baseLighting.skyFillIntensity = 0.25 * dayness + 0.24 * nightness;
+    baseLighting.skyFillColor.setHex(0xb6dbff).lerp(_skyNightTint, nightness);
+    skyFill.intensity = baseLighting.skyFillIntensity;
+    skyFill.color.copy(baseLighting.skyFillColor);
     skyFill.groundColor.setHex(0x4a3a2a).lerp(new THREE.Color(0x554431), nightness);
     // updateLamps() keeps the warm interior bounce in step with the filament.
 
@@ -3180,13 +3328,19 @@ function updateSunAndLighting() {
     // Humid haze. Densest through twilight — cool air over a warm wet floor is
     // exactly when a greenhouse fogs.
     if (scene.fog) {
-        scene.fog.density = 0.020 + nightness * 0.006 + twilight * 0.003;
-        scene.fog.color
+        baseLighting.fogDensity = 0.020 + nightness * 0.006 + twilight * 0.003;
+        baseLighting.fogColor
             .setHex(0x667568)
-            .lerp(new THREE.Color(0x716e68), twilight * 0.3)
-            .lerp(new THREE.Color(0x070d12), nightness * nightness);
-        forestAtmosphere?.update(scene.fog.color, dayness, nightness, dir);
+            .lerp(_fogTwilightTint, twilight * 0.3)
+            .lerp(_fogNightTint, nightness * nightness);
+        scene.fog.density = baseLighting.fogDensity;
+        scene.fog.color.copy(baseLighting.fogColor);
     }
+
+    // Layer live weather modulation (sun clarity, fog density, storm lightning) over solar base.
+    const currentWx = greenhouseWeather ? greenhouseWeather.getWeatherState() : DEFAULT_BENCHMARK_WEATHER;
+    const currentFlash = greenhouseWeather ? greenhouseWeather.getLightningFlash() : 0;
+    applyWeatherLighting(currentWx, currentFlash, true);
 
     // Only redraw active directional shadow maps when their light contributes.
     if (sunLight.intensity > 0.001) sunLight.shadow.needsUpdate = true;
@@ -3734,36 +3888,43 @@ function animate() {
     const timeSec = time * 0.001;
     botanicalEnvironment?.update?.(timeSec);
 
-    // Zero-CPU GPU plant air-draft sway, weather/rain, volumetric atmosphere, and floor prop physics.
-    const rainIntensity = greenhouseWeather ? greenhouseWeather.getRainIntensity() : 0;
-    plantShaderController?.update({
-        time: timeSec,
-        dt: delta,
-        dayness: currentDayness,
-        lampLevel: lampState.level,
-        sunDir,
-        rainIntensity,
-        wetness: greenhouseWeather?.uniforms?.uWetness?.value
-    });
-    greenhouseWeather?.update({
-        time: timeSec,
-        dt: delta,
-        dayness: currentDayness,
-        nightness: 1 - currentDayness,
-        twilight: skyState.twilight
-    });
-    greenhouseAtmosphere?.update({
-        time: timeSec,
-        dt: delta,
-        dayness: currentDayness,
-        nightness: 1 - currentDayness,
-        twilight: skyState.twilight,
-        sunDir,
-        lampLevel: lampState.level,
-        lampFlicker: lampState.flicker,
-        fogColor: scene.fog?.color,
-        rainIntensity
-    });
+    // Zero-CPU GPU plant air-draft sway, live weather, volumetric atmosphere, and floor prop physics.
+    _wxWeatherStep.time = timeSec;
+    _wxWeatherStep.dt = delta;
+    _wxWeatherStep.dayness = currentDayness;
+    _wxWeatherStep.nightness = 1 - currentDayness;
+    _wxWeatherStep.twilight = skyState.twilight;
+    greenhouseWeather?.update(_wxWeatherStep);
+
+    const wx = greenhouseWeather ? greenhouseWeather.getWeatherState() : DEFAULT_BENCHMARK_WEATHER;
+    const lightning = greenhouseWeather ? greenhouseWeather.getLightningFlash() : 0;
+    applyWeatherLighting(wx, lightning, false);
+
+    _wxPlantStep.time = timeSec;
+    _wxPlantStep.dt = delta;
+    _wxPlantStep.dayness = currentDayness;
+    _wxPlantStep.lampLevel = lampState.level;
+    _wxPlantStep.sunDir = sunDir;
+    _wxPlantStep.rainIntensity = wx.rainIntensity;
+    _wxPlantStep.wetness = greenhouseWeather?.uniforms?.uWetness?.value;
+    plantShaderController?.update(_wxPlantStep);
+
+    _wxAtmoState.time = timeSec;
+    _wxAtmoState.dt = delta;
+    _wxAtmoState.dayness = currentDayness;
+    _wxAtmoState.nightness = 1 - currentDayness;
+    _wxAtmoState.twilight = skyState.twilight;
+    _wxAtmoState.sunDir = sunDir;
+    _wxAtmoState.lampLevel = lampState.level;
+    _wxAtmoState.lampFlicker = lampState.flicker;
+    _wxAtmoState.fogColor = scene.fog?.color;
+    _wxAtmoState.rainIntensity = wx.rainIntensity;
+    _wxAtmoState.snowIntensity = wx.snowIntensity;
+    _wxAtmoState.sunbeamScale = wx.sunbeamScale;
+    _wxAtmoState.cloudCover = wx.cloudCover;
+    _wxAtmoState.fogDensity = wx.fogDensity;
+    _wxAtmoState.lightningFlash = lightning;
+    greenhouseAtmosphere?.update(_wxAtmoState);
     if (floorProps) {
         const m = camera.matrixWorld.elements;
         _camRight.set(m[0], m[1], m[2]);
@@ -3773,8 +3934,11 @@ function animate() {
     // Star dome tracks the camera; twinkle needs a per-frame clock.
     updateNightSky(time);
 
-    // Ambient beds + rain-on-glass follow dayness and rainIntensity.
-    greenhouseAudio.update(currentDayness, rainIntensity);
+    // Ambient beds + rain-on-glass + winter wind whisper follow dayness & live weather.
+    _wxAudioState.rainIntensity = wx.rainIntensity;
+    _wxAudioState.snowIntensity = wx.snowIntensity;
+    _wxAudioState.windSpeed = wx.windSpeedKmh;
+    greenhouseAudio.update(currentDayness, _wxAudioState);
 
     prevTime = time;
 
@@ -3832,7 +3996,10 @@ function updateDiagPanel(time) {
     const activeCount = todos.filter(t => !t.completed).length;
     const completedCount = todos.length - activeCount;
     const bulbsOn = `${lampState.on ? 'ON' : 'off'} ${lampState.level.toFixed(2)}`;
-    const rainPct = greenhouseWeather ? `${Math.round(greenhouseWeather.getRainIntensity() * 100)}%` : '-';
+    const wxDiag = greenhouseWeather ? greenhouseWeather.getWeatherState() : null;
+    const weatherText = wxDiag
+        ? `${wxDiag.kind}${wxDiag.rainIntensity >= 0.01 ? ` · rain ${Math.round(wxDiag.rainIntensity * 100)}%` : ''}${wxDiag.snowIntensity >= 0.01 ? ` · snow ${Math.round(wxDiag.snowIntensity * 100)}%` : ''}`
+        : '-';
     const propStats = floorProps ? floorProps.stats() : null;
     const propsText = propStats ? `${propStats.activeProps}/${propStats.totalProps} awake` : '-';
     const programs = info.programs ? info.programs.length : '-';
@@ -3860,7 +4027,7 @@ function updateDiagPanel(time) {
         `Moon         ${skyState.moonAltDeg.toFixed(0)}° ${(skyState.moonPhase * 100).toFixed(0)}%`
             + (moonLight && moonLight.visible ? ` ${moonLight.intensity.toFixed(2)}` : ' —'),
         `Exposure     ${renderer.toneMappingExposure.toFixed(2)}`,
-        `Rain         ${rainPct}`,
+        `Weather      ${weatherText}`,
         `Props        ${propsText}`,
         `Pos          ${cam.x.toFixed(1)}, ${cam.y.toFixed(1)}, ${cam.z.toFixed(1)}`,
         `Todos        ${activeCount} active · ${completedCount} done`

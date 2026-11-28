@@ -114,8 +114,9 @@ export function buildPottingBenches(scene, renderer) {
 export function createThinGlazing(roof = false, weatherUniforms = null) {
     const uniforms = {
         uTime: weatherUniforms?.uTime ?? { value: 0 },
-        uRainIntensity: weatherUniforms?.uRainIntensity ?? { value: 0.55 },
-        uWetness: weatherUniforms?.uWetness ?? { value: 0.65 },
+        uRainIntensity: weatherUniforms?.uRainIntensity ?? { value: 0.0 },
+        uWetness: weatherUniforms?.uWetness ?? { value: 0.03 },
+        uCondensation: weatherUniforms?.uCondensation ?? weatherUniforms?.uWetness ?? { value: 0.03 },
         uWindDir: weatherUniforms?.uWindDir ?? { value: new THREE.Vector2(0.18, 0.08) },
         uIsRoof: { value: roof ? 1.0 : 0.0 },
     };
@@ -131,6 +132,7 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
         shader.uniforms.uTime = uniforms.uTime;
         shader.uniforms.uRainIntensity = uniforms.uRainIntensity;
         shader.uniforms.uWetness = uniforms.uWetness;
+        shader.uniforms.uCondensation = uniforms.uCondensation;
         shader.uniforms.uWindDir = uniforms.uWindDir;
         shader.uniforms.uIsRoof = uniforms.uIsRoof;
 
@@ -152,6 +154,7 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
                 uniform float uTime;
                 uniform float uRainIntensity;
                 uniform float uWetness;
+                uniform float uCondensation;
                 uniform vec2 uWindDir;
                 uniform float uIsRoof;
                 varying vec3 vGhWorldPos;
@@ -264,38 +267,51 @@ export function createThinGlazing(roof = false, weatherUniforms = null) {
                 }
 
                 float ghRainAmt = clamp(uRainIntensity, 0.0, 1.0);
-                float ghWetAmt = clamp(uWetness, 0.0, 1.0);
+                float ghCondAmt = clamp(uCondensation, 0.0, 1.0);
+                float ghCondGate = smoothstep(0.05, 0.15, ghCondAmt);
 
-                // Humid condensation mist concentrated on lower glass near warm damp benches.
-                float ghMistNoise = ghGlassNoise(ghPaneUV * 1.55) * 0.62 + ghGlassNoise(ghPaneUV * 4.6 + 5.7) * 0.38;
-                float ghCondensation = ghCondBand * smoothstep(0.26, 0.88, ghMistNoise) * (0.26 + 0.74 * ghWetAmt);
+                // Humid lower-pane condensation / cool frost film: zero on clear dry days (uCondensation <= 0.05),
+                // soft misting on foggy/snowy days, and wiped clean by falling rain rivulets when raining.
+                float ghCondensation = 0.0;
+                if (ghCondGate > 0.001) {
+                    float ghMistNoise = ghGlassNoise(ghPaneUV * 1.55) * 0.62 + ghGlassNoise(ghPaneUV * 4.6 + 5.7) * 0.38;
+                    ghCondensation = ghCondBand * smoothstep(0.24, 0.86, ghMistNoise) * ghCondAmt * ghCondGate;
+                }
 
-                // Dual-scale realistic ~8-15 mm sliding rivulets + fine clinging raindrop beads.
-                float ghRivSpeed1 = mix(0.84, 1.02, uIsRoof);
-                float ghRivSpeed2 = mix(0.60, 0.76, uIsRoof);
-                vec4 ghRiv1 = ghGlassRivuletLayer(ghPaneUV, uTime, vec2(8.5, 2.2), ghRivSpeed1, ghRainAmt);
-                vec4 ghRiv2 = ghGlassRivuletLayer(ghPaneUV + vec2(3.7, 1.9), uTime, vec2(15.5, 3.6), ghRivSpeed2, ghRainAmt);
-                vec3 ghBeads = ghGlassBeads(ghPaneUV, ghRainAmt * 0.85 + ghWetAmt * 0.25);
-
-                float ghTrailClear = clamp(ghRiv1.w + ghRiv2.w * 0.80, 0.0, 1.0);
-                float ghDropMask = clamp(ghRiv1.z + ghRiv2.z * 0.80 + ghBeads.z * 0.60, 0.0, 1.0);
-                vec2 ghWaterGrad = ghRiv1.xy + ghRiv2.xy * 0.70 + ghBeads.xy * 0.45;
+                // Dual-scale realistic ~8-15 mm sliding rivulets + fine clinging raindrop beads:
+                // strictly gated off when rainIntensity == 0 so dry/foggy/snowy panes never show stray streaks.
+                float ghTrailClear = 0.0;
+                float ghDropMask = 0.0;
+                vec2 ghWaterGrad = vec2(0.0);
+                if (ghRainAmt > 0.005) {
+                    float ghRivSpeed1 = mix(0.84, 1.02, uIsRoof);
+                    float ghRivSpeed2 = mix(0.60, 0.76, uIsRoof);
+                    vec4 ghRiv1 = ghGlassRivuletLayer(ghPaneUV, uTime, vec2(8.5, 2.2), ghRivSpeed1, ghRainAmt);
+                    vec4 ghRiv2 = ghGlassRivuletLayer(ghPaneUV + vec2(3.7, 1.9), uTime, vec2(15.5, 3.6), ghRivSpeed2, ghRainAmt);
+                    vec3 ghBeads = ghGlassBeads(ghPaneUV, ghRainAmt);
+                    float ghRainFade = smoothstep(0.005, 0.10, ghRainAmt);
+                    ghTrailClear = clamp(ghRiv1.w + ghRiv2.w * 0.80, 0.0, 1.0) * ghRainFade;
+                    ghDropMask = clamp(ghRiv1.z + ghRiv2.z * 0.80 + ghBeads.z * 0.60, 0.0, 1.0) * ghRainFade;
+                    ghWaterGrad = (ghRiv1.xy + ghRiv2.xy * 0.70 + ghBeads.xy * 0.45) * ghRainFade;
+                }
 
                 // Sliding rivulets wipe crisp glossy paths through misty condensation.
                 ghCondensation *= (1.0 - ghTrailClear * 0.85);
-                roughnessFactor = clamp(roughnessFactor + ghCondensation * 0.34, 0.04, 0.60);
+                roughnessFactor = clamp(roughnessFactor + ghCondensation * 0.36, 0.04, 0.60);
                 roughnessFactor = mix(roughnessFactor, 0.04, clamp(ghDropMask + ghTrailClear * 0.50, 0.0, 1.0));
             `)
             .replace('#include <normal_fragment_maps>', /* glsl */ `
                 #include <normal_fragment_maps>
-                // Subtle meniscus refraction + upward sky/lamp bias so drops glint cleanly instead of reading dark.
-                vec3 ghWorldPerturb = (ghPaneT * ghWaterGrad.x + ghPaneB * (ghWaterGrad.y + ghDropMask * 0.35)) * (0.065 + 0.075 * ghRainAmt);
-                vec3 ghViewPerturb = (viewMatrix * vec4(ghWorldPerturb, 0.0)).xyz;
-                normal = normalize(normal + ghViewPerturb);
+                // Subtle meniscus refraction + upward sky/lamp bias only when raindrops are present.
+                if (ghDropMask > 0.001 || dot(ghWaterGrad, ghWaterGrad) > 0.0001) {
+                    vec3 ghWorldPerturb = (ghPaneT * ghWaterGrad.x + ghPaneB * (ghWaterGrad.y + ghDropMask * 0.35)) * (0.065 + 0.075 * ghRainAmt);
+                    vec3 ghViewPerturb = (viewMatrix * vec4(ghWorldPerturb, 0.0)).xyz;
+                    normal = normalize(normal + ghViewPerturb);
+                }
 
                 float cosView = abs(dot(normal, normalize(vViewPosition)));
                 float fresnel = 0.04 + 0.96 * pow(1.0 - cosView, 5.0);
-                float humidVeil = ghCondensation * mix(0.090, 0.070, uIsRoof) + ghDropMask * 0.042;
+                float humidVeil = ghCondensation * mix(0.105, 0.078, uIsRoof) + ghDropMask * 0.042;
                 diffuseColor.a = clamp(fresnel + mix(0.012, 0.025, uIsRoof) + humidVeil, 0.0, 0.76);
             `);
     };

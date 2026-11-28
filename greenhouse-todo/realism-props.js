@@ -1,7 +1,12 @@
 import * as THREE from 'three';
+import {
+    createPatinaPotBodyGeometry,
+    createPatinaPotRimGeometry,
+} from './realism-plant-details.js';
 
 /**
- * Interactive floor props and lightweight 2.5D kick/roll physics for greenhouse-todo.
+ * Interactive floor props, 3D crate stacking/toppling, nested terracotta pot stack
+ * toppling, persistence, and spatial 1-hour caretaker sweeper for greenhouse-todo.
  *
  * Builds grounded, realistically scaled closed-manifold PBR floor props:
  *  - 4 weathered metal watering cans (2 galvanized aged zinc, 2 patinated copper)
@@ -9,6 +14,8 @@ import * as THREE from 'three';
  *      * 1 merged static mesh of spilled potting soil fans + small dark clods
  *      * 5 kickable thick-walled broken terracotta half-pot shells
  *      * 15 kickable thick-walled curved terracotta shards (3 per site)
+ *  - 3 interactive stackable wooden crates (3D stack support, sliding & toppling)
+ *  - 3 stacks of nested empty terracotta pots (7 + 5 + 4 = 16 interactive pots)
  *
  * Zero per-frame heap allocations in update(); sleeping props cost ~0 CPU.
  */
@@ -17,6 +24,8 @@ const TAU = Math.PI * 2;
 const HALF_PI = Math.PI * 0.5;
 const GRAVITY = 9.8;
 const PLAYER_RADIUS = 0.34;
+const BENCH_HALF_X = 1.0;
+const BENCH_HALF_Z = 1.5;
 const LEG_HALF_X = 0.89;
 const LEG_HALF_Z = 1.36;
 const LEG_HALF_SIZE = 0.055;
@@ -24,6 +33,23 @@ const IMPACT_COOLDOWN_MS = 110;
 const IMPACT_MIN_SPEED = 0.18;
 const CAN_TIP_THRESHOLD = 0.72;
 const CAN_BODY_ROLL_RADIUS = 0.106;
+const POT_BODY_ROLL_RADIUS = 0.132;
+const DEFAULT_STORAGE_KEY = 'greenhouse-props:v1';
+const DEFAULT_SWEEP_DELAY_MS = 3600_000;
+const CRATE_CLUSTER_DIST = 2.6;
+const POT_CLUSTER_DIST = 2.2;
+const BROKEN_CLUSTER_DIST = 1.8;
+const AISLE_CLEAR_X = 1.95;
+const ENTRANCE_Z = 3.0;
+const ENTRANCE_HALF_X = 2.2;
+
+// Static clutter props in app.js buildClutter() (garden hose + 3 soil bags) kept clear by sweeper.
+const STATIC_CLUTTER_OBSTACLES = Object.freeze([
+    Object.freeze({ x: 6.7, z: 3.5, radius: 0.52 }),
+    Object.freeze({ x: 7.45, z: -12.3, radius: 0.48 }),
+    Object.freeze({ x: 7.3, z: -13.4, radius: 0.48 }),
+    Object.freeze({ x: -7.4, z: -30.6, radius: 0.48 }),
+]);
 
 const DEFAULT_BOUNDS = Object.freeze({
     minX: -7.75,
@@ -37,6 +63,7 @@ const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
 const _qYaw = new THREE.Quaternion();
+const _qPitch = new THREE.Quaternion();
 const _qTilt = new THREE.Quaternion();
 const _qRoll = new THREE.Quaternion();
 const _qFinal = new THREE.Quaternion();
@@ -488,6 +515,44 @@ class ClosedMeshBuilder {
         }
 
         this.addComponent(name, positions, indices, colors, uvs, true);
+    }
+
+    /**
+     * Closed outward-wound axis-aligned rectangular prism with crisp flat face normals
+     * and clean [0, 1] UVs per face. Topologically a strict closed 2-manifold box.
+     */
+    addBox(name, x0, y0, z0, x1, y1, z1, colorTop, colorSide = colorTop, colorBottom = colorSide) {
+        const positions = [];
+        const colors = [];
+        const uvs = [];
+        const indices = [];
+
+        const pushFace = (v0, v1, v2, v3, col) => {
+            const base = positions.length / 3;
+            const verts = [v0, v1, v2, v3];
+            const fuv = [[0, 0], [1, 0], [1, 1], [0, 1]];
+            for (let k = 0; k < 4; k++) {
+                positions.push(verts[k][0], verts[k][1], verts[k][2]);
+                colors.push(clamp(col[0], 0, 1), clamp(col[1], 0, 1), clamp(col[2], 0, 1));
+                uvs.push(fuv[k][0], fuv[k][1]);
+            }
+            indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        };
+
+        // +X face (outward +X)
+        pushFace([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], colorSide);
+        // -X face (outward -X)
+        pushFace([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], colorSide);
+        // +Y face (outward +Y)
+        pushFace([x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], colorTop);
+        // -Y face (outward -Y)
+        pushFace([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], colorBottom);
+        // +Z face (outward +Z)
+        pushFace([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], colorSide);
+        // -Z face (outward -Z)
+        pushFace([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], colorSide);
+
+        this.addComponent(name, positions, indices, colors, uvs, false);
     }
 
     build(name) {
@@ -1051,8 +1116,286 @@ function normalizeBenchCenters(benchCenters) {
 }
 
 /**
+ * Generates compact procedural 128x128 PBR textures for weathered greenhouse crate timber
+ * when caller does not supply a shared woodMaterial. Synchronous, < 2 ms, zero network.
+ */
+function createWeatheredWoodMaterial(anisotropy = 1) {
+    const size = 128;
+    const colorData = new Uint8Array(size * size * 4);
+    const roughData = new Uint8Array(size * size * 4);
+    const bumpData = new Uint8Array(size * size * 4);
+    const seed = 7321;
+
+    for (let y = 0; y < size; y++) {
+        const v = y / (size - 1);
+        // 4 horizontal plank courses with narrow dark seam grooves
+        const plankPos = (v * 4.0) % 1.0;
+        const plankIdx = Math.floor(v * 4.0);
+        const seam = plankPos < 0.04 || plankPos > 0.96 ? 1.0 : 0.0;
+        const plankTint = 0.92 + ((plankIdx * 37) % 5) * 0.035;
+
+        for (let x = 0; x < size; x++) {
+            const u = x / (size - 1);
+            const i = (y * size + x) * 4;
+            const grain = valueNoise2D(u * 4.0 + plankIdx * 3.1, v * 34.0, seed);
+            const fine = valueNoise2D(u * 18.0, v * 52.0, seed + 29);
+            const weather = valueNoise2D(u * 6.0, v * 6.0, seed + 71);
+
+            const shade = (0.78 + grain * 0.22 + fine * 0.08 - weather * 0.09) * plankTint * (seam ? 0.48 : 1.0);
+            const r = 0.56 * shade;
+            const g = 0.44 * shade;
+            const b = 0.31 * shade;
+            const rough = seam ? 0.96 : clamp(0.76 + (1.0 - grain) * 0.16 + weather * 0.08, 0.55, 0.96);
+            const h = seam ? 0.12 : clamp(0.45 + grain * 0.30 + fine * 0.18, 0, 1);
+
+            colorData[i] = Math.round(clamp(r, 0, 1) * 255);
+            colorData[i + 1] = Math.round(clamp(g, 0, 1) * 255);
+            colorData[i + 2] = Math.round(clamp(b, 0, 1) * 255);
+            colorData[i + 3] = 255;
+
+            const rb = Math.round(rough * 255);
+            roughData[i] = roughData[i + 1] = roughData[i + 2] = rb;
+            roughData[i + 3] = 255;
+
+            const hb = Math.round(h * 255);
+            bumpData[i] = bumpData[i + 1] = bumpData[i + 2] = hb;
+            bumpData[i + 3] = 255;
+        }
+    }
+
+    const makeTex = (data, colorSpace) => {
+        const tex = new THREE.DataTexture(data, size, size);
+        tex.colorSpace = colorSpace;
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = anisotropy;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = true;
+        tex.needsUpdate = true;
+        return tex;
+    };
+
+    const map = makeTex(colorData, THREE.SRGBColorSpace);
+    const roughnessMap = makeTex(roughData, THREE.NoColorSpace);
+    const bumpMap = makeTex(bumpData, THREE.NoColorSpace);
+
+    const material = new THREE.MeshStandardMaterial({
+        name: 'Weathered wooden crate fallback',
+        color: 0xffffff,
+        vertexColors: true,
+        map,
+        roughnessMap,
+        bumpMap,
+        bumpScale: 0.004,
+        roughness: 1.0,
+        metalness: 0.0,
+        envMapIntensity: 0.45,
+    });
+    return { material, textures: [map, roughnessMap, bumpMap] };
+}
+
+/**
+ * Unit-scale ([-0.5, +0.5]^3) closed 2-manifold framed wooden packing crate (156 tris).
+ * Composed of a solid recessed plank core plus 4 vertical corner posts and 8 top/bottom
+ * frame rails so scaled crates sit dead-flush on y = 0 or stacked atop lower crates.
+ */
+function createWoodenCrateGeometry() {
+    const b = new ClosedMeshBuilder();
+    const core = 0.472;
+    const frame = 0.415;
+    const outer = 0.5;
+
+    // Slightly warmer recessed inner planks, brighter sun-touched top frame, damp base
+    const colCoreTop = [0.89, 0.87, 0.84];
+    const colCoreSide = [0.85, 0.83, 0.80];
+    const colCoreBot = [0.74, 0.72, 0.69];
+    const colFrameTop = [0.98, 0.96, 0.94];
+    const colFrameSide = [0.93, 0.91, 0.88];
+    const colFrameBot = [0.80, 0.78, 0.75];
+
+    // 1. Recessed plank core body
+    b.addBox('crate core', -core, -core, -core, core, core, core, colCoreTop, colCoreSide, colCoreBot);
+
+    // 2. Four vertical corner posts spanning full height [-0.5, 0.5]
+    b.addBox('crate post -x-z', -outer, -outer, -outer, -frame, outer, -frame, colFrameTop, colFrameSide, colFrameBot);
+    b.addBox('crate post +x-z', frame, -outer, -outer, outer, outer, -frame, colFrameTop, colFrameSide, colFrameBot);
+    b.addBox('crate post -x+z', -outer, -outer, frame, -frame, outer, outer, colFrameTop, colFrameSide, colFrameBot);
+    b.addBox('crate post +x+z', frame, -outer, frame, outer, outer, outer, colFrameTop, colFrameSide, colFrameBot);
+
+    // 3. Four top perimeter rails connecting posts (non-coplanar with posts)
+    b.addBox('crate top rail -z', -frame, frame, -outer, frame, outer, -frame, colFrameTop, colFrameSide, colFrameBot);
+    b.addBox('crate top rail +z', -frame, frame, frame, frame, outer, outer, colFrameTop, colFrameSide, colFrameBot);
+    b.addBox('crate top rail -x', -outer, frame, -frame, -frame, outer, frame, colFrameTop, colFrameSide, colFrameBot);
+    b.addBox('crate top rail +x', frame, frame, -frame, outer, outer, frame, colFrameTop, colFrameSide, colFrameBot);
+
+    // 4. Four bottom perimeter rails connecting posts
+    b.addBox('crate bot rail -z', -frame, -outer, -outer, frame, -frame, -frame, colFrameSide, colFrameSide, colFrameBot);
+    b.addBox('crate bot rail +z', -frame, -outer, frame, frame, -frame, outer, colFrameSide, colFrameSide, colFrameBot);
+    b.addBox('crate bot rail -x', -outer, -outer, -frame, -frame, -frame, frame, colFrameSide, colFrameSide, colFrameBot);
+    b.addBox('crate bot rail +x', frame, -outer, -frame, outer, -frame, frame, colFrameSide, colFrameSide, colFrameBot);
+
+    return b.build('Interactive wooden greenhouse crate');
+}
+
+/**
+ * Merges a closed terracotta pot body geometry and closed rim torus geometry into one
+ * shared BufferGeometry (halving draw calls for nested pot stacks) with base flush at y = 0.
+ * Never mutates or disposes caller-supplied geometries.
+ */
+function createCombinedStackPotGeometry(bodySource, rimSource) {
+    const ownedFallbackBody = !bodySource;
+    const ownedFallbackRim = !rimSource;
+    const bodyGeom = bodySource || createPatinaPotBodyGeometry();
+    const rimGeom = rimSource || createPatinaPotRimGeometry();
+
+    const positions = [];
+    const normals = [];
+    const colors = [];
+    const uvs = [];
+    const indices = [];
+    const parts = [];
+
+    const appendGeom = (geom, matrix, fallbackPartName) => {
+        const posAttr = geom.attributes.position;
+        let normAttr = geom.attributes.normal;
+        if (!normAttr) {
+            const temp = geom.clone();
+            temp.computeVertexNormals();
+            normAttr = temp.attributes.normal;
+            temp.dispose();
+        }
+        const colAttr = geom.attributes.color;
+        const uvAttr = geom.attributes.uv;
+        const idxAttr = geom.index;
+
+        const vertexStart = positions.length / 3;
+        const indexStart = indices.length;
+        const normalMat = new THREE.Matrix3().getNormalMatrix(matrix);
+        const vPos = new THREE.Vector3();
+        const vNorm = new THREE.Vector3();
+
+        for (let i = 0; i < posAttr.count; i++) {
+            vPos.fromBufferAttribute(posAttr, i).applyMatrix4(matrix);
+            positions.push(vPos.x, vPos.y, vPos.z);
+
+            vNorm.fromBufferAttribute(normAttr, i).applyMatrix3(normalMat).normalize();
+            if (!Number.isFinite(vNorm.x) || vNorm.lengthSq() < 1e-8) vNorm.set(0, 1, 0);
+            normals.push(vNorm.x, vNorm.y, vNorm.z);
+
+            if (colAttr) {
+                colors.push(
+                    clamp(colAttr.getX(i), 0, 1),
+                    clamp(colAttr.getY(i), 0, 1),
+                    clamp(colAttr.getZ(i), 0, 1)
+                );
+            } else {
+                colors.push(1, 1, 1);
+            }
+
+            if (uvAttr) {
+                uvs.push(clamp(uvAttr.getX(i), 0, 1), clamp(uvAttr.getY(i), 0, 1));
+            } else {
+                uvs.push(0.5, 0.5);
+            }
+        }
+
+        let addedIndices = 0;
+        if (idxAttr) {
+            const arr = idxAttr.array;
+            for (let i = 0; i < arr.length; i++) {
+                indices.push(vertexStart + arr[i]);
+            }
+            addedIndices = arr.length;
+        } else {
+            for (let i = 0; i < posAttr.count; i++) {
+                indices.push(vertexStart + i);
+            }
+            addedIndices = posAttr.count;
+        }
+
+        if (Array.isArray(geom.userData?.parts) && geom.userData.parts.length > 0) {
+            for (const p of geom.userData.parts) {
+                parts.push({
+                    name: p.name || fallbackPartName,
+                    vertexStart: vertexStart + p.vertexStart,
+                    vertexCount: p.vertexCount,
+                    indexStart: indexStart + p.indexStart,
+                    indexCount: p.indexCount,
+                });
+            }
+        } else {
+            parts.push({
+                name: geom.name || fallbackPartName,
+                vertexStart,
+                vertexCount: posAttr.count,
+                indexStart,
+                indexCount: addedIndices,
+            });
+        }
+    };
+
+    const bodyMat = new THREE.Matrix4().makeTranslation(0, 0.1, 0);
+    const rimMat = new THREE.Matrix4().makeRotationX(HALF_PI).setPosition(0, 0.205, 0);
+    appendGeom(bodyGeom, bodyMat, 'stack pot body');
+    appendGeom(rimGeom, rimMat, 'stack pot rim');
+
+    if (ownedFallbackBody) bodyGeom.dispose();
+    if (ownedFallbackRim) rimGeom.dispose();
+
+    const combined = new THREE.BufferGeometry();
+    combined.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    combined.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    combined.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    combined.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    combined.setIndex(indices);
+    combined.computeBoundingBox();
+    // Ensure base sits dead-flush at y = 0 regardless of subtle lathe pole rounding
+    if (combined.boundingBox && Math.abs(combined.boundingBox.min.y) > 1e-6) {
+        combined.translate(0, -combined.boundingBox.min.y, 0);
+        combined.computeBoundingBox();
+    }
+    combined.computeBoundingSphere();
+    combined.name = 'Interactive stacked terracotta pot';
+    combined.userData.parts = parts;
+    combined.userData.triangles = indices.length / 3;
+    return combined;
+}
+
+/**
+ * Samples compact extremal support points on a BufferGeometry across 26 directions
+ * so tipped/rolling props compute exact floor contact with zero per-frame allocations.
+ */
+function computeSupportHull(geometry) {
+    const pos = geometry.attributes.position;
+    const chosen = new Set();
+    for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dz = -1; dz <= 1; dz++) {
+                if (dx === 0 && dy === 0 && dz === 0) continue;
+                let bestIdx = 0;
+                let bestDot = -Infinity;
+                for (let i = 0; i < pos.count; i++) {
+                    const d = pos.getX(i) * dx + pos.getY(i) * dy + pos.getZ(i) * dz;
+                    if (d > bestDot) { bestDot = d; bestIdx = i; }
+                }
+                chosen.add(bestIdx);
+            }
+        }
+    }
+    const pts = new Float32Array(chosen.size * 3);
+    let k = 0;
+    for (const idx of chosen) {
+        pts[k++] = pos.getX(idx);
+        pts[k++] = pos.getY(idx);
+        pts[k++] = pos.getZ(idx);
+    }
+    return pts;
+}
+
+/**
  * Resolve circle vs wooden bench legs at (tx +/- 0.89, tz +/- 1.36) with half-extent 0.055 m.
- * Allows props to roll freely underneath benches while bouncing realistically off legs.
+ * Allows low props (watering cans, broken pots, shards, loose terracotta pots) to roll freely
+ * underneath benches while bouncing realistically off legs.
  */
 function collideWithBenchLegs(prop, benches) {
     let maxImpact = 0;
@@ -1071,12 +1414,12 @@ function collideWithBenchLegs(prop, benches) {
                 const lz = tz + sz * LEG_HALF_Z;
                 const closestX = clamp(prop.x, lx - LEG_HALF_SIZE, lx + LEG_HALF_SIZE);
                 const closestZ = clamp(prop.z, lz - LEG_HALF_SIZE, lz + LEG_HALF_SIZE);
-                let dx = prop.x - closestX;
-                let dz = prop.z - closestZ;
+                const dx = prop.x - closestX;
+                const dz = prop.z - closestZ;
                 const d2 = dx * dx + dz * dz;
                 if (d2 >= r * r) continue;
 
-                let dist = Math.sqrt(d2);
+                const dist = Math.sqrt(d2);
                 let nx, nz;
                 if (dist > 1e-6) {
                     nx = dx / dist;
@@ -1085,7 +1428,6 @@ function collideWithBenchLegs(prop, benches) {
                     prop.x += nx * push;
                     prop.z += nz * push;
                 } else {
-                    // Center inside leg AABB: eject along shallowest axis
                     const penX = LEG_HALF_SIZE - Math.abs(prop.x - lx);
                     const penZ = LEG_HALF_SIZE - Math.abs(prop.z - lz);
                     if (penX < penZ) {
@@ -1106,7 +1448,6 @@ function collideWithBenchLegs(prop, benches) {
                     const bounce = (1 + prop.restitution) * vn;
                     prop.vx -= bounce * nx;
                     prop.vz -= bounce * nz;
-                    // Tangential deflection induces natural spin
                     const vt = -prop.vx * nz + prop.vz * nx;
                     prop.vyaw += clamp(vt * 1.6, -4, 4);
                 }
@@ -1117,20 +1458,351 @@ function collideWithBenchLegs(prop, benches) {
 }
 
 /**
- * Create the interactive floor prop ensemble and lightweight 2.5D physics system.
+ * Resolve circle vs full potting-bench footprints (tx +/- 1.0, tz +/- 1.5).
+ * Prevents tall wooden crates from clipping into potting bench tops or aprons.
+ */
+function collideWithBenchFootprints(prop, benches) {
+    let maxImpact = 0;
+    const r = prop.radius;
+    const reachX = BENCH_HALF_X + r + 0.05;
+    const reachZ = BENCH_HALF_Z + r + 0.05;
+
+    for (let i = 0; i < benches.length; i++) {
+        const tx = benches[i].x;
+        const tz = benches[i].z;
+        if (Math.abs(prop.x - tx) > reachX || Math.abs(prop.z - tz) > reachZ) continue;
+
+        const closestX = clamp(prop.x, tx - BENCH_HALF_X, tx + BENCH_HALF_X);
+        const closestZ = clamp(prop.z, tz - BENCH_HALF_Z, tz + BENCH_HALF_Z);
+        const dx = prop.x - closestX;
+        const dz = prop.z - closestZ;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= r * r) continue;
+
+        const dist = Math.sqrt(d2);
+        let nx, nz;
+        if (dist > 1e-6) {
+            nx = dx / dist;
+            nz = dz / dist;
+            const push = r - dist;
+            prop.x += nx * push;
+            prop.z += nz * push;
+        } else {
+            const penX = BENCH_HALF_X - Math.abs(prop.x - tx);
+            const penZ = BENCH_HALF_Z - Math.abs(prop.z - tz);
+            if (penX < penZ) {
+                nx = prop.x >= tx ? 1 : -1;
+                nz = 0;
+                prop.x = tx + nx * (BENCH_HALF_X + r);
+            } else {
+                nx = 0;
+                nz = prop.z >= tz ? 1 : -1;
+                prop.z = tz + nz * (BENCH_HALF_Z + r);
+            }
+        }
+
+        const vn = prop.vx * nx + prop.vz * nz;
+        if (vn < 0) {
+            const speed = -vn;
+            if (speed > maxImpact) maxImpact = speed;
+            const bounce = (1 + prop.restitution) * vn;
+            prop.vx -= bounce * nx;
+            prop.vz -= bounce * nz;
+            const vt = -prop.vx * nz + prop.vz * nx;
+            prop.vyaw += clamp(vt * 1.1, -3, 3);
+        }
+    }
+    return maxImpact;
+}
+
+function overlapsBenchFootprint(x, z, r, benches) {
+    const r2 = r * r;
+    for (let i = 0; i < benches.length; i++) {
+        const tx = benches[i].x;
+        const tz = benches[i].z;
+        const cx = clamp(x, tx - BENCH_HALF_X, tx + BENCH_HALF_X);
+        const cz = clamp(z, tz - BENCH_HALF_Z, tz + BENCH_HALF_Z);
+        const dx = x - cx;
+        const dz = z - cz;
+        if (dx * dx + dz * dz < r2) return true;
+    }
+    return false;
+}
+
+function overlapsBenchLegs(x, z, r, benches) {
+    const r2 = r * r;
+    const reachX = LEG_HALF_X + LEG_HALF_SIZE + r + 0.02;
+    const reachZ = LEG_HALF_Z + LEG_HALF_SIZE + r + 0.02;
+    for (let i = 0; i < benches.length; i++) {
+        const tx = benches[i].x;
+        const tz = benches[i].z;
+        if (Math.abs(x - tx) > reachX || Math.abs(z - tz) > reachZ) continue;
+        for (let sx = -1; sx <= 1; sx += 2) {
+            const lx = tx + sx * LEG_HALF_X;
+            for (let sz = -1; sz <= 1; sz += 2) {
+                const lz = tz + sz * LEG_HALF_Z;
+                const cx = clamp(x, lx - LEG_HALF_SIZE, lx + LEG_HALF_SIZE);
+                const cz = clamp(z, lz - LEG_HALF_SIZE, lz + LEG_HALF_SIZE);
+                const dx = x - cx;
+                const dz = z - cz;
+                if (dx * dx + dz * dz < r2) return true;
+            }
+        }
+    }
+    return false;
+}
+
+function overlapsStaticClutter(x, z, r) {
+    for (let i = 0; i < STATIC_CLUTTER_OBSTACLES.length; i++) {
+        const obs = STATIC_CLUTTER_OBSTACLES[i];
+        const minD = r + obs.radius;
+        const dx = x - obs.x;
+        const dz = z - obs.z;
+        if (dx * dx + dz * dz < minD * minD) return true;
+    }
+    return false;
+}
+
+/**
+ * Deterministic single-linkage clustering in XZ by Euclidean threshold `maxDist`.
+ */
+function clusterSingleLinkage(items, maxDist) {
+    const n = items.length;
+    if (n === 0) return [];
+    const visited = new Uint8Array(n);
+    const maxD2 = maxDist * maxDist;
+    const clusters = [];
+
+    for (let i = 0; i < n; i++) {
+        if (visited[i]) continue;
+        visited[i] = 1;
+        const cluster = [];
+        const queue = [i];
+        while (queue.length > 0) {
+            const idx = queue.shift();
+            const a = items[idx];
+            cluster.push(a);
+            for (let j = 0; j < n; j++) {
+                if (visited[j]) continue;
+                const b = items[j];
+                const dx = a.x - b.x;
+                const dz = a.z - b.z;
+                if (dx * dx + dz * dz <= maxD2) {
+                    visited[j] = 1;
+                    queue.push(j);
+                }
+            }
+        }
+        clusters.push(cluster);
+    }
+    return clusters;
+}
+
+/**
+ * Finds the closest clear, out-of-the-way perimeter wall, corner, or bench-edge spot
+ * near (cx, cz) inside greenhouse bounds while staying clear of the central walking aisle
+ * (|x| < 1.95 m), entrance zone (z > 3.0 && |x| < 2.2), benches (full footprint for crates/
+ * tall stacks; bench legs for low cans/shards/isolated pots), static clutter, and occupied spots.
+ */
+function nearestTidySpot(cx, cz, radius, {
+    bounds,
+    benches,
+    avoidBenchFootprint = false,
+    preferWall = false,
+    occupiedSpots = [],
+    wallPairSep = 0,
+}) {
+    const wallMargin = radius + 0.14;
+    const minWallX = bounds.minX + wallMargin;
+    const maxWallX = bounds.maxX - wallMargin;
+    const minWallZ = bounds.minZ + wallMargin;
+    const maxWallZ = bounds.maxZ - wallMargin;
+    const aisleMinAbsX = AISLE_CLEAR_X + (avoidBenchFootprint ? radius * 0.45 : 0.04);
+
+    const isPointValid = (px, pz, r, checkAisle = true, checkClutter = true) => {
+        if (px < bounds.minX + r + 0.03 || px > bounds.maxX - r - 0.03) return false;
+        if (pz < bounds.minZ + r + 0.03 || pz > bounds.maxZ - r - 0.03) return false;
+        if (checkAisle && Math.abs(px) < aisleMinAbsX) return false;
+        if (pz > ENTRANCE_Z - r && Math.abs(px) < ENTRANCE_HALF_X + r) return false;
+        if (avoidBenchFootprint) {
+            if (overlapsBenchFootprint(px, pz, r + 0.05, benches)) return false;
+        } else if (overlapsBenchLegs(px, pz, r + 0.05, benches)) {
+            return false;
+        }
+        if (checkClutter && overlapsStaticClutter(px, pz, r + 0.06)) return false;
+        for (let i = 0; i < occupiedSpots.length; i++) {
+            const s = occupiedSpots[i];
+            const minD = r + s.radius + 0.08;
+            const dx = px - s.x;
+            const dz = pz - s.z;
+            if (dx * dx + dz * dz < minD * minD) return false;
+        }
+        return true;
+    };
+
+    const isCandValid = (cand, checkAisle = true, checkClutter = true) => {
+        if (wallPairSep > 0) {
+            const half = wallPairSep * 0.5;
+            const ax = cand.x - cand.tangentX * half;
+            const az = cand.z - cand.tangentZ * half;
+            const bx = cand.x + cand.tangentX * half;
+            const bz = cand.z + cand.tangentZ * half;
+            return isPointValid(ax, az, radius, checkAisle, checkClutter)
+                && isPointValid(bx, bz, radius, checkAisle, checkClutter);
+        }
+        return isPointValid(cand.x, cand.z, radius, checkAisle, checkClutter);
+    };
+
+    const candidates = [];
+    const offsets = [0, 0.55, -0.55, 1.1, -1.1, 1.75, -1.75, 2.4, -2.4, 3.2, -3.2, 4.2, -4.2, 5.6, -5.6];
+
+    // 1. Perimeter walls & corners
+    for (let i = 0; i < offsets.length; i++) {
+        const d = offsets[i];
+        const zClamped = clamp(cz + d, minWallZ, maxWallZ);
+        const xClamped = clamp(cx + d, minWallX, maxWallX);
+        // Left wall
+        candidates.push({ x: minWallX, z: zClamped, wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: 1, normalZ: 0, isWall: true });
+        // Right wall
+        candidates.push({ x: maxWallX, z: zClamped, wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: -1, normalZ: 0, isWall: true });
+        // Back wall
+        candidates.push({ x: xClamped, z: minWallZ, wallYaw: 0, tangentX: 1, tangentZ: 0, normalX: 0, normalZ: 1, isWall: true });
+        // Front wall
+        candidates.push({ x: xClamped, z: maxWallZ, wallYaw: 0, tangentX: 1, tangentZ: 0, normalX: 0, normalZ: -1, isWall: true });
+    }
+
+    // Explicit aisle-clearing anchors on back/front walls so items pushed near x=0 snap cleanly beside the aisle
+    const backAnchorX = aisleMinAbsX + (wallPairSep > 0 ? wallPairSep * 0.5 : 0) + 0.15;
+    const frontAnchorX = ENTRANCE_HALF_X + radius + (wallPairSep > 0 ? wallPairSep * 0.5 : 0) + 0.2;
+    for (const sign of [-1, 1]) {
+        for (const extra of [0, 0.9, 1.8, 3.0]) {
+            candidates.push({
+                x: clamp(sign * (backAnchorX + extra), minWallX, maxWallX),
+                z: minWallZ,
+                wallYaw: 0, tangentX: 1, tangentZ: 0, normalX: 0, normalZ: 1, isWall: true,
+            });
+            candidates.push({
+                x: clamp(sign * (frontAnchorX + extra), minWallX, maxWallX),
+                z: maxWallZ,
+                wallYaw: 0, tangentX: 1, tangentZ: 0, normalX: 0, normalZ: -1, isWall: true,
+            });
+        }
+    }
+
+    // Interior corners
+    const cornerExtra = wallPairSep > 0 ? wallPairSep * 0.5 : 0;
+    candidates.push(
+        { x: minWallX, z: minWallZ + cornerExtra, wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: 1, normalZ: 0, isWall: true },
+        { x: maxWallX, z: minWallZ + cornerExtra, wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: -1, normalZ: 0, isWall: true },
+        { x: minWallX, z: maxWallZ - cornerExtra, wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: 1, normalZ: 0, isWall: true },
+        { x: maxWallX, z: maxWallZ - cornerExtra, wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: -1, normalZ: 0, isWall: true }
+    );
+
+    // 2. Nearest bench edges (outer aisle side; plus tucked inner under-bench lip for low props)
+    const benchOrder = benches
+        .map(b => ({ b, d2: (b.x - cx) * (b.x - cx) + (b.z - cz) * (b.z - cz) }))
+        .sort((a, b) => a.d2 - b.d2);
+    const benchLimit = Math.min(6, benchOrder.length);
+    const benchOffsets = [0, 0.45, -0.45, 0.9, -0.9];
+
+    for (let bi = 0; bi < benchLimit; bi++) {
+        const b = benchOrder[bi].b;
+        const sideSign = b.x >= 0 ? 1 : -1;
+        const outerX = b.x + sideSign * (BENCH_HALF_X + radius + 0.12);
+        const innerX = b.x - sideSign * (BENCH_HALF_X - radius - 0.10);
+        const zBase = clamp(cz, b.z - 1.05, b.z + 1.05);
+
+        for (let oi = 0; oi < benchOffsets.length; oi++) {
+            const zc = clamp(zBase + benchOffsets[oi], b.z - 1.15, b.z + 1.15);
+            candidates.push({
+                x: outerX, z: zc,
+                wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: sideSign, normalZ: 0, isWall: false,
+            });
+            if (!avoidBenchFootprint) {
+                candidates.push({
+                    x: innerX, z: clamp(zBase + benchOffsets[oi], b.z - 0.98, b.z + 0.98),
+                    wallYaw: 0, tangentX: 0, tangentZ: 1, normalX: -sideSign, normalZ: 0, isWall: false,
+                });
+            }
+        }
+    }
+
+    const pickBest = (wallOnly, checkAisle, checkClutter) => {
+        let best = null;
+        let bestScore = Infinity;
+        for (let i = 0; i < candidates.length; i++) {
+            const c = candidates[i];
+            if (wallOnly && !c.isWall) continue;
+            if (!isCandValid(c, checkAisle, checkClutter)) continue;
+            const dist = Math.hypot(c.x - cx, c.z - cz);
+            // Tiny tie-break preferring perimeter walls when roughly equidistant
+            const score = dist - (c.isWall ? 0.12 : 0);
+            if (score < bestScore) {
+                bestScore = score;
+                best = c;
+            }
+        }
+        return best;
+    };
+
+    if (preferWall) {
+        const wallSpot = pickBest(true, true, true)
+            || pickBest(true, true, false)
+            || pickBest(false, true, true);
+        if (wallSpot) return wallSpot;
+    } else {
+        const anySpot = pickBest(false, true, true)
+            || pickBest(false, true, false);
+        if (anySpot) return anySpot;
+    }
+
+    // Fallback: relax aisle/clutter only if bounds are unusually tiny, still staying strictly in-bounds
+    const relaxed = pickBest(false, false, false);
+    if (relaxed) return relaxed;
+
+    return {
+        x: clamp(cx, minWallX, maxWallX),
+        z: clamp(cz, minWallZ, maxWallZ),
+        wallYaw: 0,
+        tangentX: 0,
+        tangentZ: 1,
+        normalX: cx >= 0 ? -1 : 1,
+        normalZ: 0,
+        isWall: true,
+    };
+}
+
+/**
+ * Create the interactive floor prop ensemble, 3D stackable wooden crates,
+ * toppleable nested terracotta pot stacks, persistence, and 1-hour spatial sweeper.
  */
 export function createInteractiveFloorProps(scene, {
     renderer = null,
     potMaterial = null,
     soilMaterial = null,
     metalMaterial = null,
+    woodMaterial = null,
+    potBodyGeometry = null,
+    potRimGeometry = null,
     bounds = null,
     benchCenters = null,
     onImpact = null,
     onSettled = null,
+    persist = false,
+    storageKey = DEFAULT_STORAGE_KEY,
+    sweepDelayMs = DEFAULT_SWEEP_DELAY_MS,
+    nowFn = null,
 } = {}) {
     const worldBounds = normalizeBounds(bounds);
     const benches = normalizeBenchCenters(benchCenters);
+    const getEpochNow = typeof nowFn === 'function' ? nowFn : () => Date.now();
+    const effectiveSweepDelayMs = Number.isFinite(sweepDelayMs) && sweepDelayMs >= 0
+        ? sweepDelayMs
+        : DEFAULT_SWEEP_DELAY_MS;
+    const persistEnabled = Boolean(persist);
+    const activeStorageKey = typeof storageKey === 'string' && storageKey.length > 0
+        ? storageKey
+        : DEFAULT_STORAGE_KEY;
 
     const group = new THREE.Group();
     group.name = 'Interactive greenhouse floor props';
@@ -1159,6 +1831,14 @@ export function createInteractiveFloorProps(scene, {
             metalness: 0,
         });
         ownedMaterials.push(clayMat);
+    }
+
+    let crateWoodMat = woodMaterial;
+    if (!crateWoodMat) {
+        const woodPack = createWeatheredWoodMaterial(anisotropy);
+        crateWoodMat = woodPack.material;
+        ownedMaterials.push(crateWoodMat);
+        ownedTextures.push(...woodPack.textures);
     }
 
     let spilledSoilMat = null;
@@ -1215,63 +1895,112 @@ export function createInteractiveFloorProps(scene, {
         createTerracottaShardGeometry(1),
         createTerracottaShardGeometry(2),
     ];
-    ownedGeometries.push(galvCanGeom, copperCanGeom, ...brokenPotGeoms, ...shardGeoms);
+    const crateGeom = createWoodenCrateGeometry();
+    const stackPotGeom = createCombinedStackPotGeometry(potBodyGeometry, potRimGeometry);
+    ownedGeometries.push(
+        galvCanGeom,
+        copperCanGeom,
+        ...brokenPotGeoms,
+        ...shardGeoms,
+        crateGeom,
+        stackPotGeom
+    );
 
-    // Precompute compact extremal support points of the watering can geometry so
-    // tipped/rolling cans always rest flush on y=0 with zero floor penetration and zero allocs.
-    const canSupportHull = (() => {
-        const pos = galvCanGeom.attributes.position;
-        const chosen = new Set();
-        for (let dx = -1; dx <= 1; dx++) {
-            for (let dy = -1; dy <= 1; dy++) {
-                for (let dz = -1; dz <= 1; dz++) {
-                    if (dx === 0 && dy === 0 && dz === 0) continue;
-                    let bestIdx = 0;
-                    let bestDot = -Infinity;
-                    for (let i = 0; i < pos.count; i++) {
-                        const d = pos.getX(i) * dx + pos.getY(i) * dy + pos.getZ(i) * dz;
-                        if (d > bestDot) { bestDot = d; bestIdx = i; }
-                    }
-                    chosen.add(bestIdx);
-                }
-            }
-        }
-        const pts = new Float32Array(chosen.size * 3);
-        let k = 0;
-        for (const idx of chosen) {
-            pts[k++] = pos.getX(idx);
-            pts[k++] = pos.getY(idx);
-            pts[k++] = pos.getZ(idx);
-        }
-        return pts;
-    })();
+    // Precompute extremal support hulls for zero-alloc exact floor contact when tipped/rolling.
+    const canSupportHull = computeSupportHull(galvCanGeom);
+    const potSupportHull = computeSupportHull(stackPotGeom);
 
     const props = [];
+    const propById = new Map();
+    const propByKey = new Map();
     let nextId = 1;
+    let nextStackId = 10;
+
+    function registerProp(prop) {
+        props.push(prop);
+        propById.set(prop.id, prop);
+        propByKey.set(prop.key, prop);
+    }
+
+    function computeRotatedMinY(quat, hull) {
+        const qx = quat.x, qy = quat.y, qz = quat.z, qw = quat.w;
+        const m10 = 2 * (qx * qy + qw * qz);
+        const m11 = 1 - 2 * (qx * qx + qz * qz);
+        const m12 = 2 * (qy * qz - qw * qx);
+        let minY = Infinity;
+        for (let i = 0; i < hull.length; i += 3) {
+            const wy = m10 * hull[i] + m11 * hull[i + 1] + m12 * hull[i + 2];
+            if (wy < minY) minY = wy;
+        }
+        return minY;
+    }
 
     function syncPropTransform(prop) {
         if (prop.subtype === 'watering-can') {
             if (prop.tiltAngle > 1e-4) {
-                // Tipped / tipping watering can: orient roll axis by rollAxisYaw,
-                // tilt body around local Z by tiltAngle, then spin cylindrical body around local Y (rollAngle).
                 _qYaw.setFromAxisAngle(_axisY, prop.rollAxisYaw);
                 _qTilt.setFromAxisAngle(_axisZ, -prop.tiltAngle);
                 _qRoll.setFromAxisAngle(_axisY, prop.rollAngle);
                 _qFinal.copy(_qYaw).multiply(_qTilt).multiply(_qRoll);
                 prop.mesh.quaternion.copy(_qFinal);
 
-                // Exact rotated minimum Y over support hull (row 1 of quaternion rotation matrix)
+                const minY = computeRotatedMinY(_qFinal, canSupportHull);
+                const pivotLift = Math.max(0, -minY);
+                const baseShift = Math.sin(prop.tiltAngle) * 0.105;
+                prop.mesh.position.set(
+                    prop.x - Math.cos(prop.rollAxisYaw) * baseShift,
+                    prop.y + pivotLift,
+                    prop.z + Math.sin(prop.rollAxisYaw) * baseShift
+                );
+            } else {
+                _qYaw.setFromAxisAngle(_axisY, prop.yaw);
+                prop.mesh.quaternion.copy(_qYaw);
+                prop.mesh.position.set(prop.x, prop.y, prop.z);
+            }
+        } else if (prop.subtype === 'crate') {
+            _qYaw.setFromAxisAngle(_axisY, prop.yaw);
+            if (Math.abs(prop.pitch) > 1e-4 || Math.abs(prop.roll) > 1e-4) {
+                _qPitch.setFromAxisAngle(_axisX, prop.pitch);
+                _qRoll.setFromAxisAngle(_axisZ, prop.roll);
+                _qFinal.copy(_qYaw).multiply(_qPitch).multiply(_qRoll);
+                prop.mesh.quaternion.copy(_qFinal);
+
+                // Analytical minimum corner drop of a rotated cube of half-size h
                 const qx = _qFinal.x, qy = _qFinal.y, qz = _qFinal.z, qw = _qFinal.w;
                 const m10 = 2 * (qx * qy + qw * qz);
                 const m11 = 1 - 2 * (qx * qx + qz * qz);
                 const m12 = 2 * (qy * qz - qw * qx);
-                let minY = Infinity;
-                for (let i = 0; i < canSupportHull.length; i += 3) {
-                    const wy = m10 * canSupportHull[i] + m11 * canSupportHull[i + 1] + m12 * canSupportHull[i + 2];
-                    if (wy < minY) minY = wy;
+                const drop = prop.halfSize * (Math.abs(m10) + Math.abs(m11) + Math.abs(m12));
+                const floorLift = Math.max(0, drop - prop.y);
+                prop.mesh.position.set(prop.x, prop.y + floorLift, prop.z);
+            } else {
+                prop.mesh.quaternion.copy(_qYaw);
+                prop.mesh.position.set(prop.x, prop.y, prop.z);
+            }
+        } else if (prop.subtype === 'stack-pot') {
+            if (prop.stacked) {
+                const leanAngle = prop.stackLean * prop.stackIndex;
+                _qYaw.setFromAxisAngle(_axisY, prop.stackYaw);
+                if (Math.abs(leanAngle) > 1e-4) {
+                    _qTilt.setFromAxisAngle(_axisZ, leanAngle);
+                    _qRoll.setFromAxisAngle(_axisY, prop.stackIndex * 1.3);
+                    _qFinal.copy(_qYaw).multiply(_qTilt).multiply(_qRoll);
+                } else {
+                    _qRoll.setFromAxisAngle(_axisY, prop.stackIndex * 1.3);
+                    _qFinal.copy(_qYaw).multiply(_qRoll);
                 }
+                prop.mesh.quaternion.copy(_qFinal);
+                prop.mesh.position.set(prop.x, prop.y, prop.z);
+            } else if (prop.tiltAngle > 1e-4) {
+                _qYaw.setFromAxisAngle(_axisY, prop.rollAxisYaw);
+                _qTilt.setFromAxisAngle(_axisZ, -prop.tiltAngle);
+                _qRoll.setFromAxisAngle(_axisY, prop.rollAngle);
+                _qFinal.copy(_qYaw).multiply(_qTilt).multiply(_qRoll);
+                prop.mesh.quaternion.copy(_qFinal);
+
+                const minY = computeRotatedMinY(_qFinal, potSupportHull);
                 const pivotLift = Math.max(0, -minY);
-                const baseShift = Math.sin(prop.tiltAngle) * 0.105;
+                const baseShift = Math.sin(prop.tiltAngle) * 0.085;
                 prop.mesh.position.set(
                     prop.x - Math.cos(prop.rollAxisYaw) * baseShift,
                     prop.y + pivotLift,
@@ -1296,7 +2025,6 @@ export function createInteractiveFloorProps(scene, {
     }
 
     // --- 4 Weathered Metal Watering Cans ---
-    // Carefully placed along bench edges & aisle borders, clear of bench legs, static clutter, and player spawn.
     const canPlacements = [
         { x: 1.38, z: -8.9, yaw: 2.35, variant: 'galvanized' },
         { x: -1.42, z: -17.3, yaw: -0.68, variant: 'copper' },
@@ -1304,7 +2032,7 @@ export function createInteractiveFloorProps(scene, {
         { x: -4.45, z: -4.6, yaw: 0.92, variant: 'galvanized' },
     ];
 
-    for (const spec of canPlacements) {
+    canPlacements.forEach((spec, idx) => {
         const isCopper = spec.variant === 'copper';
         const mesh = new THREE.Mesh(
             isCopper ? copperCanGeom : galvCanGeom,
@@ -1317,6 +2045,7 @@ export function createInteractiveFloorProps(scene, {
 
         const prop = {
             id: nextId++,
+            key: `can-${idx}`,
             kind: 'metal',
             subtype: 'watering-can',
             variant: spec.variant,
@@ -1329,6 +2058,9 @@ export function createInteractiveFloorProps(scene, {
             vz: 0,
             yaw: spec.yaw,
             vyaw: 0,
+            pitch: 0,
+            vpitch: 0,
+            roll: 0,
             rockAngle: 0,
             vrock: 0,
             tipped: false,
@@ -1337,6 +2069,8 @@ export function createInteractiveFloorProps(scene, {
             rollAxisYaw: spec.yaw,
             rollAngle: 0,
             vroll: 0,
+            size: 0.24,
+            halfSize: 0.12,
             radius: 0.16,
             mass: 1.6,
             restitution: 0.18,
@@ -1344,12 +2078,20 @@ export function createInteractiveFloorProps(scene, {
             rollDrag: 1.15,
             angularDrag: 3.2,
             maxSpeed: 2.5,
+            stacked: false,
+            stackId: null,
+            stackIndex: 0,
+            stackLean: 0,
+            stackYaw: 0,
+            supportedBy: null,
+            disturbed: false,
+            lastDisturbedAt: null,
             sleeping: true,
             lastImpactAt: -Infinity,
         };
         syncPropTransform(prop);
-        props.push(prop);
-    }
+        registerProp(prop);
+    });
 
     // --- 5 Broken Terracotta Pot Sites ---
     const brokenSites = [
@@ -1360,7 +2102,6 @@ export function createInteractiveFloorProps(scene, {
         { x: 4.55, z: -19.2, yaw: 1.95, spillYaw: 1.75, spillScale: 1.00 },
     ];
 
-    // Merged static soil spill fans + clods (1 draw call)
     const spillsGeom = createMergedSoilSpillsGeometry(brokenSites);
     ownedGeometries.push(spillsGeom);
     const spillsMesh = new THREE.Mesh(spillsGeom, spilledSoilMat);
@@ -1369,11 +2110,9 @@ export function createInteractiveFloorProps(scene, {
     spillsMesh.castShadow = false;
     group.add(spillsMesh);
 
-    // Kickable broken half-pots + 3 curved terracotta shards per site
     brokenSites.forEach((site, siteIdx) => {
         const rand = randomSource(8803 + siteIdx * 193);
 
-        // Broken half-pot shell
         const potMesh = new THREE.Mesh(brokenPotGeoms[siteIdx % brokenPotGeoms.length], clayMat);
         potMesh.name = `Interactive broken terracotta pot #${siteIdx + 1}`;
         potMesh.castShadow = true;
@@ -1382,6 +2121,7 @@ export function createInteractiveFloorProps(scene, {
 
         const potProp = {
             id: nextId++,
+            key: `broken-pot-${siteIdx}`,
             kind: 'ceramic',
             subtype: 'broken-pot',
             variant: `site-${siteIdx}`,
@@ -1394,6 +2134,9 @@ export function createInteractiveFloorProps(scene, {
             vz: 0,
             yaw: site.yaw,
             vyaw: 0,
+            pitch: 0,
+            vpitch: 0,
+            roll: 0,
             rockAngle: 0,
             vrock: 0,
             tipped: true,
@@ -1402,6 +2145,8 @@ export function createInteractiveFloorProps(scene, {
             rollAxisYaw: 0,
             rollAngle: 0,
             vroll: 0,
+            size: 0.28,
+            halfSize: 0.14,
             radius: 0.14,
             mass: 0.95,
             restitution: 0.12,
@@ -1409,13 +2154,20 @@ export function createInteractiveFloorProps(scene, {
             rollDrag: 3.8,
             angularDrag: 4.2,
             maxSpeed: 2.35,
+            stacked: false,
+            stackId: null,
+            stackIndex: 0,
+            stackLean: 0,
+            stackYaw: 0,
+            supportedBy: null,
+            disturbed: false,
+            lastDisturbedAt: null,
             sleeping: true,
             lastImpactAt: -Infinity,
         };
         syncPropTransform(potProp);
-        props.push(potProp);
+        registerProp(potProp);
 
-        // 3 curved terracotta shards scattered naturally around the spill fan
         for (let s = 0; s < 3; s++) {
             const angle = site.spillYaw + (s - 1) * 0.85 + (rand() - 0.5) * 0.35;
             const dist = 0.25 + s * 0.08 + rand() * 0.12;
@@ -1430,6 +2182,7 @@ export function createInteractiveFloorProps(scene, {
 
             const shardProp = {
                 id: nextId++,
+                key: `shard-${siteIdx}-${s}`,
                 kind: 'ceramic',
                 subtype: 'shard',
                 variant: `shard-${(siteIdx + s) % shardGeoms.length}`,
@@ -1442,6 +2195,9 @@ export function createInteractiveFloorProps(scene, {
                 vz: 0,
                 yaw: rand() * TAU,
                 vyaw: 0,
+                pitch: 0,
+                vpitch: 0,
+                roll: 0,
                 rockAngle: 0,
                 vrock: 0,
                 tipped: true,
@@ -1450,6 +2206,8 @@ export function createInteractiveFloorProps(scene, {
                 rollAxisYaw: 0,
                 rollAngle: 0,
                 vroll: 0,
+                size: 0.12,
+                halfSize: 0.06,
                 radius: 0.065,
                 mass: 0.24,
                 restitution: 0.12,
@@ -1457,26 +2215,193 @@ export function createInteractiveFloorProps(scene, {
                 rollDrag: 4.6,
                 angularDrag: 4.4,
                 maxSpeed: 2.75,
+                stacked: false,
+                stackId: null,
+                stackIndex: 0,
+                stackLean: 0,
+                stackYaw: 0,
+                supportedBy: null,
+                disturbed: false,
+                lastDisturbedAt: null,
                 sleeping: true,
                 lastImpactAt: -Infinity,
             };
             syncPropTransform(shardProp);
-            props.push(shardProp);
+            registerProp(shardProp);
         }
     });
 
-    // Ensure no initial placements clip walls or bench legs.
+    // --- 3 Interactive Stackable Wooden Crates (matching corner stack from app.js) ---
+    const crateSpecs = [
+        { p: [-6.6, 0.35, -43.2], size: 0.70, ry: 0.1 },
+        { p: [-5.7, 0.30, -43.5], size: 0.60, ry: -0.35 },
+        { p: [-6.4, 0.99, -43.3], size: 0.58, ry: 0.5, initialSupporterIndex: 0 },
+    ];
+
+    const createdCrates = [];
+    crateSpecs.forEach((spec, idx) => {
+        const mesh = new THREE.Mesh(crateGeom, crateWoodMat);
+        mesh.scale.setScalar(spec.size);
+        mesh.name = `Interactive wooden crate #${idx + 1}`;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+
+        const halfSize = spec.size * 0.5;
+        const prop = {
+            id: nextId++,
+            key: `crate-${idx}`,
+            kind: 'wood',
+            subtype: 'crate',
+            variant: `crate-${Math.round(spec.size * 100)}cm`,
+            mesh,
+            x: spec.p[0],
+            y: spec.p[1],
+            z: spec.p[2],
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            yaw: spec.ry,
+            vyaw: 0,
+            pitch: 0,
+            vpitch: 0,
+            roll: 0,
+            rockAngle: 0,
+            vrock: 0,
+            tipped: false,
+            tiltAngle: 0,
+            vtilt: 0,
+            rollAxisYaw: spec.ry,
+            rollAngle: 0,
+            vroll: 0,
+            size: spec.size,
+            halfSize,
+            radius: halfSize * 1.08,
+            mass: Number((spec.size * spec.size * spec.size * 12.0).toFixed(2)),
+            restitution: 0.12,
+            linearDrag: 3.4,
+            rollDrag: 3.4,
+            angularDrag: 4.2,
+            maxSpeed: 2.6,
+            stacked: spec.initialSupporterIndex !== undefined,
+            stackId: null,
+            stackIndex: spec.initialSupporterIndex !== undefined ? 1 : 0,
+            stackLean: 0,
+            stackYaw: 0,
+            supportedBy: spec.initialSupporterIndex !== undefined
+                ? createdCrates[spec.initialSupporterIndex].id
+                : null,
+            disturbed: false,
+            lastDisturbedAt: null,
+            sleeping: true,
+            lastImpactAt: -Infinity,
+        };
+        createdCrates.push(prop);
+        syncPropTransform(prop);
+        registerProp(prop);
+    });
+
+    // --- 3 Interactive Nested Terracotta Pot Stacks (7 + 5 + 4 = 16 pots) ---
+    const potStackSpecs = [
+        { x: -6.2, z: -18.4, n: 7, lean: 0.035, ry: 0.4 },
+        { x: 6.4, z: -37.2, n: 5, lean: -0.05, ry: -1.1 },
+        { x: 5.95, z: 2.6, n: 4, lean: 0.06, ry: 2.2 },
+    ];
+
+    potStackSpecs.forEach((st, stackIdx) => {
+        const sid = stackIdx + 1;
+        const cosR = Math.cos(st.ry);
+        const sinR = Math.sin(st.ry);
+        for (let i = 0; i < st.n; i++) {
+            const tilt = st.lean * i;
+            const localX = Math.sin(tilt) * 0.1 * i;
+            const wx = st.x + localX * cosR;
+            const wz = st.z - localX * sinR;
+            const wy = 0.045 * i;
+
+            const mesh = new THREE.Mesh(stackPotGeom, clayMat);
+            mesh.name = `Interactive stacked terracotta pot #${stackIdx + 1}-${i + 1}`;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            group.add(mesh);
+
+            const prop = {
+                id: nextId++,
+                key: `stack-pot-${stackIdx}-${i}`,
+                kind: 'ceramic',
+                subtype: 'stack-pot',
+                variant: `stack-${stackIdx}`,
+                mesh,
+                x: wx,
+                y: wy,
+                z: wz,
+                vx: 0,
+                vy: 0,
+                vz: 0,
+                yaw: st.ry + i * 1.3,
+                vyaw: 0,
+                pitch: 0,
+                vpitch: 0,
+                roll: 0,
+                rockAngle: 0,
+                vrock: 0,
+                tipped: false,
+                tiltAngle: 0,
+                vtilt: 0,
+                rollAxisYaw: st.ry,
+                rollAngle: 0,
+                vroll: 0,
+                size: 0.31,
+                halfSize: 0.155,
+                radius: 0.158,
+                mass: 0.62,
+                restitution: 0.16,
+                linearDrag: 2.8,
+                rollDrag: 1.25,
+                angularDrag: 3.4,
+                maxSpeed: 2.9,
+                stacked: true,
+                stackId: sid,
+                stackIndex: i,
+                stackLean: st.lean,
+                stackYaw: st.ry,
+                supportedBy: null,
+                disturbed: false,
+                lastDisturbedAt: null,
+                sleeping: true,
+                lastImpactAt: -Infinity,
+            };
+            syncPropTransform(prop);
+            registerProp(prop);
+        }
+    });
+
+    // Ensure no initial placements clip walls or benches.
     for (let i = 0; i < props.length; i++) {
         const p = props[i];
         p.x = clamp(p.x, worldBounds.minX + p.radius, worldBounds.maxX - p.radius);
         p.z = clamp(p.z, worldBounds.minZ + p.radius, worldBounds.maxZ - p.radius);
-        collideWithBenchLegs(p, benches);
+        if (p.subtype === 'crate') {
+            collideWithBenchFootprints(p, benches);
+        } else {
+            collideWithBenchLegs(p, benches);
+        }
         p.vx = p.vy = p.vz = p.vyaw = 0;
         syncPropTransform(p);
     }
 
     let disposed = false;
     let lastNow = 0;
+    let sweepsRun = 0;
+    let dirtyPersist = false;
+    let lastPersistEpoch = getEpochNow();
+    let lastSweepCheckEpoch = lastPersistEpoch;
+
+    function markDisturbed(prop, epochTs = null) {
+        prop.disturbed = true;
+        prop.lastDisturbedAt = Number.isFinite(epochTs) ? epochTs : getEpochNow();
+        dirtyPersist = true;
+    }
 
     function computePan(prop, playerPos, cameraRight) {
         if (!playerPos || !cameraRight) return 0;
@@ -1497,46 +2422,695 @@ export function createInteractiveFloorProps(scene, {
         onImpact(prop.kind, clamp(speed, 0, 5), pan);
     }
 
+    // Zero-allocation scratch result for computeCrateSupport() inside update().
+    const _supportResult = { supportY: 0, supporter: null };
+
+    /**
+     * Computes dynamic 3D support height & supporting crate for a wooden crate.
+     */
+    function computeCrateSupport(crate) {
+        let supportY = crate.halfSize;
+        let supporter = null;
+        const myBottom = crate.y - crate.halfSize;
+
+        for (let i = 0; i < props.length; i++) {
+            const other = props[i];
+            if (other === crate || other.subtype !== 'crate') continue;
+            const otherTop = other.y + other.halfSize;
+            if (myBottom < otherTop - 0.14) continue;
+            const dx = crate.x - other.x;
+            const dz = crate.z - other.z;
+            const maxSpan = other.halfSize + crate.halfSize * 0.55;
+            if (dx * dx + dz * dz > maxSpan * maxSpan) continue;
+            const candY = otherTop + crate.halfSize;
+            if (candY > supportY) {
+                supportY = candY;
+                supporter = other;
+            }
+        }
+        _supportResult.supportY = supportY;
+        _supportResult.supporter = supporter;
+        return _supportResult;
+    }
+
+    /**
+     * Wakes any upper crate(s) resting on `lowerCrate`, imparting only partial wood-on-wood
+     * friction slip so a bumped bottom crate slides cleanly out from underneath upper crates.
+     */
+    function wakeSupportedCrates(lowerCrate, dvx, dvz, epochTs) {
+        const lowerTop = lowerCrate.y + lowerCrate.halfSize;
+        for (let i = 0; i < props.length; i++) {
+            const upper = props[i];
+            if (upper === lowerCrate || upper.subtype !== 'crate') continue;
+            const restingOn = upper.supportedBy === lowerCrate.id || (
+                upper.y - upper.halfSize >= lowerTop - 0.08
+                && Math.hypot(upper.x - lowerCrate.x, upper.z - lowerCrate.z) <= lowerCrate.halfSize + upper.halfSize * 0.65
+            );
+            if (!restingOn) continue;
+
+            upper.sleeping = false;
+            markDisturbed(upper, epochTs);
+            // Small fraction of bottom crate velocity -> relative slip slides lower out from under upper
+            upper.vx += dvx * 0.18;
+            upper.vz += dvz * 0.18;
+            // Subtle opposite inertial rock as support lurches out from underneath
+            upper.vpitch += clamp(-dvz * 0.75, -2.5, 2.5);
+            upper.vroll += clamp(dvx * 0.75, -2.5, 2.5);
+            wakeSupportedCrates(upper, dvx * 0.18, dvz * 0.18, epochTs);
+        }
+    }
+
+    /**
+     * Cascades and scatters a nested terracotta pot stack when any pot in it is bumped.
+     */
+    function topplePotStack(struckProp, dirX, dirZ, hitSpeed, now, playerPos, cameraRight) {
+        const sid = struckProp.stackId;
+        const struckIdx = struckProp.stackIndex;
+        const epochTs = getEpochNow();
+        const baseSpeed = clamp(hitSpeed, 0.45, struckProp.maxSpeed);
+
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            if (p.subtype !== 'stack-pot' || !p.stacked || p.stackId !== sid) continue;
+            // Topple every pot at/above struck index, and whole stack if bumped low or firmly
+            if (p.stackIndex < struckIdx && struckIdx > 1 && baseSpeed < 0.75) continue;
+
+            const relH = p.stackIndex;
+            p.stacked = false;
+            p.stackId = null;
+            p.sleeping = false;
+            markDisturbed(p, epochTs);
+
+            // Fan scatter direction deterministically per pot so stack cascades naturally
+            const fanAngle = (relH - 1.5) * 0.38 + (((p.id * 7) % 5) - 2) * 0.14;
+            const ca = Math.cos(fanAngle);
+            const sa = Math.sin(fanAngle);
+            const fx = dirX * ca - dirZ * sa;
+            const fz = dirX * sa + dirZ * ca;
+
+            const potSpeed = clamp(baseSpeed * (0.58 + relH * 0.13) + 0.34, 0.34, p.maxSpeed);
+            p.vx = fx * potSpeed;
+            p.vz = fz * potSpeed;
+            p.vy = Math.max(p.vy, 0.36 + relH * 0.18 + baseSpeed * 0.14);
+
+            const spinSign = p.id % 2 === 0 ? 1 : -1;
+            p.vyaw += spinSign * clamp(potSpeed * 2.3, -6, 6);
+
+            // Tip upper pots (and firmly hit base pots) onto their conical sides to roll
+            if (relH >= 1 || baseSpeed >= 0.48) {
+                p.tipped = true;
+                const perpX = -fz;
+                const perpZ = fx;
+                p.rollAxisYaw = Math.atan2(-perpZ, perpX);
+                p.tiltAngle = Math.max(p.tiltAngle, Math.abs(p.stackLean * relH));
+                p.vtilt = Math.max(p.vtilt, 2.5 + relH * 0.45 + potSpeed * 1.1);
+                p.vroll += potSpeed / POT_BODY_ROLL_RADIUS;
+            }
+
+            emitImpact(p, potSpeed, now, playerPos, cameraRight);
+        }
+    }
+
     function applyImpulseToProp(prop, dirX, dirZ, speed, now, playerPos, cameraRight) {
+        const epochTs = getEpochNow();
+
+        if (prop.subtype === 'stack-pot' && prop.stacked) {
+            topplePotStack(prop, dirX, dirZ, speed, now, playerPos, cameraRight);
+            return;
+        }
+
         const clampedSpeed = clamp(speed, 0.22, prop.maxSpeed);
+        const prevVx = prop.vx;
+        const prevVz = prop.vz;
         prop.vx = dirX * clampedSpeed;
         prop.vz = dirZ * clampedSpeed;
-        prop.vy = Math.max(prop.vy, prop.subtype === 'shard' ? clampedSpeed * 0.24 : clampedSpeed * 0.12);
+        if (prop.subtype !== 'crate') {
+            prop.vy = Math.max(prop.vy, prop.subtype === 'shard' ? clampedSpeed * 0.24 : clampedSpeed * 0.12);
+        }
         prop.sleeping = false;
+        markDisturbed(prop, epochTs);
 
-        // Spin & rock response
         const spinSign = (prop.id % 2 === 0 ? 1 : -1);
-        prop.vyaw += spinSign * clamp(clampedSpeed * 2.1, -6, 6);
-        if (prop.subtype !== 'watering-can') {
-            prop.vrock += spinSign * clamp(clampedSpeed * 1.4, -3.5, 3.5);
+        if (prop.subtype === 'crate') {
+            prop.vyaw += spinSign * clamp(clampedSpeed * 0.75, -2.5, 2.5);
+            wakeSupportedCrates(prop, prop.vx - prevVx, prop.vz - prevVz, epochTs);
+        } else {
+            prop.vyaw += spinSign * clamp(clampedSpeed * 2.1, -6, 6);
+            if (prop.subtype !== 'watering-can' && prop.subtype !== 'stack-pot') {
+                prop.vrock += spinSign * clamp(clampedSpeed * 1.4, -3.5, 3.5);
+            }
         }
 
         if (prop.subtype === 'watering-can') {
             if (!prop.tipped && clampedSpeed >= CAN_TIP_THRESHOLD) {
                 prop.tipped = true;
-                // Tip in the direction of travel; cylinder axis lies along rollAxisYaw
-                // so tipping along +X of the rotated frame pushes the top forward in (dirX, dirZ).
-                // Note: rotating -tiltAngle around Z tips +Y toward +X!
-                // And rotating rollAxisYaw around Y maps local +X to (cos(ry), 0, -sin(ry)).
-                // Wait: set rollAxisYaw perpendicular to push so the can tips away and can roll perpendicular,
-                // OR tip forward along push direction and then roll along push direction!
-                // If local +X is mapped to push direction (dirX, dirZ), then local Z is perpendicular;
-                // once tilted 90 deg, local Y aligns with (dirX, dirZ), so rolling perpendicular to local Y
-                // rolls sideways — instead, align local +X with push perpendicular so after tilting 90 deg,
-                // the cylinder axis lies perpendicular to (dirX, dirZ) and rolls directly forward!
                 const perpX = -dirZ;
                 const perpZ = dirX;
                 prop.rollAxisYaw = Math.atan2(-perpZ, perpX);
                 prop.vtilt = Math.max(prop.vtilt, 2.2 + clampedSpeed * 1.4);
-                // Tip onto the smooth cylindrical flank so spout & handle start parallel to the floor
                 prop.rollAngle = prop.id % 2 === 0 ? HALF_PI : -HALF_PI;
             } else if (prop.tipped) {
-                // Convert horizontal kick into rolling speed around the cylinder body axis.
                 prop.vroll += clampedSpeed / CAN_BODY_ROLL_RADIUS;
+            }
+        } else if (prop.subtype === 'stack-pot') {
+            if (!prop.tipped && clampedSpeed >= 0.48) {
+                prop.tipped = true;
+                const perpX = -dirZ;
+                const perpZ = dirX;
+                prop.rollAxisYaw = Math.atan2(-perpZ, perpX);
+                prop.vtilt = Math.max(prop.vtilt, 2.4 + clampedSpeed * 1.3);
+                pRollBoost(prop, clampedSpeed);
+            } else if (prop.tipped) {
+                pRollBoost(prop, clampedSpeed);
             }
         }
 
         emitImpact(prop, clampedSpeed, now, playerPos, cameraRight);
+    }
+
+    function pRollBoost(prop, spd) {
+        prop.vroll += spd / POT_BODY_ROLL_RADIUS;
+    }
+
+    function propMinY(prop) {
+        return prop.subtype === 'crate' ? prop.y - prop.halfSize : prop.y;
+    }
+
+    function propMaxY(prop) {
+        if (prop.subtype === 'crate') return prop.y + prop.halfSize;
+        if (prop.subtype === 'stack-pot') return prop.y + (prop.tipped ? 0.30 : 0.22);
+        if (prop.subtype === 'watering-can') return prop.y + (prop.tipped ? 0.24 : 0.34);
+        if (prop.subtype === 'broken-pot') return prop.y + 0.16;
+        return prop.y + 0.06;
+    }
+
+    function getSafeStorage() {
+        if (!persistEnabled) return null;
+        try {
+            const store = typeof localStorage !== 'undefined' ? localStorage : null;
+            if (store && typeof store.getItem === 'function' && typeof store.setItem === 'function') {
+                return store;
+            }
+        } catch {
+            return null;
+        }
+        return null;
+    }
+
+    // --- Persistence helpers ---
+    function buildSerializableState() {
+        const map = {};
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            const supporter = p.supportedBy !== null ? propById.get(p.supportedBy) : null;
+            map[p.key] = {
+                x: p.x,
+                y: p.y,
+                z: p.z,
+                yaw: p.yaw,
+                pitch: p.pitch,
+                roll: p.roll,
+                tipped: p.tipped,
+                tiltAngle: p.tiltAngle,
+                rollAxisYaw: p.rollAxisYaw,
+                rollAngle: p.rollAngle,
+                stacked: p.stacked,
+                stackId: p.stackId,
+                stackIndex: p.stackIndex,
+                stackLean: p.stackLean,
+                stackYaw: p.stackYaw,
+                supportedByKey: supporter ? supporter.key : null,
+                disturbed: p.disturbed,
+                lastDisturbedAt: p.lastDisturbedAt,
+            };
+        }
+        return {
+            version: 1,
+            savedAt: getEpochNow(),
+            sweepsRun,
+            props: map,
+        };
+    }
+
+    function saveState() {
+        const store = getSafeStorage();
+        if (!store) return false;
+        try {
+            store.setItem(activeStorageKey, JSON.stringify(buildSerializableState()));
+            dirtyPersist = false;
+            lastPersistEpoch = getEpochNow();
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    function restoreState() {
+        const store = getSafeStorage();
+        if (!store) return false;
+        let raw = null;
+        try {
+            raw = store.getItem(activeStorageKey);
+        } catch {
+            return false;
+        }
+        if (!raw) return false;
+        let data = null;
+        try {
+            data = JSON.parse(raw);
+        } catch {
+            return false;
+        }
+        if (!data || data.version !== 1 || !data.props || typeof data.props !== 'object') return false;
+
+        if (Number.isFinite(data.sweepsRun) && data.sweepsRun >= 0) {
+            sweepsRun = Math.floor(data.sweepsRun);
+        }
+
+        // First pass: positions, orientations, flags
+        const pendingSupport = [];
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            const saved = data.props[p.key];
+            if (!saved || typeof saved !== 'object') continue;
+
+            if (Number.isFinite(saved.x)) p.x = clamp(saved.x, worldBounds.minX + p.radius, worldBounds.maxX - p.radius);
+            if (Number.isFinite(saved.z)) p.z = clamp(saved.z, worldBounds.minZ + p.radius, worldBounds.maxZ - p.radius);
+            if (Number.isFinite(saved.y)) {
+                const minFloorY = p.subtype === 'crate' ? p.halfSize : 0;
+                p.y = Math.max(minFloorY, saved.y);
+            }
+            if (Number.isFinite(saved.yaw)) p.yaw = saved.yaw;
+            if (Number.isFinite(saved.pitch)) p.pitch = saved.pitch;
+            if (Number.isFinite(saved.roll)) p.roll = saved.roll;
+            if (typeof saved.tipped === 'boolean') p.tipped = saved.tipped;
+            if (Number.isFinite(saved.tiltAngle)) p.tiltAngle = clamp(saved.tiltAngle, 0, HALF_PI);
+            if (Number.isFinite(saved.rollAxisYaw)) p.rollAxisYaw = saved.rollAxisYaw;
+            if (Number.isFinite(saved.rollAngle)) p.rollAngle = saved.rollAngle;
+            if (typeof saved.stacked === 'boolean') p.stacked = saved.stacked;
+            if (saved.stackId === null || Number.isFinite(saved.stackId)) {
+                p.stackId = saved.stackId;
+                if (Number.isFinite(saved.stackId) && saved.stackId >= nextStackId) {
+                    nextStackId = saved.stackId + 1;
+                }
+            }
+            if (Number.isFinite(saved.stackIndex)) p.stackIndex = Math.max(0, Math.floor(saved.stackIndex));
+            if (Number.isFinite(saved.stackLean)) p.stackLean = saved.stackLean;
+            if (Number.isFinite(saved.stackYaw)) p.stackYaw = saved.stackYaw;
+            if (typeof saved.disturbed === 'boolean') p.disturbed = saved.disturbed;
+            p.lastDisturbedAt = Number.isFinite(saved.lastDisturbedAt) ? saved.lastDisturbedAt : null;
+
+            p.vx = p.vy = p.vz = p.vyaw = p.vpitch = p.vroll = p.vtilt = p.vrock = 0;
+            p.rockAngle = 0;
+            p.sleeping = true;
+            pendingSupport.push([p, saved.supportedByKey ?? null]);
+        }
+
+        // Second pass: resolve crate supportedBy links by stable key
+        for (let i = 0; i < pendingSupport.length; i++) {
+            const [p, supKey] = pendingSupport[i];
+            if (supKey && propByKey.has(supKey)) {
+                p.supportedBy = propByKey.get(supKey).id;
+            } else {
+                p.supportedBy = null;
+            }
+            syncPropTransform(p);
+        }
+
+        return true;
+    }
+
+    // --- Intelligent 1-Hour Spatial Caretaker Sweeper ---
+    function runSweepPass({ forceAll = false, now = null } = {}) {
+        if (disposed) return { sweptCount: 0, sweepsRun };
+        const epochNow = Number.isFinite(now) ? now : getEpochNow();
+
+        // Fast zero-allocation exit when nothing is disturbed or due yet.
+        let anyCandidate = false;
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            if (!p.disturbed) continue;
+            if (forceAll) { anyCandidate = true; break; }
+            const ts = Number.isFinite(p.lastDisturbedAt) ? p.lastDisturbedAt : 0;
+            if (p.sleeping && (epochNow - ts) >= effectiveSweepDelayMs) {
+                anyCandidate = true;
+                break;
+            }
+        }
+        if (!anyCandidate) return { sweptCount: 0, sweepsRun };
+
+        const isClusterDue = (cluster) => {
+            let anyDisturbed = false;
+            let latestDisturbed = -Infinity;
+            for (let i = 0; i < cluster.length; i++) {
+                const p = cluster[i];
+                if (!forceAll && !p.sleeping) return false;
+                if (p.disturbed) {
+                    anyDisturbed = true;
+                    const ts = Number.isFinite(p.lastDisturbedAt) ? p.lastDisturbedAt : 0;
+                    if (ts > latestDisturbed) latestDisturbed = ts;
+                }
+            }
+            if (!anyDisturbed) return false;
+            if (forceAll) return true;
+            return (epochNow - latestDisturbed) >= effectiveSweepDelayMs;
+        };
+
+        const cratesList = [];
+        const stackPotsList = [];
+        const cansList = [];
+        const brokenList = [];
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            if (p.subtype === 'crate') cratesList.push(p);
+            else if (p.subtype === 'stack-pot') stackPotsList.push(p);
+            else if (p.subtype === 'watering-can') cansList.push(p);
+            else if (p.subtype === 'broken-pot' || p.subtype === 'shard') brokenList.push(p);
+        }
+
+        const crateClusters = clusterSingleLinkage(cratesList, CRATE_CLUSTER_DIST);
+        const potClusters = clusterSingleLinkage(stackPotsList, POT_CLUSTER_DIST);
+        const brokenClusters = clusterSingleLinkage(brokenList, BROKEN_CLUSTER_DIST);
+
+        const dueCrateClusters = crateClusters.filter(isClusterDue);
+        const duePotClusters = potClusters.filter(isClusterDue);
+        const dueCans = cansList.filter(c => isClusterDue([c]));
+        const dueBrokenClusters = brokenClusters.filter(isClusterDue);
+
+        if (
+            dueCrateClusters.length === 0
+            && duePotClusters.length === 0
+            && dueCans.length === 0
+            && dueBrokenClusters.length === 0
+        ) {
+            return { sweptCount: 0, sweepsRun };
+        }
+
+        // Track every prop being swept so untouched props seed occupiedSpots and never get overlapped.
+        const sweepingIds = new Set();
+        for (const cl of dueCrateClusters) for (const p of cl) sweepingIds.add(p.id);
+        for (const cl of duePotClusters) for (const p of cl) sweepingIds.add(p.id);
+        for (const c of dueCans) sweepingIds.add(c.id);
+        for (const cl of dueBrokenClusters) for (const p of cl) sweepingIds.add(p.id);
+
+        const occupiedSpots = [];
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            if (sweepingIds.has(p.id)) continue;
+            // Skip upper stacked pots/crates whose base already occupies the footprint
+            if (p.subtype === 'stack-pot' && p.stacked && p.stackIndex > 0) continue;
+            if (p.subtype === 'crate' && p.supportedBy !== null) continue;
+            occupiedSpots.push({ x: p.x, z: p.z, radius: p.radius });
+        }
+
+        let sweptCount = 0;
+        let lastSwept = null;
+
+        const settleSweptProp = (p) => {
+            p.vx = p.vy = p.vz = 0;
+            p.vyaw = p.vpitch = p.vroll = p.vtilt = p.vrock = 0;
+            p.rockAngle = 0;
+            p.sleeping = true;
+            p.disturbed = false;
+            p.lastDisturbedAt = null;
+            syncPropTransform(p);
+            sweptCount++;
+            lastSwept = p;
+        };
+
+        // 1. Tidy crate clusters near their centroid's nearest wall/corner
+        for (let ci = 0; ci < dueCrateClusters.length; ci++) {
+            const cluster = dueCrateClusters[ci].slice().sort((a, b) => b.size - a.size);
+            let cx = 0, cz = 0;
+            for (const c of cluster) { cx += c.x; cz += c.z; }
+            cx /= cluster.length;
+            cz /= cluster.length;
+
+            if (cluster.length >= 3) {
+                const c0 = cluster[0];
+                const c1 = cluster[1];
+                const c2 = cluster[2];
+                const pairSep = c0.halfSize + c1.halfSize + 0.14;
+                const spot = nearestTidySpot(cx, cz, c0.radius, {
+                    bounds: worldBounds,
+                    benches,
+                    avoidBenchFootprint: true,
+                    preferWall: true,
+                    occupiedSpots,
+                    wallPairSep: pairSep,
+                });
+
+                const halfSep = pairSep * 0.5;
+                c0.x = clamp(spot.x - spot.tangentX * halfSep, worldBounds.minX + c0.radius, worldBounds.maxX - c0.radius);
+                c0.z = clamp(spot.z - spot.tangentZ * halfSep, worldBounds.minZ + c0.radius, worldBounds.maxZ - c0.radius);
+                c0.y = c0.halfSize;
+                c0.yaw = spot.wallYaw;
+                c0.pitch = 0;
+                c0.roll = 0;
+                c0.stacked = false;
+                c0.stackIndex = 0;
+                c0.supportedBy = null;
+
+                c1.x = clamp(spot.x + spot.tangentX * halfSep, worldBounds.minX + c1.radius, worldBounds.maxX - c1.radius);
+                c1.z = clamp(spot.z + spot.tangentZ * halfSep, worldBounds.minZ + c1.radius, worldBounds.maxZ - c1.radius);
+                c1.y = c1.halfSize;
+                c1.yaw = spot.wallYaw + 0.04;
+                c1.pitch = 0;
+                c1.roll = 0;
+                c1.stacked = false;
+                c1.stackIndex = 0;
+                c1.supportedBy = null;
+
+                // Stack smallest crate neatly atop largest crate
+                c2.x = c0.x + 0.015;
+                c2.z = c0.z - 0.01;
+                c2.y = c0.y + c0.halfSize + c2.halfSize;
+                c2.yaw = spot.wallYaw + 0.09;
+                c2.pitch = 0;
+                c2.roll = 0;
+                c2.stacked = true;
+                c2.stackIndex = 1;
+                c2.supportedBy = c0.id;
+
+                settleSweptProp(c0);
+                settleSweptProp(c1);
+                settleSweptProp(c2);
+                occupiedSpots.push({ x: c0.x, z: c0.z, radius: c0.radius });
+                occupiedSpots.push({ x: c1.x, z: c1.z, radius: c1.radius });
+            } else if (cluster.length === 2) {
+                const c0 = cluster[0];
+                const c1 = cluster[1];
+                const spot = nearestTidySpot(cx, cz, c0.radius, {
+                    bounds: worldBounds,
+                    benches,
+                    avoidBenchFootprint: true,
+                    preferWall: true,
+                    occupiedSpots,
+                });
+
+                c0.x = spot.x;
+                c0.z = spot.z;
+                c0.y = c0.halfSize;
+                c0.yaw = spot.wallYaw;
+                c0.pitch = 0;
+                c0.roll = 0;
+                c0.stacked = false;
+                c0.stackIndex = 0;
+                c0.supportedBy = null;
+
+                c1.x = c0.x + 0.012;
+                c1.z = c0.z - 0.01;
+                c1.y = c0.y + c0.halfSize + c1.halfSize;
+                c1.yaw = spot.wallYaw + 0.07;
+                c1.pitch = 0;
+                c1.roll = 0;
+                c1.stacked = true;
+                c1.stackIndex = 1;
+                c1.supportedBy = c0.id;
+
+                settleSweptProp(c0);
+                settleSweptProp(c1);
+                occupiedSpots.push({ x: c0.x, z: c0.z, radius: c0.radius });
+            } else {
+                const c0 = cluster[0];
+                const spot = nearestTidySpot(c0.x, c0.z, c0.radius, {
+                    bounds: worldBounds,
+                    benches,
+                    avoidBenchFootprint: true,
+                    preferWall: true,
+                    occupiedSpots,
+                });
+
+                c0.x = spot.x;
+                c0.z = spot.z;
+                c0.y = c0.halfSize;
+                c0.yaw = spot.wallYaw;
+                c0.pitch = 0;
+                c0.roll = 0;
+                c0.stacked = false;
+                c0.stackIndex = 0;
+                c0.supportedBy = null;
+
+                settleSweptProp(c0);
+                occupiedSpots.push({ x: c0.x, z: c0.z, radius: c0.radius });
+            }
+        }
+
+        // 2. Tidy stackable terracotta pot clusters (re-stack >= 2 rim-to-rim, max 7/stack; stand singles upright)
+        for (let ci = 0; ci < duePotClusters.length; ci++) {
+            const rawCluster = duePotClusters[ci];
+            // Split oversized clusters (> 7) evenly so stacks remain realistic height
+            const numSubStacks = Math.max(1, Math.ceil(rawCluster.length / 7));
+            const subSize = Math.ceil(rawCluster.length / numSubStacks);
+            for (let start = 0; start < rawCluster.length; start += subSize) {
+                const groupPots = rawCluster.slice(start, start + subSize);
+                let cx = 0, cz = 0;
+                for (const p of groupPots) { cx += p.x; cz += p.z; }
+                cx /= groupPots.length;
+                cz /= groupPots.length;
+
+                if (groupPots.length >= 2) {
+                    const spot = nearestTidySpot(cx, cz, 0.22, {
+                        bounds: worldBounds,
+                        benches,
+                        avoidBenchFootprint: true,
+                        preferWall: false,
+                        occupiedSpots,
+                    });
+                    const sid = nextStackId++;
+                    const lean = (sid % 2 === 0 ? 0.032 : -0.035);
+                    const stackYaw = spot.wallYaw + 0.3;
+                    const cosR = Math.cos(stackYaw);
+                    const sinR = Math.sin(stackYaw);
+
+                    for (let i = 0; i < groupPots.length; i++) {
+                        const p = groupPots[i];
+                        const tilt = lean * i;
+                        const localX = Math.sin(tilt) * 0.1 * i;
+                        p.x = clamp(spot.x + localX * cosR, worldBounds.minX + p.radius, worldBounds.maxX - p.radius);
+                        p.z = clamp(spot.z - localX * sinR, worldBounds.minZ + p.radius, worldBounds.maxZ - p.radius);
+                        p.y = 0.045 * i;
+                        p.yaw = stackYaw + i * 1.3;
+                        p.tipped = false;
+                        p.tiltAngle = 0;
+                        p.rollAngle = 0;
+                        p.rollAxisYaw = stackYaw;
+                        p.stacked = true;
+                        p.stackId = sid;
+                        p.stackIndex = i;
+                        p.stackLean = lean;
+                        p.stackYaw = stackYaw;
+                        settleSweptProp(p);
+                    }
+                    occupiedSpots.push({ x: spot.x, z: spot.z, radius: 0.22 });
+                } else {
+                    const p = groupPots[0];
+                    const spot = nearestTidySpot(p.x, p.z, p.radius + 0.04, {
+                        bounds: worldBounds,
+                        benches,
+                        avoidBenchFootprint: false,
+                        preferWall: false,
+                        occupiedSpots,
+                    });
+                    p.x = spot.x;
+                    p.z = spot.z;
+                    p.y = 0;
+                    p.yaw = spot.wallYaw;
+                    p.tipped = false;
+                    p.tiltAngle = 0;
+                    p.rollAngle = 0;
+                    p.rollAxisYaw = spot.wallYaw;
+                    p.stacked = false;
+                    p.stackId = null;
+                    p.stackIndex = 0;
+                    settleSweptProp(p);
+                    occupiedSpots.push({ x: spot.x, z: spot.z, radius: p.radius + 0.04 });
+                }
+            }
+        }
+
+        // 3. Tidy disturbed watering cans: stand upright & tuck neatly near where they rolled
+        for (let ci = 0; ci < dueCans.length; ci++) {
+            const can = dueCans[ci];
+            const spot = nearestTidySpot(can.x, can.z, can.radius + 0.05, {
+                bounds: worldBounds,
+                benches,
+                avoidBenchFootprint: false,
+                preferWall: false,
+                occupiedSpots,
+            });
+            can.x = spot.x;
+            can.z = spot.z;
+            can.y = 0;
+            can.yaw = spot.wallYaw + (can.id % 2 === 0 ? 0.35 : -0.35);
+            can.tipped = false;
+            can.tiltAngle = 0;
+            can.rollAngle = 0;
+            can.rollAxisYaw = can.yaw;
+            settleSweptProp(can);
+            occupiedSpots.push({ x: spot.x, z: spot.z, radius: can.radius + 0.05 });
+        }
+
+        // 4. Tidy disturbed broken pot shells & shards: gather each cluster neatly out of the walkway
+        for (let ci = 0; ci < dueBrokenClusters.length; ci++) {
+            const cluster = dueBrokenClusters[ci].slice().sort((a, b) => b.radius - a.radius);
+            let cx = 0, cz = 0;
+            for (const p of cluster) { cx += p.x; cz += p.z; }
+            cx /= cluster.length;
+            cz /= cluster.length;
+
+            const spot = nearestTidySpot(cx, cz, 0.26, {
+                bounds: worldBounds,
+                benches,
+                avoidBenchFootprint: false,
+                preferWall: false,
+                occupiedSpots,
+            });
+
+            for (let i = 0; i < cluster.length; i++) {
+                const p = cluster[i];
+                if (i === 0) {
+                    p.x = spot.x;
+                    p.z = spot.z;
+                } else {
+                    const ang = (i - 1) * 1.45 + 0.3;
+                    const ringR = 0.16 + Math.floor((i - 1) / 4) * 0.11;
+                    p.x = clamp(spot.x + Math.cos(ang) * ringR, worldBounds.minX + p.radius, worldBounds.maxX - p.radius);
+                    p.z = clamp(spot.z + Math.sin(ang) * ringR, worldBounds.minZ + p.radius, worldBounds.maxZ - p.radius);
+                    collideWithBenchLegs(p, benches);
+                }
+                p.y = 0;
+                p.yaw = spot.wallYaw + i * 0.9;
+                settleSweptProp(p);
+            }
+            occupiedSpots.push({ x: spot.x, z: spot.z, radius: 0.28 });
+        }
+
+        if (sweptCount > 0) {
+            sweepsRun++;
+            dirtyPersist = true;
+            if (persistEnabled) saveState();
+            if (onSettled && lastSwept) onSettled(lastSwept);
+        }
+
+        return { sweptCount, sweepsRun };
+    }
+
+    function sweepIfDue(now = null) {
+        return runSweepPass({ forceAll: false, now });
+    }
+
+    function sweepNow(options = {}) {
+        const forceAll = options?.forceAll !== false;
+        const now = options?.now ?? null;
+        return runSweepPass({ forceAll, now });
+    }
+
+    // Restore persisted state and immediately run due sweeps on init (only when persist === true).
+    if (persistEnabled) {
+        if (restoreState()) {
+            sweepIfDue(getEpochNow());
+        }
     }
 
     function update(playerPos, playerVel, dt, now = 0, cameraRight = null) {
@@ -1574,23 +3148,22 @@ export function createInteractiveFloorProps(scene, {
                     nz = 0;
                 }
 
-                // Relative approach velocity of player toward prop along normal
                 const approach = (pvx - prop.vx) * nx + (pvz - prop.vz) * nz;
                 const overlap = minDist - dist;
 
-                // Do not wake/jitter a sleeping prop if player is stationary at its boundary
                 if (prop.sleeping && approach <= 0.04 && (playerSpeed <= 0.02 || overlap < 0.015)) {
                     continue;
                 }
 
-                // Separate cleanly outside player cylinder (clamped inside walls)
-                if (overlap > 0) {
+                if (overlap > 0 && !(prop.subtype === 'stack-pot' && prop.stacked)) {
                     prop.x = clamp(prop.x + nx * (overlap + 0.004), worldBounds.minX + prop.radius, worldBounds.maxX - prop.radius);
                     prop.z = clamp(prop.z + nz * (overlap + 0.004), worldBounds.minZ + prop.radius, worldBounds.maxZ - prop.radius);
+                    if (prop.subtype === 'crate') {
+                        collideWithBenchFootprints(prop, benches);
+                    }
                 }
 
                 if (approach > 0.04 || (playerSpeed > 0.05 && overlap > 0.015)) {
-                    // Blend contact normal with player travel direction for realistic grazing kicks
                     let kickX = nx;
                     let kickZ = nz;
                     if (playerSpeed > 0.1) {
@@ -1601,18 +3174,35 @@ export function createInteractiveFloorProps(scene, {
                         kickZ /= kLen;
                     }
                     const effectiveSpeed = Math.max(approach, playerSpeed * 0.55);
-                    const massFactor = prop.subtype === 'shard' ? 0.72 : prop.subtype === 'broken-pot' ? 0.58 : 0.55;
+                    let massFactor = 0.55;
+                    if (prop.subtype === 'shard') massFactor = 0.72;
+                    else if (prop.subtype === 'broken-pot') massFactor = 0.58;
+                    else if (prop.subtype === 'crate') massFactor = 0.76;
+                    else if (prop.subtype === 'stack-pot') massFactor = 0.66;
                     const transferSpeed = clamp(effectiveSpeed * massFactor + 0.34, 0.34, prop.maxSpeed);
                     applyImpulseToProp(prop, kickX, kickZ, transferSpeed, lastNow, playerPos, cameraRight);
                 }
             }
         }
 
-        // Fast sleep exit: if every prop is sleeping, perform 0 integration & 0 matrix updates.
+        // Check periodic caretaker sweep when any prop is disturbed (zero work if nothing disturbed)
         let anyAwake = false;
+        let anyDisturbed = false;
         for (let i = 0; i < props.length; i++) {
-            if (!props[i].sleeping) { anyAwake = true; break; }
+            const p = props[i];
+            if (!p.sleeping) anyAwake = true;
+            if (p.disturbed) anyDisturbed = true;
         }
+        if (anyDisturbed) {
+            const epochNow = getEpochNow();
+            const checkInterval = Math.min(10_000, Math.max(250, effectiveSweepDelayMs * 0.25));
+            if (Math.abs(epochNow - lastSweepCheckEpoch) >= checkInterval) {
+                lastSweepCheckEpoch = epochNow;
+                sweepIfDue(epochNow);
+            }
+        }
+
+        // Fast sleep exit: if every prop is sleeping, perform 0 integration & 0 matrix updates.
         if (!anyAwake || step <= 0) return;
 
         // 2. Integrate awake props
@@ -1620,128 +3210,234 @@ export function createInteractiveFloorProps(scene, {
             const prop = props[i];
             if (prop.sleeping) continue;
 
-            // Vertical gravity & low floor bounce
-            if (prop.y > 0 || prop.vy > 0) {
-                prop.vy -= GRAVITY * step;
-                prop.y += prop.vy * step;
-                if (prop.y <= 0) {
-                    prop.y = 0;
-                    const downSpeed = -prop.vy;
-                    if (downSpeed > 0.35) {
-                        emitImpact(prop, downSpeed * 0.75, lastNow, playerPos, cameraRight);
+            if (prop.subtype === 'crate') {
+                const prevSupporterId = prop.supportedBy;
+                const { supportY, supporter } = computeCrateSupport(prop);
+                prop.supportedBy = supporter ? supporter.id : null;
+                prop.stacked = supporter !== null;
+
+                // Overhang tipping & slide-off when resting near edge of a lower crate
+                if (supporter && prop.y <= supportY + 0.03) {
+                    const odx = prop.x - supporter.x;
+                    const odz = prop.z - supporter.z;
+                    const odist = Math.hypot(odx, odz);
+                    if (odist > supporter.halfSize * 0.56) {
+                        const onx = odx / odist;
+                        const onz = odz / odist;
+                        const edgeFrac = clamp((odist - supporter.halfSize * 0.56) / (prop.halfSize * 0.7), 0.1, 1.5);
+                        prop.vx += onx * 2.4 * edgeFrac * step;
+                        prop.vz += onz * 2.4 * edgeFrac * step;
+                        prop.vpitch += onz * 7.5 * edgeFrac * step;
+                        prop.vroll -= onx * 7.5 * edgeFrac * step;
                     }
-                    if (downSpeed * prop.restitution > 0.14) {
-                        prop.vy = downSpeed * prop.restitution;
-                    } else {
-                        prop.vy = 0;
+                } else if (prevSupporterId !== null && supporter === null) {
+                    // Support just dropped out from underneath: tip & tumble outward cleanly
+                    const prevSup = propById.get(prevSupporterId);
+                    let onx = 1, onz = 0;
+                    if (prevSup) {
+                        const odx = prop.x - prevSup.x;
+                        const odz = prop.z - prevSup.z;
+                        const olen = Math.hypot(odx, odz);
+                        if (olen > 1e-4) { onx = odx / olen; onz = odz / olen; }
+                    }
+                    const hSpd = Math.hypot(prop.vx, prop.vz);
+                    if (hSpd < 0.42) {
+                        prop.vx += onx * 0.42;
+                        prop.vz += onz * 0.42;
+                    }
+                    prop.vpitch += onz * 3.2;
+                    prop.vroll -= onx * 3.2;
+                }
+
+                // Vertical gravity & low wood landing bounce
+                if (prop.y > supportY || prop.vy > 0) {
+                    prop.vy -= GRAVITY * step;
+                    prop.y += prop.vy * step;
+                    if (prop.y <= supportY) {
+                        prop.y = supportY;
+                        const downSpeed = -prop.vy;
+                        if (downSpeed > 0.35) {
+                            emitImpact(prop, downSpeed * 0.85, lastNow, playerPos, cameraRight);
+                        }
+                        if (downSpeed * prop.restitution > 0.14) {
+                            prop.vy = downSpeed * prop.restitution;
+                        } else {
+                            prop.vy = 0;
+                        }
+                    }
+                } else {
+                    prop.y = supportY;
+                    prop.vy = 0;
+                }
+
+                // Horizontal sliding drag & wood-on-dirt Coulomb friction
+                const airborne = prop.y > supportY + 0.03;
+                const drag = airborne ? 0.55 : prop.linearDrag;
+                const damp = Math.exp(-drag * step);
+                prop.vx *= damp;
+                prop.vz *= damp;
+
+                if (!airborne) {
+                    const hSpeed = Math.hypot(prop.vx, prop.vz);
+                    if (hSpeed > 1e-5) {
+                        const dryDecel = 1.35 * step;
+                        if (hSpeed <= dryDecel) {
+                            prop.vx = 0;
+                            prop.vz = 0;
+                        } else {
+                            const s = (hSpeed - dryDecel) / hSpeed;
+                            prop.vx *= s;
+                            prop.vz *= s;
+                        }
                     }
                 }
-            }
 
-            // Watering can tipping & cylindrical rolling dynamics
-            let activeDrag = prop.linearDrag;
-            if (prop.subtype === 'watering-can' && prop.tipped) {
-                if (prop.tiltAngle < HALF_PI) {
-                    prop.vtilt += (7.2 * Math.sin(prop.tiltAngle + 0.25)) * step;
-                    prop.tiltAngle += prop.vtilt * step;
-                    if (prop.tiltAngle >= HALF_PI) {
-                        prop.tiltAngle = HALF_PI;
-                        const slamSpeed = Math.abs(prop.vtilt) * 0.22;
-                        if (slamSpeed > 0.2) {
-                            emitImpact(prop, slamSpeed, lastNow, playerPos, cameraRight);
+                prop.x += prop.vx * step;
+                prop.z += prop.vz * step;
+
+                const angDamp = Math.exp(-prop.angularDrag * step);
+                prop.vyaw *= angDamp;
+                prop.yaw += prop.vyaw * step;
+
+                // Tumbling tilt while falling; damped face-flattening spring upon landing
+                if (airborne) {
+                    const airAngDamp = Math.exp(-1.1 * step);
+                    prop.vpitch *= airAngDamp;
+                    prop.vroll *= airAngDamp;
+                    prop.pitch = clamp(prop.pitch + prop.vpitch * step, -0.58, 0.58);
+                    prop.roll = clamp(prop.roll + prop.vroll * step, -0.58, 0.58);
+                } else {
+                    prop.vpitch += (-36.0 * prop.pitch - 9.5 * prop.vpitch) * step;
+                    prop.vroll += (-36.0 * prop.roll - 9.5 * prop.vroll) * step;
+                    prop.pitch = clamp(prop.pitch + prop.vpitch * step, -0.58, 0.58);
+                    prop.roll = clamp(prop.roll + prop.vroll * step, -0.58, 0.58);
+                }
+            } else {
+                // Vertical gravity & low floor bounce for non-crate props
+                if (prop.y > 0 || prop.vy > 0) {
+                    prop.vy -= GRAVITY * step;
+                    prop.y += prop.vy * step;
+                    if (prop.y <= 0) {
+                        prop.y = 0;
+                        const downSpeed = -prop.vy;
+                        if (downSpeed > 0.35) {
+                            emitImpact(prop, downSpeed * 0.75, lastNow, playerPos, cameraRight);
                         }
-                        if (prop.vtilt > 1.4) {
-                            prop.vtilt = -prop.vtilt * 0.18;
+                        if (downSpeed * prop.restitution > 0.14) {
+                            prop.vy = downSpeed * prop.restitution;
                         } else {
+                            prop.vy = 0;
+                        }
+                    }
+                }
+
+                // Tipping & cylindrical/conical rolling dynamics (watering cans + toppled stack pots)
+                let activeDrag = prop.linearDrag;
+                const isTippedRoller = (prop.subtype === 'watering-can' || prop.subtype === 'stack-pot') && prop.tipped;
+                if (isTippedRoller) {
+                    const isCan = prop.subtype === 'watering-can';
+                    const rollRad = isCan ? CAN_BODY_ROLL_RADIUS : POT_BODY_ROLL_RADIUS;
+                    const tipAccel = isCan ? 7.2 : 7.8;
+
+                    if (prop.tiltAngle < HALF_PI) {
+                        prop.vtilt += (tipAccel * Math.sin(prop.tiltAngle + 0.25)) * step;
+                        prop.tiltAngle += prop.vtilt * step;
+                        if (prop.tiltAngle >= HALF_PI) {
+                            prop.tiltAngle = HALF_PI;
+                            const slamSpeed = Math.abs(prop.vtilt) * 0.22;
+                            if (slamSpeed > 0.2) {
+                                emitImpact(prop, slamSpeed, lastNow, playerPos, cameraRight);
+                            }
+                            if (prop.vtilt > 1.4) {
+                                prop.vtilt = -prop.vtilt * (isCan ? 0.18 : 0.20);
+                            } else {
+                                prop.vtilt = 0;
+                            }
+                        }
+                    } else if (Math.abs(prop.vtilt) > 0.01) {
+                        prop.vtilt += 8.0 * step;
+                        prop.tiltAngle += prop.vtilt * step;
+                        if (prop.tiltAngle >= HALF_PI) {
+                            prop.tiltAngle = HALF_PI;
                             prop.vtilt = 0;
                         }
                     }
-                } else if (Math.abs(prop.vtilt) > 0.01) {
-                    prop.vtilt += 8.0 * step;
-                    prop.tiltAngle += prop.vtilt * step;
-                    if (prop.tiltAngle >= HALF_PI) {
-                        prop.tiltAngle = HALF_PI;
-                        prop.vtilt = 0;
+
+                    activeDrag = prop.rollDrag;
+                    const axisX = Math.cos(prop.rollAxisYaw);
+                    const axisZ = -Math.sin(prop.rollAxisYaw);
+                    const rollDirX = -axisZ;
+                    const rollDirZ = axisX;
+                    const vRollLin = prop.vx * rollDirX + prop.vz * rollDirZ;
+                    const vSlideLin = prop.vx * axisX + prop.vz * axisZ;
+
+                    const dampedSlide = vSlideLin * Math.exp(-3.4 * step);
+                    const dampedRoll = vRollLin * Math.exp(-activeDrag * step);
+
+                    // Conical taper arc: rolling curves gently
+                    const taperCurve = isCan ? 0.42 : 0.56;
+                    prop.rollAxisYaw += clamp(dampedRoll * taperCurve * step, -0.32, 0.32);
+                    const nAxisX = Math.cos(prop.rollAxisYaw);
+                    const nAxisZ = -Math.sin(prop.rollAxisYaw);
+                    const nRollX = -nAxisZ;
+                    const nRollZ = nAxisX;
+                    prop.vx = nRollX * dampedRoll + nAxisX * dampedSlide;
+                    prop.vz = nRollZ * dampedRoll + nAxisZ * dampedSlide;
+
+                    const rollLinVel = dampedRoll / rollRad;
+                    if (isCan) {
+                        if (Math.abs(dampedRoll) > 0.22) {
+                            prop.vroll = rollLinVel;
+                        } else {
+                            let gravityTorque = 18.0 * Math.sin(2.0 * prop.rollAngle);
+                            if (Math.abs(gravityTorque) < 0.25 && Math.abs(Math.cos(prop.rollAngle)) > 0.5) {
+                                gravityTorque = 1.8;
+                            }
+                            prop.vroll += (gravityTorque - 5.2 * prop.vroll) * step;
+                            if (Math.abs(rollLinVel) > 0.05) prop.vroll += (rollLinVel - prop.vroll) * Math.min(1, step * 4.0);
+                        }
+                    } else {
+                        // Round terracotta pot is axisymmetric: rolls smoothly to rest at any rollAngle
+                        prop.vroll = rollLinVel;
                     }
+                    prop.rollAngle += prop.vroll * step;
+                } else {
+                    const damp = Math.exp(-activeDrag * step);
+                    prop.vx *= damp;
+                    prop.vz *= damp;
                 }
 
-                // Once tipped on its side, rolling perpendicular to cylinder axis has lower resistance
-                // and a tapered body curves gently as it rolls.
-                activeDrag = prop.rollDrag;
-                const axisX = Math.cos(prop.rollAxisYaw);
-                const axisZ = -Math.sin(prop.rollAxisYaw);
-                // Rolling direction perpendicular to cylinder axis
-                const rollDirX = -axisZ;
-                const rollDirZ = axisX;
-                const vRollLin = prop.vx * rollDirX + prop.vz * rollDirZ;
-                const vSlideLin = prop.vx * axisX + prop.vz * axisZ;
-
-                // Faster damping along sliding axis than rolling axis
-                const dampedSlide = vSlideLin * Math.exp(-3.4 * step);
-                const dampedRoll = vRollLin * Math.exp(-activeDrag * step);
-
-                // Subtle conical taper arc: rolling rotates the rollAxisYaw slightly
-                prop.rollAxisYaw += clamp(dampedRoll * 0.42 * step, -0.25, 0.25);
-                const nAxisX = Math.cos(prop.rollAxisYaw);
-                const nAxisZ = -Math.sin(prop.rollAxisYaw);
-                const nRollX = -nAxisZ;
-                const nRollZ = nAxisX;
-                prop.vx = nRollX * dampedRoll + nAxisX * dampedSlide;
-                prop.vz = nRollZ * dampedRoll + nAxisZ * dampedSlide;
-                // Gravity-restoring torque pulls a slowing watering can naturally off its
-                // spout/wire-handle onto its stable side resting pose (rollAngle = ±PI/2)
-                // so the cylindrical barrel rests flush on the dirt floor instead of hovering.
-                const rollLinVel = dampedRoll / CAN_BODY_ROLL_RADIUS;
-                if (Math.abs(dampedRoll) > 0.22) {
-                    prop.vroll = rollLinVel;
-                } else {
-                    let gravityTorque = 18.0 * Math.sin(2.0 * prop.rollAngle);
-                    if (Math.abs(gravityTorque) < 0.25 && Math.abs(Math.cos(prop.rollAngle)) > 0.5) {
-                        gravityTorque = 1.8; // break unstable dead-center balance on handle/spout
+                // Coulomb dry floor friction so objects come to a crisp natural halt
+                const hSpeed = Math.hypot(prop.vx, prop.vz);
+                const canGravitySettling = prop.subtype === 'watering-can'
+                    && prop.tipped
+                    && Math.abs(Math.cos(prop.rollAngle)) >= 0.08;
+                if (hSpeed > 1e-5) {
+                    const dryDecel = (isTippedRoller ? 0.35 : 0.72) * step;
+                    if (hSpeed <= dryDecel) {
+                        prop.vx = 0;
+                        prop.vz = 0;
+                        if (!canGravitySettling) prop.vroll = 0;
+                    } else {
+                        const s = (hSpeed - dryDecel) / hSpeed;
+                        prop.vx *= s;
+                        prop.vz *= s;
+                        if (isTippedRoller && !canGravitySettling) prop.vroll *= s;
                     }
-                    prop.vroll += (gravityTorque - 5.2 * prop.vroll) * step;
-                    if (Math.abs(rollLinVel) > 0.05) prop.vroll += (rollLinVel - prop.vroll) * Math.min(1, step * 4.0);
+                } else if (!canGravitySettling) {
+                    prop.vroll = 0;
                 }
-                prop.rollAngle += prop.vroll * step;
-            } else {
-                const damp = Math.exp(-activeDrag * step);
-                prop.vx *= damp;
-                prop.vz *= damp;
-            }
 
-            // Coulomb dry floor friction so objects come to a crisp natural halt
-            const hSpeed = Math.hypot(prop.vx, prop.vz);
-            const canGravitySettling = prop.subtype === 'watering-can'
-                && prop.tipped
-                && Math.abs(Math.cos(prop.rollAngle)) >= 0.08;
-            if (hSpeed > 1e-5) {
-                const dryDecel = (prop.subtype === 'watering-can' && prop.tipped ? 0.35 : 0.72) * step;
-                if (hSpeed <= dryDecel) {
-                    prop.vx = 0;
-                    prop.vz = 0;
-                    if (!canGravitySettling) prop.vroll = 0;
-                } else {
-                    const s = (hSpeed - dryDecel) / hSpeed;
-                    prop.vx *= s;
-                    prop.vz *= s;
-                    if (prop.subtype === 'watering-can' && prop.tipped && !canGravitySettling) prop.vroll *= s;
+                prop.x += prop.vx * step;
+                prop.z += prop.vz * step;
+
+                const angDamp = Math.exp(-prop.angularDrag * step);
+                prop.vyaw *= angDamp;
+                prop.yaw += prop.vyaw * step;
+                if (prop.subtype !== 'watering-can' && prop.subtype !== 'stack-pot') {
+                    prop.vrock += (-28.0 * prop.rockAngle - 7.5 * prop.vrock) * step;
+                    prop.rockAngle = clamp(prop.rockAngle + prop.vrock * step, -0.28, 0.28);
                 }
-            } else if (!canGravitySettling) {
-                prop.vroll = 0;
-            }
-
-            // Advance position
-            prop.x += prop.vx * step;
-            prop.z += prop.vz * step;
-
-            // Angular spin & rock damping
-            const angDamp = Math.exp(-prop.angularDrag * step);
-            prop.vyaw *= angDamp;
-            prop.yaw += prop.vyaw * step;
-            if (prop.subtype !== 'watering-can') {
-                // Restoring spring for subtle shard/broken-pot rocking wobble
-                prop.vrock += (-28.0 * prop.rockAngle - 7.5 * prop.vrock) * step;
-                prop.rockAngle = clamp(prop.rockAngle + prop.vrock * step, -0.28, 0.28);
             }
 
             // 3. Greenhouse interior wall containment
@@ -1785,19 +3481,30 @@ export function createInteractiveFloorProps(scene, {
                 emitImpact(prop, wallImpact, lastNow, playerPos, cameraRight);
             }
 
-            // 4. Wooden bench leg collisions (rolls cleanly under benches!)
-            const legImpact = collideWithBenchLegs(prop, benches);
-            if (legImpact > IMPACT_MIN_SPEED) {
-                emitImpact(prop, legImpact, lastNow, playerPos, cameraRight);
+            // 4. Bench collisions (full footprints for tall crates; legs only for low floor props)
+            const benchImpact = prop.subtype === 'crate'
+                ? collideWithBenchFootprints(prop, benches)
+                : collideWithBenchLegs(prop, benches);
+            if (benchImpact > IMPACT_MIN_SPEED) {
+                emitImpact(prop, benchImpact, lastNow, playerPos, cameraRight);
             }
         }
 
-        // 5. Pairwise prop-to-prop separation & momentum transfer
+        // 5. Pairwise prop-to-prop separation, stack toppling & momentum transfer
         for (let i = 0; i < props.length; i++) {
             const a = props[i];
             for (let j = i + 1; j < props.length; j++) {
                 const b = props[j];
                 if (a.sleeping && b.sleeping) continue;
+
+                // Nested pots in the same intact stack do not push each other apart
+                if (a.subtype === 'stack-pot' && b.subtype === 'stack-pot' && a.stacked && b.stacked && a.stackId === b.stackId) {
+                    continue;
+                }
+
+                // Vertical overlap check so stacked crates/pots do not horizontally fight lower layers
+                const yMargin = (a.subtype === 'crate' || b.subtype === 'crate') ? 0.04 : 0.01;
+                if (propMaxY(a) <= propMinY(b) + yMargin || propMaxY(b) <= propMinY(a) + yMargin) continue;
 
                 const dx = b.x - a.x;
                 const dz = b.z - a.z;
@@ -1808,8 +3515,24 @@ export function createInteractiveFloorProps(scene, {
                 const dist = Math.sqrt(d2);
                 const nx = dist > 1e-5 ? dx / dist : 1;
                 const nz = dist > 1e-5 ? dz / dist : 0;
-                const overlap = minDist - dist;
 
+                // Moving prop striking an intact nested pot stack triggers cascade topple
+                if (b.subtype === 'stack-pot' && b.stacked) {
+                    const hitSpd = Math.max(Math.hypot(a.vx, a.vz), 0.75);
+                    topplePotStack(b, nx, nz, hitSpd, lastNow, playerPos, cameraRight);
+                    a.vx *= 0.65;
+                    a.vz *= 0.65;
+                    continue;
+                }
+                if (a.subtype === 'stack-pot' && a.stacked) {
+                    const hitSpd = Math.max(Math.hypot(b.vx, b.vz), 0.75);
+                    topplePotStack(a, -nx, -nz, hitSpd, lastNow, playerPos, cameraRight);
+                    b.vx *= 0.65;
+                    b.vz *= 0.65;
+                    continue;
+                }
+
+                const overlap = Math.min(minDist - dist, 0.14);
                 const invMassA = 1 / a.mass;
                 const invMassB = 1 / b.mass;
                 const invSum = invMassA + invMassB;
@@ -1825,17 +3548,33 @@ export function createInteractiveFloorProps(scene, {
                 if (velAlongNormal < 0) {
                     const e = Math.min(a.restitution, b.restitution);
                     const impulse = (-(1 + e) * velAlongNormal) / invSum;
-                    a.vx -= impulse * invMassA * nx;
-                    a.vz -= impulse * invMassA * nz;
-                    b.vx += impulse * invMassB * nx;
-                    b.vz += impulse * invMassB * nz;
+                    const dvAx = -impulse * invMassA * nx;
+                    const dvAz = -impulse * invMassA * nz;
+                    const dvBx = impulse * invMassB * nx;
+                    const dvBz = impulse * invMassB * nz;
+                    a.vx += dvAx;
+                    a.vz += dvAz;
+                    b.vx += dvBx;
+                    b.vz += dvBz;
                     a.sleeping = false;
                     b.sleeping = false;
+
+                    const epochTs = getEpochNow();
+                    markDisturbed(a, epochTs);
+                    markDisturbed(b, epochTs);
+
+                    if (a.subtype === 'crate') wakeSupportedCrates(a, dvAx, dvAz, epochTs);
+                    if (b.subtype === 'crate') wakeSupportedCrates(b, dvBx, dvBz, epochTs);
+
                     a.vyaw += clamp(-velAlongNormal * 0.9, -3, 3);
                     b.vyaw += clamp(velAlongNormal * 1.1, -3, 3);
                     const impactSpeed = -velAlongNormal;
                     if (impactSpeed > IMPACT_MIN_SPEED) {
-                        const louder = a.kind === 'metal' || b.kind !== 'metal' ? a : b;
+                        let louder = a;
+                        if (a.kind === 'metal') louder = a;
+                        else if (b.kind === 'metal') louder = b;
+                        else if (a.kind === 'ceramic') louder = a;
+                        else if (b.kind === 'ceramic') louder = b;
                         emitImpact(louder, impactSpeed, lastNow, playerPos, cameraRight);
                     }
                 }
@@ -1843,40 +3582,81 @@ export function createInteractiveFloorProps(scene, {
         }
 
         // 6. Sync meshes & sleep check
+        let newlySettled = false;
+        let stillAwakeCount = 0;
+
         for (let i = 0; i < props.length; i++) {
             const prop = props[i];
             if (prop.sleeping) continue;
 
-            // Keep containment strict even after pairwise push
             prop.x = clamp(prop.x, worldBounds.minX + prop.radius, worldBounds.maxX - prop.radius);
             prop.z = clamp(prop.z, worldBounds.minZ + prop.radius, worldBounds.maxZ - prop.radius);
-            collideWithBenchLegs(prop, benches);
+            if (prop.subtype === 'crate') {
+                collideWithBenchFootprints(prop, benches);
+            } else {
+                collideWithBenchLegs(prop, benches);
+            }
 
             const linSpeed = Math.hypot(prop.vx, prop.vz);
-            const grounded = prop.y <= 0.001 && Math.abs(prop.vy) < 0.01;
-            const canSettled = prop.subtype !== 'watering-can'
-                || !prop.tipped
-                || (Math.abs(prop.tiltAngle - HALF_PI) < 0.01
-                    && Math.abs(prop.vtilt) < 0.05
-                    && Math.abs(Math.cos(prop.rollAngle)) < 0.12);
-            const rockSettled = prop.subtype === 'watering-can'
-                || (Math.abs(prop.rockAngle) < 0.008 && Math.abs(prop.vrock) < 0.04);
+            let canSleep = false;
 
-            if (grounded && canSettled && rockSettled && linSpeed < 0.015 && Math.abs(prop.vyaw) < 0.04 && Math.abs(prop.vroll) < 0.04) {
-                prop.vx = 0;
-                prop.vy = 0;
-                prop.vz = 0;
-                prop.y = 0;
-                prop.vyaw = 0;
-                prop.vroll = 0;
-                prop.vtilt = 0;
-                prop.rockAngle = 0;
-                prop.vrock = 0;
-                prop.sleeping = true;
-                syncPropTransform(prop);
+            if (prop.subtype === 'crate') {
+                const { supportY, supporter } = computeCrateSupport(prop);
+                prop.supportedBy = supporter ? supporter.id : null;
+                prop.stacked = supporter !== null;
+                const grounded = Math.abs(prop.y - supportY) <= 0.003 && Math.abs(prop.vy) < 0.01;
+                const flatSettled = Math.abs(prop.pitch) < 0.008
+                    && Math.abs(prop.vpitch) < 0.04
+                    && Math.abs(prop.roll) < 0.008
+                    && Math.abs(prop.vroll) < 0.04;
+                const supporterStable = !supporter || (
+                    supporter.sleeping
+                    && Math.hypot(prop.x - supporter.x, prop.z - supporter.z) <= supporter.halfSize * 0.65
+                );
+                if (grounded && flatSettled && supporterStable && linSpeed < 0.015 && Math.abs(prop.vyaw) < 0.04) {
+                    prop.vx = prop.vy = prop.vz = 0;
+                    prop.y = supportY;
+                    prop.vyaw = prop.pitch = prop.vpitch = prop.roll = prop.vroll = 0;
+                    prop.sleeping = true;
+                    canSleep = true;
+                }
+            } else {
+                const grounded = prop.y <= 0.001 && Math.abs(prop.vy) < 0.01;
+                const canSettled = prop.subtype !== 'watering-can'
+                    || !prop.tipped
+                    || (Math.abs(prop.tiltAngle - HALF_PI) < 0.01
+                        && Math.abs(prop.vtilt) < 0.05
+                        && Math.abs(Math.cos(prop.rollAngle)) < 0.12);
+                const potSettled = prop.subtype !== 'stack-pot'
+                    || !prop.tipped
+                    || (Math.abs(prop.tiltAngle - HALF_PI) < 0.01 && Math.abs(prop.vtilt) < 0.05);
+                const rockSettled = prop.subtype === 'watering-can'
+                    || prop.subtype === 'stack-pot'
+                    || (Math.abs(prop.rockAngle) < 0.008 && Math.abs(prop.vrock) < 0.04);
+
+                if (grounded && canSettled && potSettled && rockSettled && linSpeed < 0.015 && Math.abs(prop.vyaw) < 0.04 && Math.abs(prop.vroll) < 0.04) {
+                    prop.vx = prop.vy = prop.vz = 0;
+                    prop.y = 0;
+                    prop.vyaw = prop.vroll = prop.vtilt = prop.rockAngle = prop.vrock = 0;
+                    prop.sleeping = true;
+                    canSleep = true;
+                }
+            }
+
+            syncPropTransform(prop);
+            if (canSleep) {
+                newlySettled = true;
                 if (onSettled) onSettled(prop);
             } else {
-                syncPropTransform(prop);
+                stillAwakeCount++;
+            }
+        }
+
+        // Persist cleanly once props settle (or periodically if dirty)
+        if (persistEnabled && dirtyPersist) {
+            const epochNow = getEpochNow();
+            if ((newlySettled && stillAwakeCount === 0) || (epochNow - lastPersistEpoch >= 1500)) {
+                saveState();
             }
         }
     }
@@ -1910,21 +3690,65 @@ export function createInteractiveFloorProps(scene, {
             if (len < 1e-5) { dx = 1; dz = 0; len = 1; }
         }
         applyImpulseToProp(best, dx / len, dz / len, speed, lastNow, origin, null);
+        if (persistEnabled) saveState();
         return best;
+    }
+
+    function getState() {
+        let disturbedCount = 0;
+        const list = [];
+        for (let i = 0; i < props.length; i++) {
+            const p = props[i];
+            if (p.disturbed) disturbedCount++;
+            list.push({
+                id: p.id,
+                key: p.key,
+                kind: p.kind,
+                subtype: p.subtype,
+                x: p.x,
+                y: p.y,
+                z: p.z,
+                yaw: p.yaw,
+                pitch: p.pitch,
+                roll: p.roll,
+                tipped: p.tipped,
+                tiltAngle: p.tiltAngle,
+                stacked: p.stacked,
+                stackId: p.stackId,
+                stackIndex: p.stackIndex,
+                supportedBy: p.supportedBy,
+                disturbed: p.disturbed,
+                lastDisturbedAt: p.lastDisturbedAt,
+                sleeping: p.sleeping,
+            });
+        }
+        return {
+            version: 1,
+            sweepsRun,
+            sweepDelayMs: effectiveSweepDelayMs,
+            disturbedCount,
+            props: list,
+        };
     }
 
     function stats() {
         let sleepingProps = 0;
+        let disturbedProps = 0;
         let wateringCans = 0;
         let brokenPots = 0;
         let shards = 0;
+        let crates = 0;
+        let stackPots = 0;
         let triangles = spillsGeom.userData.triangles || 0;
         for (let i = 0; i < props.length; i++) {
             const p = props[i];
             if (p.sleeping) sleepingProps++;
+            if (p.disturbed) disturbedProps++;
             if (p.subtype === 'watering-can') wateringCans++;
             else if (p.subtype === 'broken-pot') brokenPots++;
             else if (p.subtype === 'shard') shards++;
+            else if (p.subtype === 'crate') crates++;
+            else if (p.subtype === 'stack-pot') stackPots++;
             triangles += p.mesh.geometry.userData.triangles || (p.mesh.geometry.index ? p.mesh.geometry.index.count / 3 : 0);
         }
         return {
@@ -1932,11 +3756,15 @@ export function createInteractiveFloorProps(scene, {
             dynamicProps: props.length,
             sleepingProps,
             activeProps: props.length - sleepingProps,
+            disturbedProps,
+            crates,
+            stackPots,
             wateringCans,
             brokenPotSites: brokenSites.length,
             brokenPots,
             shards,
-            drawCalls: props.length + 1, // 24 dynamic meshes + 1 merged static soil spill mesh
+            sweepsRun,
+            drawCalls: props.length + 1, // 43 dynamic meshes + 1 merged static soil spill mesh
             triangles,
             bounds: { ...worldBounds },
         };
@@ -1944,6 +3772,7 @@ export function createInteractiveFloorProps(scene, {
 
     function dispose() {
         if (disposed) return;
+        if (persistEnabled && dirtyPersist) saveState();
         disposed = true;
         group.removeFromParent();
         for (const g of ownedGeometries) g.dispose();
@@ -1953,6 +3782,8 @@ export function createInteractiveFloorProps(scene, {
         ownedMaterials.length = 0;
         ownedTextures.length = 0;
         props.length = 0;
+        propById.clear();
+        propByKey.clear();
     }
 
     return {
@@ -1960,6 +3791,9 @@ export function createInteractiveFloorProps(scene, {
         props,
         update,
         kickNearest,
+        sweepIfDue,
+        sweepNow,
+        getState,
         stats,
         dispose,
     };

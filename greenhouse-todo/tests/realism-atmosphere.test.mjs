@@ -189,3 +189,47 @@ test('lantern glow halos and veils hide in daylight, follow flickerLampIndex at 
     atm.dispose();
     assert.equal(disposedCount, atm.stats().drawCalls * 2);
 });
+
+test('atmosphere responds smoothly to weather sunbeamScale, fogDensity, cloudCover, snowIntensity, and lightningFlash', () => {
+    const scene = new THREE.Scene();
+    const atm = createGreenhouseAtmosphere(scene);
+    const sunbeams = atm.group.children.find(c => c.name.includes('sunbeams'));
+    const mist = atm.group.children.find(c => c.name.includes('mist'));
+
+    atm.setSunDirection(new THREE.Vector3(0.25, 0.88, 0.38).normalize());
+
+    // Clear sunny day: bright crisp sunbeams (<= 0.14), delicate light exterior mist
+    atm.update({ time: 1, dayness: 1, nightness: 0, twilight: 0, sunbeamScale: 1.25, cloudCover: 5, fogDensity: 0.14, rainIntensity: 0 });
+    const clearBeam = sunbeams.material.uniforms.uIntensity.value;
+    const clearMist = mist.material.uniforms.uDensity.value;
+    assert.ok(clearBeam > 0.11 && clearBeam <= 0.14, `clear sunbeam should be strong and <= 0.14, got ${clearBeam}`);
+    assert.ok(clearMist < 0.14, `clear mist should stay delicate, got ${clearMist}`);
+
+    // Overcast: muted diffused beams, thicker exterior mist
+    atm.update({ time: 2, dayness: 1, nightness: 0, twilight: 0, sunbeamScale: 0.38, cloudCover: 95, fogDensity: 0.45, rainIntensity: 0 });
+    const overcastBeam = sunbeams.material.uniforms.uIntensity.value;
+    const overcastMist = mist.material.uniforms.uDensity.value;
+    assert.ok(overcastBeam < clearBeam * 0.5);
+    assert.ok(overcastMist > clearMist * 1.4);
+
+    // Foggy day: lush exterior mist without whiteout
+    atm.update({ time: 3, dayness: 1, nightness: 0, twilight: 0, sunbeamScale: 0.42, cloudCover: 100, fogDensity: 1.0, rainIntensity: 0 });
+    const fogMist = mist.material.uniforms.uDensity.value;
+    assert.ok(fogMist > overcastMist && fogMist <= 0.40, `fog mist should be rich without whiteout, got ${fogMist}`);
+
+    // Storm with lightning flash: very muted sunbeam + illuminated storm mist
+    const baseMistCol = new THREE.Color(0x2a3538);
+    atm.update({ time: 4, dayness: 0.6, nightness: 0.4, twilight: 0, sunbeamScale: 0.05, fogDensity: 0.88, rainIntensity: 1.0, fogColor: baseMistCol, lightningFlash: 0 });
+    const stormMistBlueCalm = mist.material.uniforms.uColor.value.b;
+    const stormBeam = sunbeams.material.uniforms.uIntensity.value;
+    assert.ok(stormBeam < overcastBeam * 0.3);
+
+    atm.update({ time: 4.1, dayness: 0.6, nightness: 0.4, twilight: 0, sunbeamScale: 0.05, fogDensity: 0.88, rainIntensity: 1.0, fogColor: baseMistCol, lightningFlash: 0.9 });
+    assert.ok(mist.material.uniforms.uColor.value.b > stormMistBlueCalm, 'lightning flash briefly illuminates exterior mist');
+
+    // Snow cools the exterior mist subtly and keeps draw count unchanged at 5
+    atm.update({ time: 5, dayness: 0.8, nightness: 0.2, twilight: 0, sunbeamScale: 0.30, fogDensity: 0.68, snowIntensity: 0.85, fogColor: baseMistCol });
+    assert.equal(atm.stats().drawCalls, 5, 'weather reactivity adds zero extra draw calls');
+
+    atm.dispose();
+});

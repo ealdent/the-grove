@@ -4,9 +4,11 @@ import * as THREE from 'three';
 import {
     createGreenhouseWeather,
     evaluateRainStreakWorldBounds,
+    evaluateSnowFlakeWorldPos,
     greenhouseRoofY,
     isInsideGreenhouseInterior,
 } from '../realism-weather.js';
+import { getWeatherPreset } from '../local-weather.js';
 import { createThinGlazing, buildGreenhouseGroundDetails } from '../realism-architecture.js';
 import { getWoodlandGroundHeight } from '../realism-terrain.js';
 import { GreenhouseAudio } from '../audio.js';
@@ -63,7 +65,7 @@ function assertClosedManifold(geometry, label) {
     }
 }
 
-test('createGreenhouseWeather exposes shared uniforms, stays within 4 draws, and validates all shaders', () => {
+test('createGreenhouseWeather starts dry (0 visible draws), exposes all shared uniforms, and validates all shaders', () => {
     const scene = new THREE.Scene();
     const roofShape = { wallTopY: 6, ridgeY: 11, halfWidth: 8, zMin: -45, zMax: 5 };
     const weather = createGreenhouseWeather(scene, {
@@ -72,21 +74,33 @@ test('createGreenhouseWeather exposes shared uniforms, stays within 4 draws, and
     });
 
     assert.equal(scene.children.includes(weather.group), true);
-    assert.ok(weather.uniforms.uTime && weather.uniforms.uRainIntensity && weather.uniforms.uWetness && weather.uniforms.uWindDir);
-    assert.ok(weather.getRainIntensity() > 0.3 && weather.getRainIntensity() <= 0.75);
+    assert.ok(
+        weather.uniforms.uTime &&
+        weather.uniforms.uRainIntensity &&
+        weather.uniforms.uSnowIntensity &&
+        weather.uniforms.uWetness &&
+        weather.uniforms.uCondensation &&
+        weather.uniforms.uPuddleWetness &&
+        weather.uniforms.uWindDir
+    );
+    // Dry by default so weather isn't nonstop rain until local weather/preset enables it.
+    assert.equal(weather.getRainIntensity(), 0);
 
     const s = weather.stats();
-    assert.ok(s.drawCalls <= 4, `expected <= 4 draw calls, got ${s.drawCalls}`);
+    assert.ok(s.drawCalls <= 5, `expected <= 5 draw calls, got ${s.drawCalls}`);
     assert.equal(weather.group.children.length, s.drawCalls);
     assert.equal(s.sprayActive, false);
-    assert.equal(s.visibleDrawCalls, 3, 'water spray must be hidden when idle');
+    assert.equal(s.visibleDrawCalls, 0, 'dry clear mode must hide rain, splashes, snow, puddles, and spray (0 GPU draws)');
 
-    // Clamp setRainIntensity cleanly
+    // Clamp setRainIntensity cleanly & derive wetness/condensation/puddles
     assert.equal(weather.setRainIntensity(2.5), 1);
     assert.equal(weather.getRainIntensity(), 1);
+    assert.equal(weather.stats().visibleDrawCalls, 3, 'rain shows rain streaks, splashes, and puddles (snow & spray hidden)');
+    assert.ok(weather.uniforms.uCondensation.value > 0.8);
+    assert.ok(weather.uniforms.uPuddleWetness.value > 0.9);
     assert.equal(weather.setRainIntensity(-1), 0);
     assert.equal(weather.getRainIntensity(), 0);
-    assert.equal(weather.stats().visibleDrawCalls, 1, 'rain & splashes hide at rainIntensity = 0');
+    assert.equal(weather.stats().visibleDrawCalls, 0, 'rain, splashes, and puddles hide at rainIntensity = 0');
     weather.setRainIntensity(0.6);
 
     // Check every ShaderMaterial + patched StandardMaterial
@@ -115,6 +129,7 @@ test('createGreenhouseWeather exposes shared uniforms, stays within 4 draws, and
             assert.equal(mockShader.uniforms.uTime, weather.uniforms.uTime);
             assert.equal(mockShader.uniforms.uRainIntensity, weather.uniforms.uRainIntensity);
             assert.equal(mockShader.uniforms.uWetness, weather.uniforms.uWetness);
+            assert.equal(mockShader.uniforms.uPuddleWetness, weather.uniforms.uPuddleWetness);
         }
     }
 
@@ -126,6 +141,144 @@ test('createGreenhouseWeather exposes shared uniforms, stays within 4 draws, and
     weather.dispose();
     assert.equal(disposed, s.drawCalls * 2);
     assert.equal(scene.children.length, 0);
+});
+
+test('setWeatherState lerps smoothly across presets, hides dry meshes, and triggers storm lightning/thunder only in storms', () => {
+    const scene = new THREE.Scene();
+    const thunderEvents = [];
+    const weather = createGreenhouseWeather(scene, {
+        onThunder: intensity => thunderEvents.push(intensity),
+    });
+
+    const rainMesh = weather.group.children.find(c => c.name.includes('rainfall'));
+    const splashMesh = weather.group.children.find(c => c.name.includes('splashes'));
+    const puddleMesh = weather.group.children.find(c => c.name.includes('puddles'));
+    const snowMesh = weather.group.children.find(c => c.name.includes('snowfall'));
+
+    // Clear sunny: 0 precipitation & puddle draw calls
+    weather.setWeatherState(getWeatherPreset('clear'), { immediate: true });
+    assert.equal(rainMesh.visible, false);
+    assert.equal(splashMesh.visible, false);
+    assert.equal(puddleMesh.visible, false);
+    assert.equal(snowMesh.visible, false);
+    assert.equal(weather.stats().visibleDrawCalls, 0);
+
+    // Smooth lerp transition into snow (~3 s)
+    weather.setWeatherState(getWeatherPreset('snow'), { immediate: false });
+    weather.update({ dt: 0.25, dayness: 0.7 });
+    const midSnow = weather.getWeatherState().snowIntensity;
+    assert.ok(midSnow > 0.05 && midSnow < 0.70, `expected smooth ramp, got ${midSnow}`);
+    assert.equal(snowMesh.visible, true);
+    assert.equal(rainMesh.visible, false);
+
+    // Advance 6 s -> reaches full snow target
+    for (let i = 0; i < 24; i++) weather.update({ dt: 0.25, dayness: 0.7 });
+    assert.ok(Math.abs(weather.getWeatherState().snowIntensity - getWeatherPreset('snow').snowIntensity) < 0.01);
+    assert.equal(weather.getLightningFlash(), 0);
+    assert.equal(thunderEvents.length, 0);
+
+    // Fog: humid condensation without rain or snow
+    weather.setWeatherState(getWeatherPreset('fog'), { immediate: true });
+    assert.equal(rainMesh.visible, false);
+    assert.equal(snowMesh.visible, false);
+    assert.ok(weather.uniforms.uCondensation.value >= 0.6);
+
+    // Storm: enables lightning pulse & delayed thunder callback within 35 s window
+    weather.setWeatherState(getWeatherPreset('storm'), { immediate: true });
+    assert.equal(rainMesh.visible, true);
+    assert.equal(puddleMesh.visible, true);
+    assert.equal(snowMesh.visible, false);
+    let maxFlash = 0;
+    for (let i = 0; i < 360; i++) {
+        weather.update({ dt: 0.1, dayness: 0.4 });
+        maxFlash = Math.max(maxFlash, weather.getLightningFlash());
+    }
+    assert.ok(maxFlash > 0.4 && maxFlash <= 1.0, `expected restrained lightning flash in storm, got ${maxFlash}`);
+    assert.ok(thunderEvents.length >= 1, 'storm should trigger delayed thunder callback');
+
+    // Return to clear immediately -> lightning zeroes and all precipitation/puddles hide
+    weather.setWeatherState(getWeatherPreset('clear'), { immediate: true });
+    assert.equal(weather.getLightningFlash(), 0);
+    assert.equal(weather.stats().visibleDrawCalls, 0);
+    weather.dispose();
+
+    // Reduced motion disables lightning flashes even in storms
+    const reducedWeather = createGreenhouseWeather(scene, {
+        prefersReducedMotion: true,
+        weather: getWeatherPreset('storm'),
+        onThunder: () => assert.fail('reduced motion must not trigger storm lightning/thunder'),
+    });
+    for (let i = 0; i < 350; i++) {
+        reducedWeather.update({ dt: 0.1, dayness: 0.4 });
+        assert.equal(reducedWeather.getLightningFlash(), 0);
+    }
+    reducedWeather.dispose();
+});
+
+test('zero snowflakes ever clip inside the greenhouse interior envelope', () => {
+    const scene = new THREE.Scene();
+    const roofShape = { wallTopY: 6, ridgeY: 11, halfWidth: 8, zMin: -45, zMax: 5 };
+    const weather = createGreenhouseWeather(scene, { roofShape, getGroundHeight: getWoodlandGroundHeight });
+
+    const snowMesh = weather.group.children.find(c => c.name.includes('snowfall'));
+    const anchorAttr = snowMesh.geometry.getAttribute('aAnchor');
+    const paramAttr = snowMesh.geometry.getAttribute('aParam');
+    const metaAttr = snowMesh.geometry.getAttribute('aMeta');
+    const env = weather.stats().envelope;
+    assert.equal(weather.stats().snowFlakeCount, 1400);
+    assert.equal(anchorAttr.count, 1400);
+
+    // Confirm >= 65% of anchors sit in the closer exterior shell or overhead roof band for readability.
+    let nearShellAnchors = 0;
+    for (let i = 0; i < anchorAttr.count; i++) {
+        const ax = anchorAttr.getX(i), az = anchorAttr.getZ(i);
+        const overhead = metaAttr.getX(i) > 0.5;
+        const nearWall = Math.abs(ax) <= env.halfWidth + 11.2
+            && az >= env.zMin - 11.2 && az <= env.zMax + 11.2;
+        if (overhead || nearWall) nearShellAnchors++;
+    }
+    assert.ok(nearShellAnchors / anchorAttr.count >= 0.65,
+        `expected >= 65% snow anchors near glass/roof, got ${((nearShellAnchors / anchorAttr.count) * 100).toFixed(1)}%`);
+
+    let visibleChecked = 0;
+    for (const time of [0, 1.3, 6.7, 19.4, 42.1]) {
+        for (const [windX, windZ] of [[0.30, 0.15], [-0.28, -0.18], [0.0, 0.0]]) {
+            for (let i = 0; i < anchorAttr.count; i++) {
+                const res = evaluateSnowFlakeWorldPos(
+                    { x: anchorAttr.getX(i), y: anchorAttr.getY(i), z: anchorAttr.getZ(i) },
+                    {
+                        phase: paramAttr.getX(i),
+                        speed: paramAttr.getY(i),
+                        size: paramAttr.getZ(i),
+                        rank: paramAttr.getW(i),
+                        overhead: metaAttr.getX(i),
+                        flutterAmp: metaAttr.getY(i),
+                        flutterFreq: metaAttr.getZ(i),
+                    },
+                    { time, snowIntensity: 1.0, windX, windZ },
+                    env
+                );
+                if (!res.visible) continue;
+                visibleChecked++;
+                const p = res.pos;
+                const r = res.radius;
+                // Check center and lowest/inward billboard extents stay strictly outside interior
+                for (const pt of [
+                    p,
+                    { x: p.x, y: p.y - r, z: p.z },
+                    { x: p.x - Math.sign(p.x) * r, y: p.y, z: p.z },
+                ]) {
+                    assert.equal(
+                        isInsideGreenhouseInterior(pt.x, pt.y, pt.z, roofShape, 0),
+                        false,
+                        `snowflake ${i} at t=${time} clipped interior at (${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}, ${pt.z.toFixed(2)})`
+                    );
+                }
+            }
+        }
+    }
+    assert.ok(visibleChecked > 3500, `expected thousands of visible snow checks, got ${visibleChecked}`);
+    weather.dispose();
 });
 
 test('zero rain streaks or eave drips ever clip inside the greenhouse interior envelope', () => {
@@ -256,12 +409,14 @@ test('createThinGlazing preserves backwards compatibility and compiles world-spa
         assertBalancedGlsl(mockShader.fragmentShader, `${label} fragment`);
         assert.ok(mockShader.fragmentShader.includes('ghGlassRivuletLayer'));
         assert.ok(mockShader.fragmentShader.includes('ghCondensation'));
-        assert.ok(mockShader.uniforms.uTime && mockShader.uniforms.uRainIntensity && mockShader.uniforms.uWetness);
+        assert.ok(mockShader.fragmentShader.includes('uCondensation'));
+        assert.ok(mockShader.uniforms.uTime && mockShader.uniforms.uRainIntensity && mockShader.uniforms.uWetness && mockShader.uniforms.uCondensation);
         assert.equal(mockShader.uniforms.uIsRoof?.value, isRoof ? 1 : 0);
         if (shared) {
             assert.equal(mockShader.uniforms.uTime, weather.uniforms.uTime);
             assert.equal(mockShader.uniforms.uRainIntensity, weather.uniforms.uRainIntensity);
             assert.equal(mockShader.uniforms.uWetness, weather.uniforms.uWetness);
+            assert.equal(mockShader.uniforms.uCondensation, weather.uniforms.uCondensation);
             assert.equal(mockShader.uniforms.uWindDir, weather.uniforms.uWindDir);
         }
         mat.dispose();
@@ -387,13 +542,28 @@ test('audio.js synthesizes rain-on-glass, watering bursts, and rate-limited pann
     try {
         const audio = new GreenhouseAudio();
         audio.init();
-        assert.ok(audio._rainBed, 'rain ambience bed should start immediately on init()');
-        assert.ok(audio.state().rainIntensity > 0);
+        assert.ok(audio._rainBed, 'rain ambience bed should initialize on init()');
+        assert.ok(audio._windBed, 'winter wind whisper bed should initialize on init()');
+        assert.equal(audio.state().rainIntensity, 0, 'starts silent/dry until local weather or preset enables rain');
+        assert.equal(audio._rainBed.rainGain.gain.value, 0);
+        assert.equal(audio._windBed.windGain.gain.value, 0);
 
-        // setRainIntensity clamps [0, 1] and updates rain gain target
+        // setRainIntensity clamps [0, 1] and fades cleanly to 0 silence
         assert.equal(audio.setRainIntensity(1.5), 1);
+        assert.ok(audio._rainBed.rainGain.gain.value > 0.5);
         assert.equal(audio.setRainIntensity(0), 0);
+        assert.equal(audio._rainBed.rainGain.gain.value, 0, 'rain fades cleanly to exact 0 silence');
         assert.equal(audio.setRainIntensity(0.75), 0.75);
+
+        // setWeatherAudio drives winter wind whisper for snow & silences on clear dry days
+        audio.setWeatherAudio({ rainIntensity: 0, snowIntensity: 0.8, windSpeed: 18 });
+        assert.equal(audio.state().rainIntensity, 0);
+        assert.equal(audio.state().snowIntensity, 0.8);
+        assert.equal(audio._rainBed.rainGain.gain.value, 0);
+        assert.ok(audio._windBed.windGain.gain.value > 0.04, 'snow activates subtle winter wind whisper');
+
+        audio.setWeatherAudio({ rainIntensity: 0, snowIntensity: 0, windSpeed: 6 });
+        assert.equal(audio._windBed.windGain.gain.value, 0, 'dry calm day silences winter wind');
 
         // update(dayness, rainIntensity) updates rain & triggers glass tap when due
         audio.ctx.currentTime = 3.0;
@@ -402,6 +572,14 @@ test('audio.js synthesizes rain-on-glass, watering bursts, and rate-limited pann
         assert.equal(audio.rainIntensity, 0.85);
         assert.ok(events.oscillators.length > oscBeforeTap, 'rain glass tap should schedule on update');
 
+        // playThunder synthesizes distant low-passed rolling thunder with cooldown
+        const srcBeforeThunder = events.sources.length;
+        assert.equal(audio.playThunder(0.8), true);
+        assert.ok(events.sources.length >= srcBeforeThunder + 2);
+        assert.equal(audio.playThunder(0.8), false, 'thunder cooldown suppresses stacked rumbles');
+        audio.ctx.currentTime += 4.0;
+        assert.equal(audio.playThunder(0.6), true);
+
         // playWatering synthesizes noise stream + droplet oscillators
         const srcBeforeWater = events.sources.length;
         const oscBeforeWater = events.oscillators.length;
@@ -409,7 +587,7 @@ test('audio.js synthesizes rain-on-glass, watering bursts, and rate-limited pann
         assert.ok(events.sources.length > srcBeforeWater);
         assert.ok(events.oscillators.length >= oscBeforeWater + 7);
 
-        // playPropImpact supports metal & ceramic with stereo pan clamping & rate limiting
+        // playPropImpact supports metal, ceramic, and wood with stereo pan clamping & rate limiting
         assert.equal(audio.playPropImpact('metal', 0.01, 0), false, 'sub-threshold speed ignored');
         const pannersBefore = events.panners.length;
         assert.equal(audio.playPropImpact('metal', 1.4, -2.5), true);
@@ -423,11 +601,23 @@ test('audio.js synthesizes rain-on-glass, watering bursts, and rate-limited pann
         assert.equal(audio.playPropImpact('ceramic', 0.9, 0.65), true);
         assert.equal(events.panners[events.panners.length - 1].pan.value, 0.65);
 
+        // After cooldown, wood crate impact succeeds with low-mid resonant oscillators + scuff noise
+        audio.ctx.currentTime += 0.09;
+        const oscBeforeWood = events.oscillators.length;
+        const srcBeforeWood = events.sources.length;
+        assert.equal(audio.playPropImpact('wood', 1.1, -0.45), true);
+        assert.equal(events.panners[events.panners.length - 1].pan.value, -0.45);
+        assert.ok(events.oscillators.length >= oscBeforeWood + 3, 'wood impact synthesizes hollow timber partials');
+        assert.ok(events.sources.length > srcBeforeWood, 'wood impact includes scuff noise transient');
+        assert.equal(audio.playPropImpact('wood', 1.0, 0.2), false, 'wood impact obeys rate-limiting');
+
         // Muting silences all procedural one-shots
         audio.setEnabled(false);
-        audio.ctx.currentTime += 0.2;
+        audio.ctx.currentTime += 5.0;
         assert.equal(audio.playWatering(1.0), false);
         assert.equal(audio.playPropImpact('metal', 1.5, 0), false);
+        assert.equal(audio.playPropImpact('wood', 1.5, 0), false);
+        assert.equal(audio.playThunder(0.8), false);
     } finally {
         if (prevAC === undefined) delete globalThis.AudioContext;
         else globalThis.AudioContext = prevAC;
