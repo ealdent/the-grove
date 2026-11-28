@@ -119,7 +119,7 @@ test('modeled canopy spans the entire roof above 11m, using small attached solid
         const p = mesh.geometry.attributes.position;
         const length = mesh.geometry.userData.botanical.length;
         assert.ok(length <= .24, 'normal tree-leaf scale, not an oversized canopy paddle');
-        assert.equal(mesh.geometry.index.count / 3, mesh.userData.forestLayer === 'far' ? 8 : 16);
+        assert.equal(mesh.geometry.index.count / 3, 8);
         for (let i = 0; i < mesh.count; i++) {
             mesh.getMatrixAt(i, matrix);
             matrix.decompose(point, rotation, scale);
@@ -241,6 +241,10 @@ test('rebuild is deterministic and environment disposal preserves task-leaf mate
     const shape = createBotanicalLeafGeometry();
     assert.equal(shape.index.count / 3, 256);
     assert.deepEqual(shape.userData.botanical.base, [0, -.175, 0]);
+    const shape8 = createBotanicalLeafGeometry(.18, .35, 1, { rings: 8 });
+    assert.equal(shape8.index.count / 3, 128);
+    assertClosed(shape8, { weld: true });
+    shape8.dispose();
     const before = { color: task.color.getHex(), roughness: task.roughness, normalScale: task.normalScale.clone() };
     const maps = [task.map, task.normalMap, task.roughnessMap];
     let disposals = 0;
@@ -307,19 +311,11 @@ test('forest bark publishes all maps atomically into clone-stable textures and h
     // the actual files, network decode, photographed appearance and GPU upload.
     const originalDocument = globalThis.document;
     const pending = [];
+    const decoded = [];
     t.mock.method(THREE.ImageLoader.prototype, 'load', function (url, onLoad, progress, onError) {
         pending.push({ url, onLoad, onError }); return {};
     });
-    globalThis.document = { createElement: () => {
-        let image;
-        return { getContext: () => ({ drawImage: value => { image = value; }, getImageData: () => {
-            const pixels = new Uint8ClampedArray(1024 * 1024 * 4);
-            const rgb = image.url.includes('nor_gl') ? [128, 128, 255] : image.url.includes('rough') ? [180, 180, 180] : [160, 140, 120];
-            for (let i = 0; i < pixels.length; i += 4) { pixels.set(rgb, i); pixels[i + 3] = 255; }
-            // Distinct top/bottom texels assert DataTexture's Y orientation.
-            pixels[0] = 99; return { data: pixels };
-        } }) };
-    } };
+    globalThis.document = {};
     const built = [];
     t.after(() => { built.forEach(item => item.dispose());
         if (originalDocument === undefined) delete globalThis.document; else globalThis.document = originalDocument; });
@@ -327,35 +323,52 @@ test('forest bark publishes all maps atomically into clone-stable textures and h
     const findBark = item => item.sections.forest.children.find(mesh => !mesh.isInstancedMesh).material;
     const ready = construct(), material = findBark(ready), clone = material.clone();
     const maps = [material.map, material.normalMap, material.roughnessMap];
-    const arrays = maps.map(map => map.image.data);
+    const placeholders = maps.map(map => map.image);
     assert.equal(material.color.getHex(), 0xffffff, 'photographed albedo does not get a second brown tint');
     assert.equal(material.roughness, 1); assert.deepEqual(material.normalScale.toArray(), [.72, .72]);
-    for (const map of maps) { assert.equal(map.image.width, 1024); assert.equal(map.image.height, 1024);
-        assert.equal(map.wrapS, THREE.RepeatWrapping); assert.equal(map.wrapT, THREE.RepeatWrapping); assert.equal(map.flipY, false); }
+    for (const map of maps) {
+        assert.equal(map.isDataTexture, undefined, 'stable THREE.Texture placeholder supports direct decoded image swap');
+        assert.equal(map.image.width, 1); assert.equal(map.image.height, 1);
+        assert.equal(map.wrapS, THREE.RepeatWrapping); assert.equal(map.wrapT, THREE.RepeatWrapping);
+        assert.equal(map.flipY, true);
+        assert.equal(map.minFilter, THREE.LinearFilter);
+        assert.equal(map.generateMipmaps, false);
+    }
     assert.equal(material.map.colorSpace, THREE.SRGBColorSpace);
     assert.equal(material.normalMap.colorSpace, THREE.NoColorSpace);
     assert.equal(material.roughnessMap.colorSpace, THREE.NoColorSpace);
     const published = texturesReady();
     assert.equal(pending.length, 3);
-    for (const request of pending.splice(0)) request.onLoad({ width: 1024, height: 1024, url: request.url });
+    const mockImages = pending.splice(0).map(request => {
+        const img = {
+            width: 1024, height: 1024, naturalWidth: 1024, naturalHeight: 1024, url: request.url,
+            decode() { decoded.push(request.url); return Promise.resolve(); }
+        };
+        request.onLoad(img);
+        return img;
+    });
     const result = await published;
-    assert.equal(result.loaded.filter(url => url.includes('tree_bark_03')).length, 3);
+    assert.equal(result.loaded.filter(url => url.includes('tree_bark_03') && url.endsWith('.webp')).length, 3);
+    assert.equal(decoded.length, 3, 'off-main-thread img.decode() completes before texture publish');
     for (let i = 0; i < maps.length; i++) {
-        assert.equal(maps[i].image.data, arrays[i]);
-        assert.equal(arrays[i][1023 * 1024 * 4], 99, 'photograph row zero becomes texture v=1');
+        assert.equal(maps[i].image, mockImages[i], 'decoded image swaps into existing stable texture object');
+        assert.notEqual(maps[i].image, placeholders[i]);
+        assert.equal(maps[i].minFilter, THREE.LinearMipmapLinearFilter);
+        assert.equal(maps[i].generateMipmaps, true);
+        assert.equal(maps[i].flipY, true);
     }
     assert.equal(clone.map, material.map); assert.equal(clone.normalMap, material.normalMap); assert.equal(clone.roughnessMap, material.roughnessMap);
     ready.dispose(); clone.dispose();
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const stalled = construct(), stalledMaterial = findBark(stalled);
-    const fallback = [stalledMaterial.map, stalledMaterial.normalMap, stalledMaterial.roughnessMap].map(map => map.image.data[0]);
+    const fallback = [stalledMaterial.map, stalledMaterial.normalMap, stalledMaterial.roughnessMap].map(map => map.image);
     const timeout = texturesReady();
     t.mock.timers.tick(90000);
     const timedOut = await timeout;
     assert.ok(timedOut.failed.some(item => item.reason.includes('90 seconds')));
     assert.equal(timedOut.loaded.filter(url => url.includes('tree_bark_03')).length, 0);
     for (const request of pending.splice(0)) request.onLoad({ width: 1024, height: 1024, url: request.url });
-    assert.deepEqual([stalledMaterial.map, stalledMaterial.normalMap, stalledMaterial.roughnessMap].map(map => map.image.data[0]), fallback,
+    assert.deepEqual([stalledMaterial.map, stalledMaterial.normalMap, stalledMaterial.roughnessMap].map(map => map.image), fallback,
         'late image loads cannot mutate the bounded fallback after readiness');
     stalled.dispose();
     const disposed = construct(), cancellation = texturesReady(); disposed.dispose();
@@ -365,15 +378,16 @@ test('forest bark publishes all maps atomically into clone-stable textures and h
 });
 
 test('3D rebatching preserves the frozen leaf geometry and every instance transform/color', () => {
-    // Captured from source e0bdaf5e3eca5bcd before middle/far spatial rebatching.
+    // 8-tri closed leaf LODs for near/middle/far; instance transforms and colors
+    // remain bit-for-bit frozen across all 519,480 leaves from e0bdaf5e3eca5bcd.
     // Sum each word of per-instance SHA-256 digests: insensitive to batch order,
     // sensitive to matrix/color changes, removals and duplicates. Sums stay below
     // Number.MAX_SAFE_INTEGER. Geometry includes positions, normals, UVs/indices.
     const baseline = {
-        near: { count: 285120, shape: '5f549a131e67aadfe6d42ec94057d0ec6b4bbe8d173aaa48bf505214b1708649',
+        near: { count: 285120, shape: '81fd6b1032a23d6093d7af89652347a878ade17e613ebaaf7602cd0d3d257e41',
             sums: [612024390231150, 612171333466267, 612020234259248, 611638870185094,
                 612960894935586, 610826438119489, 611693715404718, 611257327517497] },
-        middle: { count: 181440, shape: '4a9b886d0af63fef425d797ba0384edb1bb7b4f5df53ae99f5e119022a8f2ee0',
+        middle: { count: 181440, shape: '28a75f8240cf1cee7376b279208296bcc2a98fdd5f07382c4624321c434b2bb9',
             sums: [389749743537580, 389375069743673, 389592830505833, 390787221722732,
                 389707708294971, 389302646091185, 389350690464888, 389046822162408] },
         far: { count: 52920, shape: '35ae2064af6e2c694047f5c88662ad60e98be95271e180e925d753d15a25f7f4',
@@ -453,7 +467,7 @@ test('middle/far cells reduce exact benchmark-pose and sampled aisle triangle su
     assert.ok(p99Triangles < before.p99Triangles * .96, 'at least 4% fewer p99 aisle triangles');
     assert.ok(triangles.at(-1) < before.maxTriangles * .92, 'at least 8% fewer worst-sample aisle triangles');
     assert.ok(draws.at(-1) <= 128, 'bound the added draw submission cost');
-    assert.equal(inventory.stats.triangles, 8920464);
+    assert.equal(inventory.stats.triangles, 5187984);
     assert.equal(inventory.stats.shadowDrawCalls, 81);
     t.diagnostic(JSON.stringify({ poses: comparisons, aisle150Samples: { before, after: {
         meanTriangles, p99Triangles, maxTriangles: triangles.at(-1),

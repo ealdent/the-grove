@@ -2,17 +2,35 @@ import * as THREE from 'three';
 
 const FLOOR_SIZE = 200;
 const FLOOR_SEGMENTS = 128;
+const HALF_FLOOR = FLOOR_SIZE / 2;
+const INV_STEP = FLOOR_SEGMENTS / FLOOR_SIZE;
 const smooth = (a, b, x) => THREE.MathUtils.smoothstep(x, a, b);
 
 // Explicit grid lines at the foundation keep whole rendered triangles level,
 // not just vertices. Uniform grid cells previously straddled the walls.
 function gridWithBoundary(boundaries) {
-    return [...new Set([...Array.from({ length: FLOOR_SEGMENTS + 1 }, (_, i) =>
-        i * FLOOR_SIZE / FLOOR_SEGMENTS - FLOOR_SIZE / 2), ...boundaries])].sort((a, b) => a - b);
+    return Float64Array.from([...new Set([...Array.from({ length: FLOOR_SEGMENTS + 1 }, (_, i) =>
+        i * FLOOR_SIZE / FLOOR_SEGMENTS - HALF_FLOOR), ...boundaries])].sort((a, b) => a - b));
 }
 const X_GRID = gridWithBoundary([-8.5, 8.5]);
 const Z_GRID = gridWithBoundary([-45.5, 5.5]);
 const GRID_WIDTH = X_GRID.length;
+const X_MAX_CELL = X_GRID.length - 2;
+const Z_MAX_CELL = Z_GRID.length - 2;
+
+// O(1) uniform-bucket starting indices into the boundary-augmented grids.
+function buildCellBucket(grid) {
+    const bucket = new Uint8Array(FLOOR_SEGMENTS);
+    let idx = 0;
+    for (let b = 0; b < FLOOR_SEGMENTS; b++) {
+        const left = b * FLOOR_SIZE / FLOOR_SEGMENTS - HALF_FLOOR;
+        while (idx + 1 < grid.length && grid[idx] < left) idx++;
+        bucket[b] = idx;
+    }
+    return bucket;
+}
+const X_BUCKET = buildCellBucket(X_GRID);
+const Z_BUCKET = buildCellBucket(Z_GRID);
 
 function noise(x, z, seed) {
     const ix = Math.floor(x), iz = Math.floor(z);
@@ -53,14 +71,17 @@ for (let z = 0; z < Z_GRID.length; z++) for (let x = 0; x < GRID_WIDTH; x++) {
     heights[z * GRID_WIDTH + x] = terrainSample(X_GRID[x], Z_GRID[z]).height;
 }
 
-function gridCell(grid, value) {
-    let lo = 0, hi = grid.length - 1;
-    while (hi - lo > 1) {
-        const mid = (lo + hi) >>> 1;
-        if (grid[mid] <= value) lo = mid;
-        else hi = mid;
-    }
-    return Math.min(lo, grid.length - 2);
+function gridCell(grid, bucket, maxCell, value) {
+    let b = ((value + HALF_FLOOR) * INV_STEP) | 0;
+    if (b >= FLOOR_SEGMENTS) b = FLOOR_SEGMENTS - 1;
+    else if (b < 0) b = 0;
+    let i = bucket[b];
+    if (i > maxCell) i = maxCell;
+    // Corrects the 2 foundation-split bins (at most 1 extra boundary line per bin)
+    // and any IEEE-754 boundary rounding, staying strictly O(1) and bit-identical.
+    while (i > 0 && grid[i] > value) i--;
+    while (i < maxCell && grid[i + 1] <= value) i++;
+    return i;
 }
 
 /** Pure world-space Y on the untransformed 200 m floor mesh. Interpolates its
@@ -70,9 +91,11 @@ export function getWoodlandGroundHeight(x, z) {
     if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 100 || Math.abs(z) > 100) {
         throw new RangeError('Woodland ground coordinates must be finite and within the 200 m floor.');
     }
-    const ix = gridCell(X_GRID, x), iz = gridCell(Z_GRID, z);
-    const u = (x - X_GRID[ix]) / (X_GRID[ix + 1] - X_GRID[ix]);
-    const v = (z - Z_GRID[iz]) / (Z_GRID[iz + 1] - Z_GRID[iz]);
+    const ix = gridCell(X_GRID, X_BUCKET, X_MAX_CELL, x);
+    const iz = gridCell(Z_GRID, Z_BUCKET, Z_MAX_CELL, z);
+    const x0 = X_GRID[ix], z0 = Z_GRID[iz];
+    const u = (x - x0) / (X_GRID[ix + 1] - x0);
+    const v = (z - z0) / (Z_GRID[iz + 1] - z0);
     const a = iz * GRID_WIDTH + ix;
     const h00 = heights[a], h10 = heights[a + 1];
     const h01 = heights[a + GRID_WIDTH], h11 = heights[a + GRID_WIDTH + 1];

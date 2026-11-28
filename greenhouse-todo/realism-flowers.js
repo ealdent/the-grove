@@ -43,65 +43,111 @@ const lerp = THREE.MathUtils.lerp;
 const clamp = THREE.MathUtils.clamp;
 const color = hex => new THREE.Color(hex);
 
+function tissueHash(a, b) {
+    let n = Math.imul(a, 374761393) + Math.imul(b, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
 function tissueNoise(x, y) {
     const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
     const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-    const hash = (a, b) => {
-        let n = Math.imul(a, 374761393) + Math.imul(b, 668265263);
-        n = Math.imul(n ^ (n >>> 13), 1274126177);
-        return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-    };
-    return lerp(lerp(hash(ix, iy), hash(ix + 1, iy), sx),
-        lerp(hash(ix, iy + 1), hash(ix + 1, iy + 1), sx), sy);
+    const h00 = tissueHash(ix, iy), h10 = tissueHash(ix + 1, iy);
+    const h01 = tissueHash(ix, iy + 1), h11 = tissueHash(ix + 1, iy + 1);
+    const a = h00 + (h10 - h00) * sx;
+    const b = h01 + (h11 - h01) * sx;
+    return a + (b - a) * sy;
 }
 
 function tissueMaps() {
     const width = 512, height = 512, tileSize = 256;
-    const channels = { map: new Uint8Array(width * height * 4),
-        bumpMap: new Uint8Array(width * height * 4), roughnessMap: new Uint8Array(width * height * 4) };
-    const byte = value => Math.round(clamp(value, 0, 1) * 255);
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-        const tile = Math.floor(x / tileSize) + 2 * Math.floor(y / tileSize);
-        // Four opaque surface samples with replicated gutters. UVs stay inside
-        // each gutter, keeping all three maps aligned through mip filtering.
-        const u = clamp((x % tileSize - 4) / 247, 0, 1);
-        const v = clamp((y % tileSize - 4) / 247, 0, 1);
-        const phase = tile * 2.71;
-        let veins = 0, branches = 0;
-        for (let vein = -4; vein <= 4; vein++) {
+    const mapData = new Uint8Array(width * height * 4);
+    const bumpData = new Uint8Array(width * height * 4);
+    const roughData = new Uint8Array(width * height * 4);
+    const uTable = new Float64Array(tileSize);
+    for (let lx = 0; lx < tileSize; lx++) uTable[lx] = clamp((lx - 4) / 247, 0, 1);
+    const veinCenters = new Float64Array(9);
+    const branchSplits = new Float64Array(27);
+    const branchWeights = new Float64Array(27);
+    const invBranchW = 1 / .0021;
+    const invAlongSpan = Math.PI / .21;
+
+    for (let tileY = 0; tileY < 2; tileY++) {
+        const yBase = tileY * tileSize;
+        for (let ly = 0; ly < tileSize; ly++) {
+            const y = yBase + ly;
+            const v = clamp((ly - 4) / 247, 0, 1);
             const spread = .25 + .75 * (1 - Math.exp(-v * 4));
-            const center = .5 + vein * .104 * spread
-                + .008 * Math.sin(v * 8 + phase + vein * .7) * Math.sin(Math.PI * v);
+            const sinPiV = Math.sin(Math.PI * v);
             const veinWidth = .0026 + .0013 * (1 - v);
-            veins = Math.max(veins, Math.exp(-Math.pow((u - center) / veinWidth, 2)));
-            // Rose/hydrangea tiles have an asymmetric secondary vascular net;
-            // tulip/ray tiles retain finer longitudinal branching.
-            for (let j = 0; j < (tile > 1 ? 3 : 1); j++) {
-                const start = .17 + j * .24 + .05 * Math.sin(vein * 2 + phase);
-                const along = v - start;
-                if (along < 0 || along > .21) continue;
-                const split = center + (vein % 2 ? 1 : -1) * along * .27;
-                branches = Math.max(branches, Math.exp(-Math.pow((u - split) / .0021, 2))
-                    * Math.sin(Math.PI * along / .21));
+            const invVeinW = 1 / veinWidth;
+            const veinCutoff = veinWidth * 4.5;
+            const branchCutoff = .0021 * 4.5;
+            const rowOffset = y * width * 4;
+
+            for (let tileX = 0; tileX < 2; tileX++) {
+                const tile = tileX + 2 * tileY;
+                const phase = tile * 2.71;
+                const branchCount = tile > 1 ? 3 : 1;
+                let activeBranches = 0;
+                for (let idx = 0; idx < 9; idx++) {
+                    const vein = idx - 4;
+                    const center = .5 + vein * .104 * spread
+                        + .008 * Math.sin(v * 8 + phase + vein * .7) * sinPiV;
+                    veinCenters[idx] = center;
+                    const dir = (vein & 1) ? 1 : -1;
+                    const sinVP = .05 * Math.sin(vein * 2 + phase);
+                    for (let j = 0; j < branchCount; j++) {
+                        const along = v - (.17 + j * .24 + sinVP);
+                        if (along < 0 || along > .21) continue;
+                        branchSplits[activeBranches] = center + dir * along * .27;
+                        branchWeights[activeBranches] = Math.sin(along * invAlongSpan);
+                        activeBranches++;
+                    }
+                }
+                const xBase = tileX * tileSize;
+                const vBroad = v * 8 + 17;
+                const vMottle = v * 31 + phase;
+                const vGrain = v * 193 + 31;
+
+                for (let lx = 0; lx < tileSize; lx++) {
+                    const u = uTable[lx];
+                    let veins = 0, branches = 0;
+                    for (let k = 0; k < 9; k++) {
+                        const du = u - veinCenters[k];
+                        if (du > -veinCutoff && du < veinCutoff) {
+                            const d = du * invVeinW;
+                            const val = Math.exp(-(d * d));
+                            if (val > veins) veins = val;
+                        }
+                    }
+                    for (let k = 0; k < activeBranches; k++) {
+                        const du = u - branchSplits[k];
+                        if (du > -branchCutoff && du < branchCutoff) {
+                            const d = du * invBranchW;
+                            const val = Math.exp(-(d * d)) * branchWeights[k];
+                            if (val > branches) branches = val;
+                        }
+                    }
+                    const broad = tissueNoise(u * 5 + phase, vBroad) - .5;
+                    const mottling = tissueNoise(u * 23 + 7, vMottle) - .5;
+                    const grain = tissueNoise(u * 131 + phase, vGrain) - .5;
+                    const mVal = .935 + broad * .085 + mottling * .055 + grain * .016 - veins * .021;
+                    const bVal = .48 + veins * .14 + branches * .06 + mottling * .025 + grain * .055;
+                    const rVal = .61 + broad * .07 + mottling * .065 + grain * .023 - veins * .033;
+                    const mb = mVal <= 0 ? 0 : mVal >= 1 ? 255 : Math.round(mVal * 255);
+                    const bb = bVal <= 0 ? 0 : bVal >= 1 ? 255 : Math.round(bVal * 255);
+                    const rb = rVal <= 0 ? 0 : rVal >= 1 ? 255 : Math.round(rVal * 255);
+                    const i = rowOffset + (xBase + lx) * 4;
+                    mapData[i] = mapData[i + 1] = mapData[i + 2] = mb; mapData[i + 3] = 255;
+                    bumpData[i] = bumpData[i + 1] = bumpData[i + 2] = bb; bumpData[i + 3] = 255;
+                    roughData[i] = roughData[i + 1] = roughData[i + 2] = rb; roughData[i + 3] = 255;
+                }
             }
         }
-        const broad = tissueNoise(u * 5 + phase, v * 8 + 17) - .5;
-        const mottling = tissueNoise(u * 23 + 7, v * 31 + phase) - .5;
-        const grain = tissueNoise(u * 131 + phase, v * 193 + 31) - .5;
-        // Neutral reflectance only: no highlights, occlusion, shadows or color
-        // baked into the atlas. Species pigmentation remains in vertex colors.
-        const samples = {
-            map: .935 + broad * .085 + mottling * .055 + grain * .016 - veins * .021,
-            bumpMap: .48 + veins * .14 + branches * .06 + mottling * .025 + grain * .055,
-            roughnessMap: .61 + broad * .07 + mottling * .065 + grain * .023 - veins * .033
-        };
-        const i = (y * width + x) * 4;
-        for (const [key, data] of Object.entries(channels)) {
-            data[i] = data[i + 1] = data[i + 2] = byte(samples[key]);
-            data[i + 3] = 255;
-        }
     }
-    return Object.fromEntries(Object.entries(channels).map(([key, data]) => {
+
+    const makeTex = (key, data) => {
         const texture = new THREE.DataTexture(data, width, height);
         texture.name = `Flower tissue atlas / ${key}`;
         texture.colorSpace = key === 'map' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -110,8 +156,13 @@ function tissueMaps() {
         texture.generateMipmaps = true;
         texture.needsUpdate = true;
         texture.userData.shared = true;
-        return [key, texture];
-    }));
+        return texture;
+    };
+    return {
+        map: makeTex('map', mapData),
+        bumpMap: makeTex('bumpMap', bumpData),
+        roughnessMap: makeTex('roughnessMap', roughData)
+    };
 }
 
 function sharedMaterials() {
@@ -158,44 +209,53 @@ class Batch {
         // A sharply turning rim can put a smooth tangent behind one of its
         // triangles. Split only those shading corners, retaining the same
         // physical positions/triangles and smooth normals everywhere else.
-        const data = Object.fromEntries(Object.entries(geometry.attributes)
-            .map(([key, attribute]) => [key, Array.from(attribute.array)]));
+        const posArr = geometry.attributes.position.array;
+        const norArr = geometry.attributes.normal.array;
+        const colArr = geometry.attributes.color.array;
+        const uvArr = geometry.attributes.uv.array;
         const faceIndices = Array.from(geometry.index.array);
-        const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+        const extraPos = [], extraNor = [], extraCol = [], extraUv = [];
+        const baseVerts = posArr.length / 3;
         let normalSplits = 0;
         for (let face = 0; face < faceIndices.length; face += 3) {
-            a.fromArray(data.position, faceIndices[face] * 3);
-            b.fromArray(data.position, faceIndices[face + 1] * 3).sub(a);
-            c.fromArray(data.position, faceIndices[face + 2] * 3).sub(a);
-            b.cross(c).normalize();
+            const i0 = faceIndices[face] * 3, i1 = faceIndices[face + 1] * 3, i2 = faceIndices[face + 2] * 3;
+            const ax = posArr[i0], ay = posArr[i0 + 1], az = posArr[i0 + 2];
+            const bx = posArr[i1] - ax, by = posArr[i1 + 1] - ay, bz = posArr[i1 + 2] - az;
+            const cx = posArr[i2] - ax, cy = posArr[i2 + 1] - ay, cz = posArr[i2 + 2] - az;
+            let fnx = by * cz - bz * cy, fny = bz * cx - bx * cz, fnz = bx * cy - by * cx;
+            const invFn = 1 / (Math.hypot(fnx, fny, fnz) || 1);
+            fnx *= invFn; fny *= invFn; fnz *= invFn;
             for (let corner = 0; corner < 3; corner++) {
                 const id = faceIndices[face + corner];
-                n.fromArray(data.normal, id * 3);
-                if (n.dot(b) >= .05) continue;
-                const split = data.position.length / 3;
-                for (const key of ['position', 'color', 'uv']) {
-                    const size = key === 'uv' ? 2 : 3;
-                    data[key].push(...data[key].slice(id * size, (id + 1) * size));
-                }
-                data.normal.push(b.x, b.y, b.z);
+                const o3 = id * 3;
+                const dot = norArr[o3] * fnx + norArr[o3 + 1] * fny + norArr[o3 + 2] * fnz;
+                if (dot >= .05) continue;
+                const split = baseVerts + normalSplits;
+                extraPos.push(posArr[o3], posArr[o3 + 1], posArr[o3 + 2]);
+                extraCol.push(colArr[o3], colArr[o3 + 1], colArr[o3 + 2]);
+                const o2 = id * 2;
+                extraUv.push(uvArr[o2], uvArr[o2 + 1]);
+                extraNor.push(fnx, fny, fnz);
                 faceIndices[face + corner] = split;
                 normalSplits++;
             }
         }
-        if (normalSplits) {
-            for (const [key, values] of Object.entries(data)) {
-                geometry.setAttribute(key, new THREE.Float32BufferAttribute(values, key === 'uv' ? 2 : 3));
-            }
-            geometry.setIndex(faceIndices);
-        }
         const first = this.positions.length / 3;
-        this.parts.push({ name, vertexStart: first, vertexCount: geometry.attributes.position.count,
-            indexStart: this.indices.length, indexCount: indices.length, normalSplits });
-        for (const v of geometry.attributes.position.array) this.positions.push(v);
-        for (const v of geometry.attributes.normal.array) this.normals.push(v);
-        for (const v of geometry.attributes.color.array) this.colors.push(v);
-        for (const v of geometry.attributes.uv.array) this.uvs.push(v);
-        for (const v of geometry.index.array) this.indices.push(first + v);
+        this.parts.push({
+            name, vertexStart: first, vertexCount: baseVerts + normalSplits,
+            indexStart: this.indices.length, indexCount: indices.length, normalSplits
+        });
+        for (let i = 0; i < posArr.length; i++) this.positions.push(posArr[i]);
+        for (let i = 0; i < norArr.length; i++) this.normals.push(norArr[i]);
+        for (let i = 0; i < colArr.length; i++) this.colors.push(colArr[i]);
+        for (let i = 0; i < uvArr.length; i++) this.uvs.push(uvArr[i]);
+        if (normalSplits) {
+            for (let i = 0; i < extraPos.length; i++) this.positions.push(extraPos[i]);
+            for (let i = 0; i < extraNor.length; i++) this.normals.push(extraNor[i]);
+            for (let i = 0; i < extraCol.length; i++) this.colors.push(extraCol[i]);
+            for (let i = 0; i < extraUv.length; i++) this.uvs.push(extraUv[i]);
+        }
+        for (let i = 0; i < faceIndices.length; i++) this.indices.push(first + faceIndices[i]);
         geometry.dispose();
     }
 
@@ -233,23 +293,54 @@ function petal(batch, name, surface, shade, rows, columns, thickness, matrix = I
     const count = (rows + 1) * (columns + 1);
     const epsilon = .0001;
     const tile = (name === 'tulip tepal' || name === 'ray floret' ? 0 : 2) + batch.parts.length % 2;
-    for (const side of [1, -1]) {
-        for (let y = 0; y <= rows; y++) for (let x = 0; x <= columns; x++) {
-            // Cosine spacing spends samples near rims and attachment curvature.
-            const t = .5 - .5 * Math.cos(Math.PI * y / rows);
-            const u = .5 - .5 * Math.cos(Math.PI * x / columns);
-            const across = surface(t, Math.min(1, u + epsilon)).sub(surface(t, Math.max(0, u - epsilon)));
-            const along = surface(Math.min(1, t + epsilon), u).sub(surface(Math.max(0, t - epsilon), u));
+    const tileU0 = ((tile % 2) * 256 + 4.5) / 512;
+    const tileV0 = (Math.floor(tile / 2) * 256 + 4.5) / 512;
+    const tileSpan = 247 / 512;
+    const ts = new Float64Array(rows + 1);
+    const us = new Float64Array(columns + 1);
+    for (let y = 0; y <= rows; y++) ts[y] = .5 - .5 * Math.cos(Math.PI * y / rows);
+    for (let x = 0; x <= columns; x++) us[x] = .5 - .5 * Math.cos(Math.PI * x / columns);
+
+    // Sample parametric surface, normals, thickness, and tint once, then emit both sides.
+    const midP = new Float64Array(count * 3);
+    const midN = new Float64Array(count * 3);
+    const midT = new Float64Array(count);
+    const midC = new Float64Array(count * 3);
+    let idx = 0;
+    for (let y = 0; y <= rows; y++) {
+        const t = ts[y];
+        const tThick = thickness * (.25 + .75 * Math.sqrt(Math.sin(Math.PI * t)));
+        const tp = Math.min(1, t + epsilon), tm = Math.max(0, t - epsilon);
+        for (let x = 0; x <= columns; x++) {
+            const u = us[x];
+            const up = Math.min(1, u + epsilon), um = Math.max(0, u - epsilon);
+            const across = surface(t, up).sub(surface(t, um));
+            const along = surface(tp, u).sub(surface(tm, u));
             const normal = across.cross(along).normalize();
-            const tissueThickness = thickness * (.25 + .75 * Math.sqrt(Math.sin(Math.PI * t)))
-                * (.45 + .55 * Math.sin(Math.PI * u));
-            const point = surface(t, u).addScaledVector(normal, side * tissueThickness * .5);
-            positions.push(point.x, point.y, point.z);
-            surfaceNormals.push(normal.x * side, normal.y * side, normal.z * side);
-            const tint = shade(t, u).multiplyScalar(side > 0 ? 1 : .94);
-            colors.push(tint.r, tint.g, tint.b);
-            uvs.push(((tile % 2) * 256 + 4.5 + u * 247) / 512,
-                (Math.floor(tile / 2) * 256 + 4.5 + t * 247) / 512);
+            const pt = surface(t, u);
+            const tint = shade(t, u);
+            const o3 = idx * 3;
+            midP[o3] = pt.x; midP[o3 + 1] = pt.y; midP[o3 + 2] = pt.z;
+            midN[o3] = normal.x; midN[o3 + 1] = normal.y; midN[o3 + 2] = normal.z;
+            midT[idx] = tThick * (.45 + .55 * Math.sin(Math.PI * u)) * .5;
+            midC[o3] = tint.r; midC[o3 + 1] = tint.g; midC[o3 + 2] = tint.b;
+            idx++;
+        }
+    }
+    for (const side of [1, -1]) {
+        const shadeScale = side > 0 ? 1 : .94;
+        let k = 0;
+        for (let y = 0; y <= rows; y++) {
+            const tv = tileV0 + ts[y] * tileSpan;
+            for (let x = 0; x <= columns; x++) {
+                const o3 = k * 3;
+                const off = side * midT[k];
+                positions.push(midP[o3] + midN[o3] * off, midP[o3 + 1] + midN[o3 + 1] * off, midP[o3 + 2] + midN[o3 + 2] * off);
+                surfaceNormals.push(midN[o3] * side, midN[o3 + 1] * side, midN[o3 + 2] * side);
+                colors.push(midC[o3] * shadeScale, midC[o3 + 1] * shadeScale, midC[o3 + 2] * shadeScale);
+                uvs.push(tileU0 + us[x] * tileSpan, tv);
+                k++;
+            }
         }
     }
     for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) {
@@ -265,16 +356,14 @@ function petal(batch, name, surface, shade, rows, columns, thickness, matrix = I
     for (let i = 0; i < boundary.length; i++) {
         const a = boundary[i], b = boundary[(i + 1) % boundary.length];
         const first = positions.length / 3;
-        // Separate wall normals prevent the edge from shading like a rolled tube.
         for (const id of [a, a + count, b + count, b]) {
-            positions.push(...positions.slice(id * 3, id * 3 + 3));
-            colors.push(...colors.slice(id * 3, id * 3 + 3));
-            uvs.push(...uvs.slice(id * 2, id * 2 + 2));
+            const p3 = id * 3, p2 = id * 2;
+            positions.push(positions[p3], positions[p3 + 1], positions[p3 + 2]);
+            colors.push(colors[p3], colors[p3 + 1], colors[p3 + 2]);
+            uvs.push(uvs[p2], uvs[p2 + 1]);
         }
         indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
     }
-    // Tiny low-resolution sepals cannot represent the exact continuous tangent
-    // near their pointed ends; shade those from their actual triangles instead.
     batch.add(name, positions, indices, colors, uvs, matrix,
         rows >= 4 && columns >= 4 ? surfaceNormals : null);
 }
@@ -282,17 +371,20 @@ function petal(batch, name, surface, shade, rows, columns, thickness, matrix = I
 function petalTint(baseHex, tipHex, seed) {
     const base = color(baseHex), tip = color(tipHex);
     const pale = tip.clone().lerp(color(0xe8d9c7), .24);
+    const seedTerm = .025 * Math.sin(seed * 1.31);
+    const out = new THREE.Color();
     return (t, u) => {
         const pigment = tissueNoise(u * 3.7 + seed * .73, t * 6.1 + 11) - .5;
         const streak = tissueNoise(u * 14 + Math.sin(t * 4 + seed) * .7, t * 2 + seed) - .5;
         const fade = Math.pow(t, 4) * (.08 + .05 * Math.sin(u * 5 + seed));
-        return base.clone().lerp(tip, 1 - Math.exp(-t * 5.2)).lerp(pale, fade)
-            .multiplyScalar(.96 + pigment * .12 + streak * .06 + .025 * Math.sin(seed * 1.31));
+        return out.copy(base).lerp(tip, 1 - Math.exp(-t * 5.2)).lerp(pale, fade)
+            .multiplyScalar(.96 + pigment * .12 + streak * .06 + seedTerm);
     };
 }
 
 function blade(length, width, { cup = .25, arch = .09, curl = .12, round = .12,
     pointed = false, seed = 1 } = {}) {
+    const sinSeed = Math.sin(seed);
     return (t, u) => {
         const a = u * 2 - 1;
         const profile = pointed ? .018 + .982 * Math.pow(Math.sin(Math.PI * t), .7)
@@ -300,7 +392,7 @@ function blade(length, width, { cup = .25, arch = .09, curl = .12, round = .12,
         const half = width * .5 * profile;
         const y = length * t * (1 - round * (1 - Math.sqrt(Math.max(0, 1 - a * a))));
         return new THREE.Vector3(
-            a * half * (1 + .035 * Math.sin(seed) * a) + width * .025 * Math.sin(t * Math.PI) * Math.sin(seed),
+            a * half * (1 + .035 * sinSeed * a) + width * .025 * Math.sin(t * Math.PI) * sinSeed,
             y,
             length * (arch * Math.sin(Math.PI * t) - curl * Math.pow(t, 4))
                 + half * cup * a * a + width * .009 * a * a * t * t * Math.sin(t * 11 + seed + a)
@@ -327,8 +419,8 @@ function organ(batch, name, profile, sides, tint, matrix = IDENTITY) {
         for (let i = 0; i < sides; i++) {
             const angle = i / sides * TAU;
             positions.push(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
-            const c = tint.clone().multiplyScalar(.95 + .05 * Math.cos(angle * 2 + ring));
-            colors.push(c.r, c.g, c.b);
+            const shade = .95 + .05 * Math.cos(angle * 2 + ring);
+            colors.push(tint.r * shade, tint.g * shade, tint.b * shade);
             uvs.push(i / sides, ring / (profile.length - 1));
             if (ring) {
                 const a = (ring - 1) * sides + i, b = (ring - 1) * sides + (i + 1) % sides;
@@ -365,7 +457,7 @@ function support(parts, radius, sepalCount, seed) {
     for (let i = 0; i < sepalCount; i++) {
         petal(parts.support, 'sepal', blade(radius * 1.45, radius * .44,
             { pointed: true, curl: .20, cup: .4, seed: i + seed }),
-        petalTint(0x425133, 0x728052, i), 4, 4, .00016,
+        petalTint(0x425133, 0x728052, i), 3, 3, .00016,
         frame(i * TAU / sepalCount + random() * .18, 1.32 + random() * .24, .003, radius * .36));
     }
 }
@@ -378,8 +470,6 @@ function composite(parts, sunflower) {
         [.020, radius * .82], [.022, radius * .13]], 12, color(sunflower ? 0x544324 : 0x9d8238));
     const rays = sunflower ? 20 : 21;
     for (let i = 0; i < rays; i++) {
-        // One relaxed, irregular whorl. Rays overlap at their bases, not in
-        // stacked pinwheels; individual tips cup, droop and turn independently.
         const length = (sunflower ? .071 : .051) * (.90 + random() * .19);
         const width = (sunflower ? .019 : .0125) * (.88 + random() * .23);
         const surface = blade(length, width, { cup: .18 + random() * .24,
@@ -387,15 +477,13 @@ function composite(parts, sunflower) {
             round: sunflower ? .08 : .14, pointed: sunflower, seed: i + 7 });
         petal(parts.petals, 'ray floret', surface,
             petalTint(sunflower ? 0xa57a26 : 0xc2b987, sunflower ? 0xdfb448 : 0xeee9d9, i * .71),
-            sunflower ? 8 : 10, sunflower ? 4 : 6, sunflower ? .00012 : .00009,
+            6, 4, sunflower ? .00012 : .00009,
             frame(i * TAU / rays + (random() - .5) * .085,
                 1.37 + (random() - .5) * .23, .012 + random() * .002, radius * .83, (random() - .5) * .37));
     }
     const count = sunflower ? 72 : 46;
     for (let i = 0; i < count; i++) {
         const r = radius * .95 * Math.sqrt((i + .5) / count), angle = i * GOLDEN;
-        // Match the actual piecewise receptacle surface, embedding each base
-        // slightly so the tiny corollas cannot float above the central disc.
         const fraction = r / radius;
         const y = (fraction < .13 ? .022 : fraction < .82
             ? lerp(.022, .020, (fraction - .13) / .69)
@@ -406,7 +494,7 @@ function composite(parts, sunflower) {
         const size = (sunflower ? .0035 : .0020) * (.86 + random() * .19);
         const matrix = new THREE.Matrix4().makeTranslation(Math.cos(angle) * r, y, Math.sin(angle) * r);
         organ(parts.reproductive, 'disc floret', [[0, size], [size * .78, size * .80]],
-            sunflower ? 4 : 3, tint, matrix);
+            3, tint, matrix);
     }
 }
 
@@ -429,14 +517,10 @@ function rose(parts) {
         const emergence = whorl.base + (random() - .5) * .0016;
         const turn = lerp(.13, .56, inward) + (random() - .5) * .15;
         const span = whorl.span, basalSpan = Math.PI / whorl.count * 1.05, phase = random() * TAU;
-        // Petals wrap around the bloom axis; these are curved overlapping walls,
-        // not radial paddle planes. Spend more samples along the rounded rim.
         const surface = (t, u) => {
             const a = u * 2 - 1, opening = Math.pow(Math.sin(t * Math.PI / 2), .8);
             const theta = angle + a * lerp(basalSpan, span, opening) + t * turn
                 + .025 * a * Math.sin(t * 5 + phase);
-            // Pull the rim corners inward as well as down: a petal ends in a
-            // rounded lobe in TOP view, rather than tracing a circular collar.
             const radius = lerp(basalRadius, rimRadius, opening)
                 * (1 - .08 * a * a * Math.sin(Math.PI * t) - .23 * a * a * t * t)
                 + lerp(.002, 0, inward) * Math.pow(t, 5)
@@ -451,7 +535,7 @@ function rose(parts) {
         const tip = color(ring > 1 ? 0xaf697d : 0xc78c98).lerp(color(0xc694a0), random() * .24);
         petal(parts.petals, 'rose petal', surface,
             petalTint(0x874b5b, tip.getHex(), serial++),
-            ring === 0 ? 10 : ring === 1 ? 9 : 7, ring === 0 ? 12 : ring === 1 ? 10 : 8, .00010);
+            ring === 0 ? 6 : 4, ring === 0 ? 8 : 5, .00010);
     }
     for (let i = 0; i < 6; i++) {
         const a = i * GOLDEN;
@@ -462,7 +546,6 @@ function rose(parts) {
 
 function tulip(parts) {
     const random = randomSource(1207);
-    // Tulips have six tepals, not a second invented green sepal whorl.
     organ(parts.support, 'tulip pedicel and ovary', [[-.014, .0037], [.002, .006], [.014, .0045]],
         8, color(0x718054));
     for (let whorl = 0; whorl < 2; whorl++) for (let i = 0; i < 3; i++) {
@@ -485,7 +568,7 @@ function tulip(parts) {
         };
         const tip = color(0xb96984).lerp(color(0xc98c9c), random() * .38);
         petal(parts.petals, 'tulip tepal', surface, petalTint(0xd0bd91, tip.getHex(), phase),
-            18, 18, .00014);
+            10, 10, .00014);
     }
     for (let i = 0; i < 6; i++) {
         const a = i * TAU / 6 + .2;
@@ -515,8 +598,9 @@ function hydrangea(parts) {
             .0018, .0009, color(0x7a815a));
         branches.push(end);
     }
-    for (let i = 0; i < 33; i++) {
-        const q = (i + .5) / 33, angle = i * GOLDEN;
+    const floretCount = 24;
+    for (let i = 0; i < floretCount; i++) {
+        const q = (i + .5) / floretCount, angle = i * GOLDEN;
         const radius = .056 * Math.sqrt(q) * (1 + .07 * Math.sin(angle * 3));
         const center = new THREE.Vector3(Math.cos(angle) * radius,
             .029 + .041 * Math.sqrt(1 - q) + (random() - .5) * .005, Math.sin(angle) * radius);
@@ -525,17 +609,15 @@ function hydrangea(parts) {
         const transform = new THREE.Matrix4().compose(center, rotation, new THREE.Vector3(1, 1, 1));
         const nearest = branches.reduce((a, b) => a.distanceToSquared(center) < b.distanceToSquared(center) ? a : b);
         stalk(parts.support, 'hydrangea pedicel', nearest, center, .00085, .0005, color(0x89916b), 3);
-        const phase = random() * TAU, size = .83 + random() * .27;
-        // Four showy sepals around a small fertile/vestigial flower. Neighboring
-        // florets overlap organically; there is no hidden spherical flower mass.
+        const phase = random() * TAU, size = .92 + random() * .27;
         const tip = color(0x8f9faf).lerp(color(0xb1a1b6), .3 + Math.sin(angle * .7) * .25);
         for (let j = 0; j < 4; j++) {
             const local = frame(j * TAU / 4 + phase + (random() - .5) * .12,
                 1.29 + (random() - .5) * .2, 0, .0015);
             local.premultiply(transform);
-            petal(parts.petals, 'hydrangea showy sepal', blade(.020 * size, .023 * size,
+            petal(parts.petals, 'hydrangea showy sepal', blade(.021 * size, .024 * size,
                 { cup: .26, arch: .07, curl: .05, round: .40, seed: i * 4 + j }),
-            petalTint(0x8f9b77, tip.getHex(), i * 4 + j), 2, 5, .00008, local);
+            petalTint(0x8f9b77, tip.getHex(), i * 4 + j), 2, 2, .00008, local);
         }
         organ(parts.reproductive, 'hydrangea flower center', [[0, .0017], [.003, .0010]],
             3, color(0xc4c5a6), transform);

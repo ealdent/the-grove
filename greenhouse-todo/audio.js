@@ -62,9 +62,28 @@ const smoothstep = (lo, hi, x) => {
     return t * t * (3 - 2 * t);
 };
 
+const DEFAULT_RAIN_INTENSITY = 0.55;
+const RAIN_BODY_LEVEL = 0.24;
+const RAIN_SHEEN_LEVEL = 0.11;
+const IMPACT_MIN_SPEED = 0.06;
+const IMPACT_COOLDOWN_MS = 65;
+const IMPACT_GLOBAL_COOLDOWN_MS = 35;
+
+function getStorage() {
+    try {
+        return typeof window !== 'undefined' ? window.localStorage : null;
+    } catch (e) {
+        return null;
+    }
+}
+
 function loadSettings() {
     try {
-        const s = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+        const storage = getStorage();
+        if (!storage) {
+            return { enabled: true, music: 0.45, ambience: 0.7 };
+        }
+        const s = JSON.parse(storage.getItem(SETTINGS_KEY));
         if (s && typeof s === 'object') {
             return {
                 enabled: s.enabled !== false,
@@ -87,29 +106,39 @@ class GreenhouseAudio {
         this.music = { nextAt: 0, playingUntil: 0, lastIndex: -1 };
         this.lastDayness = 1;
         this._bedTargets = { day: -1, night: -1 };
+        this.rainIntensity = DEFAULT_RAIN_INTENSITY;
+        this._rainTarget = -1;
+        this._noiseBuffer = null;
+        this._rainBed = null;
+        this._nextRainTapAt = 0;
+        this._lastImpactAt = { global: -Infinity, metal: -Infinity, ceramic: -Infinity };
 
-        document.addEventListener('visibilitychange', () => {
-            if (!this.ctx) return;
-            if (document.hidden) {
-                this.ctx.suspend();
-            } else if (this.settings.enabled) {
-                this.ctx.resume();
-            }
-        });
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (!this.ctx) return;
+                if (document.hidden) {
+                    this.ctx.suspend();
+                } else if (this.settings.enabled) {
+                    this.ctx.resume();
+                }
+            });
+        }
     }
 
     // Idempotent; must be called from a user gesture. Returns immediately —
     // decoding happens in the background and the beds start when it's done.
     init() {
+        const docHidden = typeof document !== 'undefined' && !!document.hidden;
         if (this.ctx) {
             // Later gestures double as resume() opportunities: Safari in
             // particular likes to hand out contexts already suspended.
-            if (this.settings.enabled && this.ctx.state === 'suspended' && !document.hidden) {
+            if (this.settings.enabled && this.ctx.state === 'suspended' && !docHidden) {
                 this.ctx.resume();
             }
             return;
         }
-        const AC = window.AudioContext || window.webkitAudioContext;
+        const globalObj = typeof window !== 'undefined' ? window : globalThis;
+        const AC = globalObj.AudioContext || globalObj.webkitAudioContext;
         if (!AC) return; // no WebAudio, no sound — the app works fine silent
 
         this.ctx = new AC();
@@ -125,7 +154,271 @@ class GreenhouseAudio {
         this.ambienceGain.gain.value = this.settings.ambience;
         this.ambienceGain.connect(this.masterGain);
 
+        this._startRainAmbience();
         this._loadAll();
+    }
+
+    _ensureNoiseBuffer() {
+        if (this._noiseBuffer || !this.ctx) return this._noiseBuffer;
+        const sampleRate = this.ctx.sampleRate || 44100;
+        const length = Math.max(1024, Math.floor(sampleRate * 3));
+        const buffer = this.ctx.createBuffer(2, length, sampleRate);
+        const fade = Math.min(2048, Math.floor(length * 0.05));
+        for (let ch = 0; ch < 2; ch++) {
+            const data = buffer.getChannelData(ch);
+            let b0 = 0, b1 = 0, b2 = 0;
+            for (let i = 0; i < length; i++) {
+                const white = Math.random() * 2 - 1;
+                // Gentle pink-tinted noise so rain on glass sounds warm rather than harsh hiss.
+                b0 = 0.997 * b0 + white * 0.029;
+                b1 = 0.985 * b1 + white * 0.032;
+                b2 = 0.950 * b2 + white * 0.048;
+                data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.18) * 1.45));
+            }
+            // Crossfade loop seam so looping never clicks.
+            for (let i = 0; i < fade; i++) {
+                const w = i / fade;
+                const tailIdx = length - fade + i;
+                data[i] = data[i] * w + data[tailIdx] * (1 - w);
+            }
+        }
+        this._noiseBuffer = buffer;
+        return buffer;
+    }
+
+    _createPanner(panValue) {
+        const pan = Math.max(-1, Math.min(1, Number.isFinite(panValue) ? panValue : 0));
+        if (typeof this.ctx.createStereoPanner === 'function') {
+            const panner = this.ctx.createStereoPanner();
+            panner.pan.value = pan;
+            return panner;
+        }
+        const pass = this.ctx.createGain();
+        pass.gain.value = 1;
+        return pass;
+    }
+
+    _startRainAmbience() {
+        if (!this.ctx || this._rainBed) return;
+        const buf = this._ensureNoiseBuffer();
+        if (!buf) return;
+
+        const rainGain = this.ctx.createGain();
+        const level = this._rainTargetLevel(this.rainIntensity);
+        rainGain.gain.value = level;
+        rainGain.connect(this.ambienceGain);
+        this._rainTarget = level;
+
+        // Dual-band stereo rain-on-glass: warm muffled body + airy glass drizzle sheen.
+        const bodySrc = this.ctx.createBufferSource();
+        bodySrc.buffer = buf;
+        bodySrc.loop = true;
+        const bodyFilter = this.ctx.createBiquadFilter();
+        bodyFilter.type = 'bandpass';
+        bodyFilter.frequency.value = 920;
+        bodyFilter.Q.value = 0.65;
+        const bodyGain = this.ctx.createGain();
+        bodyGain.gain.value = RAIN_BODY_LEVEL;
+        bodySrc.connect(bodyFilter).connect(bodyGain).connect(rainGain);
+
+        const sheenSrc = this.ctx.createBufferSource();
+        sheenSrc.buffer = buf;
+        sheenSrc.loop = true;
+        const sheenFilter = this.ctx.createBiquadFilter();
+        sheenFilter.type = 'bandpass';
+        sheenFilter.frequency.value = 3350;
+        sheenFilter.Q.value = 0.85;
+        const sheenGain = this.ctx.createGain();
+        sheenGain.gain.value = RAIN_SHEEN_LEVEL;
+        sheenSrc.connect(sheenFilter).connect(sheenGain).connect(rainGain);
+
+        const dur = buf.duration || 3;
+        bodySrc.start(0, Math.random() * dur);
+        sheenSrc.start(0, (Math.random() * dur + dur * 0.37) % dur);
+
+        this._rainBed = { rainGain, bodySrc, sheenSrc, bodyFilter, sheenFilter };
+        this._nextRainTapAt = this.ctx.currentTime + rand(0.15, 0.55);
+    }
+
+    _rainTargetLevel(intensity) {
+        if (intensity <= 0.005) return 0;
+        return Math.pow(intensity, 1.15);
+    }
+
+    _playGlassRainTap(now) {
+        if (!this.ctx || !this.settings.enabled || this.rainIntensity <= 0.06) return;
+        const ctx = this.ctx;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        const baseHz = rand(1850, 4100);
+        osc.frequency.setValueAtTime(baseHz, now);
+        osc.frequency.exponentialRampToValueAtTime(baseHz * 0.62, now + 0.022);
+
+        const env = ctx.createGain();
+        const peak = rand(0.006, 0.022) * this.rainIntensity;
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(peak, now + 0.003);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + rand(0.016, 0.032));
+
+        const panner = this._createPanner(rand(-0.82, 0.82));
+        osc.connect(env).connect(panner).connect(this.ambienceGain);
+        osc.start(now);
+        osc.stop(now + 0.038);
+        osc.onended = () => { try { panner.disconnect(); } catch (e) { /* already gone */ } };
+    }
+
+    setRainIntensity(v) {
+        if (!Number.isFinite(v)) return this.rainIntensity;
+        this.rainIntensity = Math.min(1, Math.max(0, v));
+        if (this.ctx && this._rainBed) {
+            const target = this._rainTargetLevel(this.rainIntensity);
+            if (Math.abs(this._rainTarget - target) > 0.004) {
+                this._rainTarget = target;
+                this._rainBed.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.35);
+            }
+        }
+        return this.rainIntensity;
+    }
+
+    // Crisp organic water-pouring/sprinkling burst when tending a plant.
+    playWatering(intensity = 1) {
+        if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return false;
+        const buf = this._ensureNoiseBuffer();
+        if (!buf) return false;
+
+        const ctx = this.ctx;
+        const now = ctx.currentTime;
+        const level = Math.min(1.5, Math.max(0.2, Number.isFinite(intensity) ? intensity : 1));
+        const duration = 1.05;
+
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = 1.35;
+        filter.frequency.setValueAtTime(2250, now);
+        filter.frequency.exponentialRampToValueAtTime(1180, now + duration);
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.16 * level, now + 0.07);
+        env.gain.setValueAtTime(0.14 * level, now + 0.62);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+        const panner = this._createPanner(rand(-0.18, 0.18));
+        src.connect(filter).connect(env).connect(panner).connect(this.ambienceGain);
+        src.start(now, Math.random() * Math.max(0.1, (buf.duration || 3) - duration));
+        src.stop(now + duration + 0.04);
+        src.onended = () => { try { panner.disconnect(); } catch (e) { /* already gone */ } };
+
+        // Subtle staggered water droplets hitting damp soil & terracotta rim.
+        const dropCount = 7;
+        for (let i = 0; i < dropCount; i++) {
+            const t0 = now + 0.05 + i * 0.11 + rand(0, 0.06);
+            const osc = ctx.createOscillator();
+            osc.type = 'sine';
+            const f0 = rand(680, 1380);
+            osc.frequency.setValueAtTime(f0, t0);
+            osc.frequency.exponentialRampToValueAtTime(f0 * 1.48, t0 + 0.036);
+
+            const dEnv = ctx.createGain();
+            dEnv.gain.setValueAtTime(0.0001, t0);
+            dEnv.gain.linearRampToValueAtTime(rand(0.022, 0.045) * level, t0 + 0.004);
+            dEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.048);
+
+            const dPan = this._createPanner(rand(-0.25, 0.25));
+            osc.connect(dEnv).connect(dPan).connect(this.ambienceGain);
+            osc.start(t0);
+            osc.stop(t0 + 0.055);
+            osc.onended = () => { try { dPan.disconnect(); } catch (e) { /* already gone */ } };
+        }
+        return true;
+    }
+
+    // Synthesized metallic watering-can clank/ring or hollow terracotta ceramic clink/scrape
+    // scaled by impact speed with stereo panning and rate limiting to prevent rolling spam.
+    playPropImpact(kind = 'ceramic', speed = 0.5, pan = 0) {
+        if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return false;
+        const spd = Number.isFinite(speed) ? Math.abs(speed) : 0;
+        if (spd < IMPACT_MIN_SPEED) return false;
+
+        const bucket = kind === 'metal' ? 'metal' : 'ceramic';
+        const nowMs = this.ctx.currentTime * 1000;
+        if (nowMs - this._lastImpactAt.global < IMPACT_GLOBAL_COOLDOWN_MS) return false;
+        if (nowMs - this._lastImpactAt[bucket] < IMPACT_COOLDOWN_MS) return false;
+        this._lastImpactAt.global = nowMs;
+        this._lastImpactAt[bucket] = nowMs;
+
+        const ctx = this.ctx;
+        const now = ctx.currentTime;
+        const strength = Math.min(1, Math.max(0.06, (spd - IMPACT_MIN_SPEED) / 2.4));
+        const panner = this._createPanner(pan);
+        panner.connect(this.ambienceGain);
+
+        const outGain = ctx.createGain();
+        outGain.gain.value = (bucket === 'metal' ? 0.24 : 0.20) * strength;
+        outGain.connect(panner);
+
+        const detune = rand(0.93, 1.07);
+        const partials = bucket === 'metal'
+            ? [
+                { freq: 418 * detune, type: 'triangle', gain: 0.55, decay: 0.24 + strength * 0.14 },
+                { freq: 792 * detune, type: 'sine', gain: 0.36, decay: 0.18 + strength * 0.11 },
+                { freq: 1385 * detune, type: 'sine', gain: 0.22, decay: 0.11 + strength * 0.08 },
+            ]
+            : [
+                { freq: 675 * detune, type: 'triangle', gain: 0.58, decay: 0.085 + strength * 0.045 },
+                { freq: 1490 * detune, type: 'sine', gain: 0.34, decay: 0.055 + strength * 0.035 },
+            ];
+
+        let longestOsc = null;
+        let maxDecay = 0;
+        for (const p of partials) {
+            const osc = ctx.createOscillator();
+            osc.type = p.type;
+            osc.frequency.setValueAtTime(p.freq, now);
+            osc.frequency.exponentialRampToValueAtTime(p.freq * 0.96, now + p.decay);
+
+            const env = ctx.createGain();
+            env.gain.setValueAtTime(0.0001, now);
+            env.gain.linearRampToValueAtTime(p.gain, now + 0.0025);
+            env.gain.exponentialRampToValueAtTime(0.0001, now + p.decay);
+
+            osc.connect(env).connect(outGain);
+            osc.start(now);
+            osc.stop(now + p.decay + 0.015);
+            if (p.decay >= maxDecay) {
+                maxDecay = p.decay;
+                longestOsc = osc;
+            }
+        }
+        if (longestOsc) {
+            longestOsc.onended = () => { try { panner.disconnect(); } catch (e) { /* already gone */ } };
+        }
+
+        // Crisp strike/scrape transient from noise buffer.
+        const buf = this._ensureNoiseBuffer();
+        if (buf) {
+            const nSrc = ctx.createBufferSource();
+            nSrc.buffer = buf;
+            const nFilter = ctx.createBiquadFilter();
+            nFilter.type = bucket === 'metal' ? 'highpass' : 'bandpass';
+            nFilter.frequency.value = bucket === 'metal' ? 2350 : 1650;
+            nFilter.Q.value = bucket === 'metal' ? 0.7 : 1.8;
+
+            const nDur = bucket === 'metal' ? 0.032 : (0.045 + strength * 0.03);
+            const nEnv = ctx.createGain();
+            nEnv.gain.setValueAtTime(0.0001, now);
+            nEnv.gain.linearRampToValueAtTime(bucket === 'metal' ? 0.42 : 0.36, now + 0.002);
+            nEnv.gain.exponentialRampToValueAtTime(0.0001, now + nDur);
+
+            nSrc.connect(nFilter).connect(nEnv).connect(outGain);
+            nSrc.start(now, Math.random() * Math.max(0.1, (buf.duration || 3) - nDur));
+            nSrc.stop(now + nDur + 0.01);
+        }
+        return true;
     }
 
     async _loadAll() {
@@ -284,12 +577,25 @@ class GreenhouseAudio {
     }
 
     // Called every frame from animate() with the lighting's dayness (1 = noon,
-    // 0 = midnight). Cheap: bed gains only get an automation event when their
-    // target actually moves, and the schedulers are integer comparisons.
-    update(dayness) {
+    // 0 = midnight) and optional rainIntensity (0..1). Cheap: bed gains only
+    // get an automation event when their target actually moves, and the
+    // schedulers are simple timestamp comparisons.
+    update(dayness, rainIntensity) {
         this.lastDayness = dayness;
-        if (!this.ready || !this.settings.enabled || this.ctx.state !== 'running') return;
+        if (rainIntensity !== undefined && Number.isFinite(rainIntensity)) {
+            this.setRainIntensity(rainIntensity);
+        }
+        if (!this.ctx || !this.settings.enabled || this.ctx.state !== 'running') return;
         const now = this.ctx.currentTime;
+
+        // Subtle randomized raindrop-on-glass micro-taps (runs whenever rain is active).
+        if (this.rainIntensity > 0.08 && now >= this._nextRainTapAt) {
+            this._playGlassRainTap(now);
+            const rateScale = Math.max(0.15, this.rainIntensity);
+            this._nextRainTapAt = now + rand(0.18, 0.52) / rateScale;
+        }
+
+        if (!this.ready) return;
 
         const dayAmt = smoothstep(XFADE_LO, XFADE_HI, dayness);
         const targets = { day: dayAmt * BED_LEVEL.day, night: (1 - dayAmt) * BED_LEVEL.night };
@@ -324,8 +630,9 @@ class GreenhouseAudio {
         this.settings.enabled = !!on;
         this._save();
         if (!this.ctx) return;
+        const docHidden = typeof document !== 'undefined' && !!document.hidden;
         if (on) {
-            if (this.ctx.state === 'suspended' && !document.hidden) this.ctx.resume();
+            if (this.ctx.state === 'suspended' && !docHidden) this.ctx.resume();
             this.masterGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.15);
         } else {
             this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.1);
@@ -347,8 +654,12 @@ class GreenhouseAudio {
     }
 
     _save() {
-        try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); }
-        catch (e) { /* private mode etc. — settings just won't persist */ }
+        try {
+            const storage = getStorage();
+            if (storage) {
+                storage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+            }
+        } catch (e) { /* private mode etc. — settings just won't persist */ }
     }
 
     // For the diagnostics panel and headless verification.
@@ -359,6 +670,7 @@ class GreenhouseAudio {
             enabled: this.settings.enabled,
             musicVolume: +this.settings.music.toFixed(2),
             ambienceVolume: +this.settings.ambience.toFixed(2),
+            rainIntensity: +this.rainIntensity.toFixed(2),
             bedTargets: {
                 day: +Math.max(0, this._bedTargets.day).toFixed(3),
                 night: +Math.max(0, this._bedTargets.night).toFixed(3)
@@ -375,4 +687,5 @@ class GreenhouseAudio {
     }
 }
 
+export { GreenhouseAudio };
 export const greenhouseAudio = new GreenhouseAudio();

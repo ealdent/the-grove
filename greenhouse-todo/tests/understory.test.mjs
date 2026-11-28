@@ -152,8 +152,8 @@ test('understory is deterministic, closed, static and inside the bank/budget con
     assert.equal(a.stats.drawCalls, 24);
     assert.ok(a.stats.drawCalls < 30);
     assert.equal(a.stats.chunks, 8);
-    assert.equal(a.stats.triangles, 1791808);
-    assert.ok(a.stats.triangles < 1800000);
+    assert.equal(a.stats.triangles, 954304);
+    assert.ok(a.stats.triangles < 1000000);
     assert.equal(a.stats.shadowDrawCalls, 0);
     assert.equal(a.stats.shrubs, 64);
     assert.equal(a.stats.brambles, 64);
@@ -163,7 +163,7 @@ test('understory is deterministic, closed, static and inside the bank/budget con
     assert.equal(a.stats.twigs, 192);
     assert.equal(a.stats.fallenLogs, 32);
     assert.equal(a.stats.exposedRoots, 160);
-    assert.equal(a.stats.liveLeaves, 117504);
+    assert.equal(a.stats.liveLeaves, 89344);
     assert.equal(a.stats.groundCoverPatches, 96);
     assert.equal(a.stats.groundCoverLeaves, 2304);
     let triangles = 0;
@@ -274,22 +274,22 @@ test('near fern fronds have slender sword pinnae with a gradual distal taper', t
         point.y -= getWoodlandGroundHeight(point.x, point.z);
         return point;
     };
-    // The first frond has 20 pairs, each closed pinna has two 7-vertex sides.
+    // The first frond has 14 pairs, each 8-tri closed pinna has two 5-vertex sides.
     // Measure the emitted surface, undoing only its terrain-following warp.
     const lengths = [];
-    for (let pair = 0; pair < 20; pair++) {
-        const start = pair * 2 * 14;
-        const length = unwarped(start).distanceTo(unwarped(start + 3));
-        const width = unwarped(start + 1).distanceTo(unwarped(start + 5));
+    for (let pair = 0; pair < 14; pair++) {
+        const start = pair * 2 * 10;
+        const length = unwarped(start).distanceTo(unwarped(start + 4));
+        const width = unwarped(start + 1).distanceTo(unwarped(start + 3));
         assert.ok(length < .285 && width < .056, 'no oversized broad pinnae');
-        if (pair < 10) {
+        if (pair < 8) {
             assert.ok(length > .18 && width > .033, 'mature pinnae retain their physical scale');
             assert.ok(length / width > 4.5, 'long slender blades rather than broad oval leaves');
         }
-        if (pair > 11) assert.ok(length < lengths[pair - 1], 'progressive tip taper');
+        if (pair > 8) assert.ok(length < lengths[pair - 1], 'progressive tip taper');
         lengths.push(length);
     }
-    assert.ok(lengths[19] < lengths[9] * .2, 'small distal pair finishes the feathered outline');
-    const terminal = 40 * 14;
-    assert.ok(unwarped(terminal).distanceTo(unwarped(terminal + 3)) < .1, 'small terminal blade');
+    assert.ok(lengths[13] < lengths[6] * .2, 'small distal pair finishes the feathered outline');
+    const terminal = 28 * 10;
+    assert.ok(unwarped(terminal).distanceTo(unwarped(terminal + 4)) < .1, 'small terminal blade');
 });

@@ -147,7 +147,7 @@ function freezeSourceMatrices(record) {
  * variants are retained until dispose, so use a finite shared texture palette.
  */
 export class PlantBatches {
-    constructor(scene) {
+    constructor(scene, options = {}) {
         this.scene = scene;
         this.group = new THREE.Group();
         this.group.name = 'Task plant batches';
@@ -156,6 +156,7 @@ export class PlantBatches {
         this._roots = new Map();
         this._batches = [];
         this._materials = new Map();
+        this._onBatchMaterial = typeof options?.onBatchMaterial === 'function' ? options.onBatchMaterial : null;
         this._sceneInverse = new THREE.Matrix4();
         this._matrix = new THREE.Matrix4();
         this._sphere = new THREE.Sphere();
@@ -230,6 +231,7 @@ export class PlantBatches {
                 material.color.copy(WHITE);
                 material.visible = true;
                 if (source.material.defines) material.defines = { ...source.material.defines };
+                if (this._onBatchMaterial) this._onBatchMaterial(material, source.material);
                 this._materials.set(matKey, material);
             }
             const mesh = new THREE.InstancedMesh(source.geometry, material, entries.length);

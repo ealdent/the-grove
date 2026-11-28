@@ -60,16 +60,56 @@ export function createForestAtmosphere() {
     };
 }
 
+let cachedGain = NaN;
+let halfFloatLut = null;
+
 /** r160 has no Scene.environmentIntensity. Scale the linear radiance once
  * before PMREM, retaining the forest's indirect color without open-sky fill. */
 export function attenuateWoodlandRadiance(texture, gain = 0.48) {
     const data = texture.image?.data;
     if (!data || !Number.isFinite(gain) || gain < 0) return;
-    const half = texture.type === THREE.HalfFloatType;
-    if (!half && texture.type !== THREE.FloatType) return;
-    for (let i = 0; i < data.length; i += 4) for (let channel = 0; channel < 3; channel++) {
-        const value = half ? THREE.DataUtils.fromHalfFloat(data[i + channel]) : data[i + channel];
-        data[i + channel] = half ? THREE.DataUtils.toHalfFloat(value * gain) : value * gain;
+    const len = data.length;
+    if (texture.type === THREE.FloatType) {
+        for (let i = 0; i < len; i += 4) {
+            data[i] *= gain;
+            data[i + 1] *= gain;
+            data[i + 2] *= gain;
+        }
+        texture.needsUpdate = true;
+        return;
+    }
+    if (texture.type !== THREE.HalfFloatType) return;
+    const { fromHalfFloat, toHalfFloat } = THREE.DataUtils;
+    if (len < 16384) {
+        for (let i = 0; i < len; i += 4) {
+            data[i] = toHalfFloat(fromHalfFloat(data[i]) * gain);
+            data[i + 1] = toHalfFloat(fromHalfFloat(data[i + 1]) * gain);
+            data[i + 2] = toHalfFloat(fromHalfFloat(data[i + 2]) * gain);
+        }
+        texture.needsUpdate = true;
+        return;
+    }
+    if (cachedGain !== gain || !halfFloatLut) {
+        if (!halfFloatLut) halfFloatLut = new Int32Array(65536);
+        halfFloatLut.fill(-1);
+        cachedGain = gain;
+    }
+    const lut = halfFloatLut;
+    for (let i = 0; i < len; i += 4) {
+        let h = data[i];
+        let mapped = lut[h];
+        if (mapped < 0) mapped = lut[h] = toHalfFloat(fromHalfFloat(h) * gain);
+        data[i] = mapped;
+
+        h = data[i + 1];
+        mapped = lut[h];
+        if (mapped < 0) mapped = lut[h] = toHalfFloat(fromHalfFloat(h) * gain);
+        data[i + 1] = mapped;
+
+        h = data[i + 2];
+        mapped = lut[h];
+        if (mapped < 0) mapped = lut[h] = toHalfFloat(fromHalfFloat(h) * gain);
+        data[i + 2] = mapped;
     }
     texture.needsUpdate = true;
 }

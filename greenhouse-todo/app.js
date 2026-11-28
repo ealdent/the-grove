@@ -3,9 +3,9 @@ import { PointerLockControls } from 'three/addons/controls/PointerLockControls.j
 import { Sky } from 'three/addons/objects/Sky.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import Stats from 'three/addons/libs/stats.module.js';
 // N8AO — screen-space ambient occlusion. It renders the beauty pass itself, so it
 // stands in for RenderPass rather than following one.
@@ -13,26 +13,55 @@ import { N8AOPass } from 'n8ao';
 // Ambient beds, creature one-shots and the solo-violin soundtrack. Created on
 // the first "enter" gesture; fed dayness every frame from animate().
 import { greenhouseAudio } from './audio.js';
-import { createScannedMetalMaterial, createScannedWoodMaterial, createScannedGroundMaterial, createScannedForestFloorMaterial, createScannedPotMaterial, createScannedSoilMaterial, texturesReady } from './realism-materials.js';
-import { buildPottingBenches, createThinGlazing, mergeStaticArchitecture, timberUV, metalUV } from './realism-architecture.js';
-import { createBotanicalEnvironment, createBotanicalLeafGeometry, createBotanicalLeafMaterial, texturesReady as botanicalTexturesReady } from './realism-botany.js';
+import { createScannedMetalMaterial, createScannedWoodMaterial, createScannedGroundMaterial, createScannedForestFloorMaterial, createScannedPotMaterial, createScannedSoilMaterial, preloadAllSurfaceAssets, texturesReady } from './realism-materials.js';
+import { buildPottingBenches, buildGreenhouseGroundDetails, createThinGlazing, mergeStaticArchitecture, timberUV, metalUV } from './realism-architecture.js';
+import { createBotanicalEnvironment, createBotanicalLeafGeometry, createBotanicalLeafMaterial, preloadBotanicalAssets, texturesReady as botanicalTexturesReady } from './realism-botany.js';
 import { PlantBatches } from './plant-batches.js';
 import { FrameProfiler } from './frame-profiler.js';
 import { warmRenderer } from './warm-renderer.js';
-import { createWoodlandGroundGeometry } from './realism-terrain.js';
+import { createWoodlandGroundGeometry, getWoodlandGroundHeight } from './realism-terrain.js';
 import { createForestAtmosphere, attenuateWoodlandRadiance, fitForestShadow } from './forest-atmosphere.js';
 import { createWoodlandUnderstory } from './realism-understory.js';
 import { createFlowerPrototype } from './realism-flowers.js';
+import { createGreenhouseAtmosphere } from './realism-atmosphere.js';
+import { createGreenhouseWeather } from './realism-weather.js';
+import { createInteractiveFloorProps } from './realism-props.js';
+import {
+    createPlantShaderController,
+    createPotSaucerGeometry,
+    createPatinaPotBodyGeometry,
+    createPatinaPotRimGeometry,
+    createPatinaSoilGeometry,
+    getRealisticPotTints,
+    computeSoilMoistureColor,
+    buildGrowingPlantDetails,
+    applyPlantGrowthAndHealthVisuals
+} from './realism-plant-details.js';
 
 // This separate QA route never reads or writes the user's tasks.
 const benchmarkMode = new URLSearchParams(location.search).get('benchmark') === '1';
 let renderingReady = false;
+let firstRenderReady = false;
 let plantBatches = null, plantBatchesDirty = false, botanicalEnvironment = null;
 let lastDecayUpdate = -Infinity, lastHoverUpdate = -Infinity;
 let frameProfiler = null;
 let woodlandEnvRT = null;
 let woodlandReady = Promise.resolve({ loaded: [], failed: [] });
 let forestAtmosphere = null;
+let greenhouseAtmosphere = null;
+let greenhouseWeather = null;
+let greenhouseGroundDetails = null;
+let floorProps = null;
+let plantShaderController = null;
+let cachedIntersectables = null, intersectablesDirty = true, lastHoverKey = '';
+let lastRattleSyncedId = null;
+const _prevPlayerPos = new THREE.Vector3();
+let _hasPrevPlayerPos = false;
+const _playerVel = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _hoverSlotPt = new THREE.Vector3();
+const _hoverCandidates = [];
+const _sprayPos = new THREE.Vector3();
 const frameMetrics = { cpuMs: 0, calls: 0, triangles: 0, pixelRatio: 1, frameMs: 0 };
 const slowFrames = [];
 const quality = { pixelRatio: Math.min(window.devicePixelRatio || 1, 1) };
@@ -44,6 +73,7 @@ let camera, scene, renderer, controls;
 let raycaster, mouse;
 let composer; // post-processing composer
 let aoPass;   // N8AO — renders the beauty pass and multiplies in ambient occlusion
+let fxaaPass; // single-pass FXAA antialiasing after tone mapping
 let sharedLeafMat; // shared leaf material across plants
 const textureLoader = new THREE.TextureLoader();
 const sharedAssets = {}; // shared textures / materials
@@ -87,24 +117,13 @@ let emptyPotInstances = null;
 const emptyPotOccupied = [];
 
 // Forest + atmosphere
-const treeMaterials = [];    // tree/foliage materials with onBeforeCompile-injected wind
-const shaftMeshes = [];      // additive light-shaft cones below each lamp (night only)
-let sunShafts = null;        // volumetric sun beams through the roof glass (day only)
+const shaftMeshes = [];      // kept for updateLamps compatibility
 const sunDir = new THREE.Vector3(0, 1, 0); // unit vector from origin toward the sun
 let currentDayness = 1;      // 1 = full day, 0 = full night (set by updateSunAndLighting)
-const eyePairs = [];         // glowing-red eye pair state machines
-
-// Particles & weather (built in buildParticles / buildForestAtmosphere)
-let dripSystem = null;       // falling water drops inside the greenhouse
-const ripplePool = [];       // expanding rings where drips land
-let dustSystem = null;       // floating dust motes / pollen
-let fireflySystem = null;    // night fireflies out in the forest
-const mistSprites = [];      // drifting ground-fog sprites outside
 const GREENHOUSE_BOUNDS = { xMin: -8, xMax: 8, zMin: -45, zMax: 5 };
 const _WHITE = new THREE.Color(0xffffff); // scratch constant for colour lerps
 // Roof plane geometry, filled in by buildGreenhouse() from the same locals it
-// uses to place the panes. buildSunShafts() needs it to work out where a sunbeam
-// enters the glass, and reading it from here keeps the two from drifting apart.
+// uses to place the panes. realism-atmosphere.js reads it to trace sunbeams.
 const roofShape = { wallTopY: 0, ridgeY: 0, halfWidth: 0, zMin: 0, zMax: 0 };
 
 // FPS / stats overlay (toggled with F)
@@ -357,12 +376,14 @@ function setupScene() {
 }
 
 function setupCamera() {
-    camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.05, 2000);
+    camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.05, 260);
     camera.position.y = 1.6;
 }
 
 function setupRenderer() {
-    renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // Offscreen EffectComposer (N8AO + FXAA) owns rendering & antialiasing;
+    // disabling backbuffer MSAA avoids allocating an unused swap-chain multisample buffer.
+    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     renderer.setPixelRatio(quality.pixelRatio);
     renderer.info.autoReset = false;
     frameProfiler = new FrameProfiler(renderer);
@@ -703,10 +724,14 @@ function setupDebugHooks() {
         },
         async prepare() {
             const assets = await this.texturesReady();
+            if (typeof syncPlantedMaterials === 'function' && syncPlantedMaterials()) {
+                plantBatchesDirty = true;
+            }
             if (plantBatchesDirty) { plantBatches.rebuild(objects); plantBatchesDirty = false; }
+            firstRenderReady = true;
             if (renderer.compileAsync) await renderer.compileAsync(scene, camera);
             const warmup = await warmRenderer(renderer, scene, () => {
-                invalidateShadows();
+                invalidateShadows(false);
                 composer.render();
             });
             if (warmup.status !== 'complete') throw new Error(`GPU preparation ${warmup.status}`);
@@ -731,9 +756,10 @@ function setupDebugHooks() {
             }
             attentionRanked = [];
             attentionSweep = 0;
+            if (typeof intersectablesDirty !== 'undefined') intersectablesDirty = true;
             plantBatches.rebuild(objects);
             plantBatchesDirty = false;
-            invalidateShadows();
+            invalidateShadows(true);
             return { count: todos.length, mix, persistence: 'memory only', batches: plantBatches.stats() };
         },
         // Pass an ISO string / Date / ms to freeze the astro clock there, or null
@@ -745,6 +771,29 @@ function setupDebugHooks() {
             lastSunUpdate = performance.now();
             lampState.level = lampState.on ? 1 : 0;
             updateLamps(performance.now(), 0);
+            if (typeof greenhouseAtmosphere !== 'undefined' && greenhouseAtmosphere) {
+                greenhouseAtmosphere.update({
+                    time: performance.now() * 0.001,
+                    dt: 0,
+                    dayness: currentDayness,
+                    nightness: 1 - currentDayness,
+                    twilight: skyState.twilight,
+                    sunDir,
+                    lampLevel: lampState.level,
+                    lampFlicker: lampState.flicker,
+                    fogColor: scene?.fog?.color,
+                    rainIntensity: typeof greenhouseWeather !== 'undefined' && greenhouseWeather ? greenhouseWeather.getRainIntensity() : 0
+                });
+            }
+            if (typeof greenhouseWeather !== 'undefined' && greenhouseWeather) {
+                greenhouseWeather.update({
+                    time: performance.now() * 0.001,
+                    dt: 0,
+                    dayness: currentDayness,
+                    nightness: 1 - currentDayness,
+                    twilight: skyState.twilight
+                });
+            }
             return this.state();
         },
         // Warm the lamps from cold, to watch the filament ramp.
@@ -930,6 +979,15 @@ function setupDebugHooks() {
         // and volumes directly. init() must still come from a real gesture.
         get audio() { return greenhouseAudio; },
         get lights() { return { sunLight, moonLight, skyFill, warmFill, bulbLights }; },
+        get weather() { return typeof greenhouseWeather !== 'undefined' ? greenhouseWeather : null; },
+        get atmosphere() { return typeof greenhouseAtmosphere !== 'undefined' ? greenhouseAtmosphere : null; },
+        get floorProps() { return typeof floorProps !== 'undefined' ? floorProps : null; },
+        setRainIntensity(v) {
+            if (typeof greenhouseWeather === 'undefined' || !greenhouseWeather) return null;
+            const applied = greenhouseWeather.setRainIntensity(v);
+            if (typeof greenhouseAudio !== 'undefined' && greenhouseAudio) greenhouseAudio.setRainIntensity(applied);
+            return applied;
+        },
         state() {
             return {
                 sunAltDeg: +skyState.altDeg.toFixed(2),
@@ -953,8 +1011,7 @@ function setupDebugHooks() {
 }
 
 function setupPostProcessing() {
-    // Contact occlusion, one display conversion, and stable edge antialiasing. EffectComposer.addPass() calls setSize() itself, so the
-    // passes pick up the pixel ratio set here.
+    // Contact occlusion, one display conversion, and fast single-pass FXAA.
     composer = new EffectComposer(renderer);
     composer.setPixelRatio(quality.pixelRatio);
     composer.setSize(window.innerWidth, window.innerHeight);
@@ -963,36 +1020,34 @@ function setupPostProcessing() {
     // result by the occlusion it derives from that buffer's depth, so it takes
     // the place of RenderPass instead of following one.
     aoPass = new N8AOPass(scene, camera, window.innerWidth, window.innerHeight);
-    // Radius is in world units, and this is an interior: what we want is contact
-    // shadow where a pot meets a bench, under table tops, in the corners of the
-    // wooden bases — not a metre-scale wash.
     aoPass.configuration.aoRadius = 0.28;
     aoPass.configuration.halfRes = true;
     aoPass.configuration.distanceFalloff = 0.8;
     aoPass.configuration.intensity = 1.35;
-    aoPass.configuration.aoSamples = 8;
-    aoPass.configuration.denoiseSamples = 4;
-    aoPass.configuration.denoiseRadius = 6;
-    // Occlusion tinted toward damp green-black rather than neutral grey — it
-    // reads as shade under leaves instead of dirt on the lens.
+    aoPass.configuration.aoSamples = 6;
+    aoPass.configuration.denoiseSamples = 3;
+    aoPass.configuration.denoiseRadius = 5;
     aoPass.configuration.color = new THREE.Color(0x0b1712);
-    // OutputPass at the end of the chain owns tone mapping and the sRGB
-    // conversion; N8AO must hand its result on in linear space or the bloom
-    // threshold and the tone curve both get applied to already-encoded colour.
     aoPass.configuration.gammaCorrection = false;
-    // Solid foliage and restrained humidity avoid the old dense transparent
-    // layers. No extra scene renders are needed to mask their AO contribution.
     aoPass.autoDetectTransparency = false;
     aoPass.configuration.transparencyAware = false;
     composer.addPass(aoPass);
 
     composer.addPass(new OutputPass());
-    // The AO beauty target is not the canvas MSAA target. Reconstruct edge
-    // coverage after tone mapping so thin glazing bars stay stable in motion.
-    composer.addPass(new SMAAPass(window.innerWidth * quality.pixelRatio, window.innerHeight * quality.pixelRatio));
+    // Single-pass FXAA after tone mapping replaces 3-pass SMAA (~4.4 ms GPU saved
+    // per frame and fewer cold pipeline compiles) while keeping glazing bars crisp.
+    fxaaPass = new ShaderPass(FXAAShader);
+    const pr = renderer.getPixelRatio();
+    fxaaPass.material.uniforms.resolution.value.set(1 / (window.innerWidth * pr), 1 / (window.innerHeight * pr));
+    composer.addPass(fxaaPass);
 }
 
 function init() {
+    // Kick off all surface & botanical WebP fetches and off-thread decodes immediately
+    // so network transfer and decode overlap synchronous scene/geometry construction.
+    void preloadAllSurfaceAssets();
+    void preloadBotanicalAssets();
+
     // 1. Scene
     setupScene();
 
@@ -1005,6 +1060,13 @@ function init() {
     // 4. Lighting
     setupLighting();
 
+    // Start HDR download immediately so network transfer & browser decode overlap
+    // the synchronous procedural builds below instead of waiting 1.3+ seconds.
+    woodlandReady = loadWoodlandEnvironment();
+    void woodlandReady.then(result => {
+        if (result.failed.length && !woodlandEnvRT) updateSunAndLighting();
+    });
+
     // 5. Controls
     setupControls();
 
@@ -1014,15 +1076,40 @@ function init() {
     // 6b. Sound settings on the pause card
     setupAudioControls();
 
+    // 7. Weather system (created before glazing so roof/wall glass shares live uniforms)
+    greenhouseWeather = createGreenhouseWeather(scene, {
+        bounds: GREENHOUSE_BOUNDS,
+        roofShape: { wallTopY: 6, ridgeY: 11, halfWidth: 8, zMin: -45, zMax: 5 },
+        getGroundHeight: getWoodlandGroundHeight,
+        prefersReducedMotion
+    });
+
     // 8. Build Greenhouse Environment
     buildGreenhouse();
 
+    // 8b. Volumetric atmosphere (sunbeams, sunlit/lamp motes, woodland mist, lantern halos)
+    greenhouseAtmosphere = createGreenhouseAtmosphere(scene, {
+        roofShape,
+        lampSlots,
+        flickerLampIndex: sharedAssets._lampFlickerIndex,
+        prefersReducedMotion,
+        getGroundHeight: getWoodlandGroundHeight
+    });
+
     // Every visible plant has a modeled silhouette, including the exterior trees.
     botanicalEnvironment = createBotanicalEnvironment(scene);
-    woodlandReady = loadWoodlandEnvironment();
     buildClutter();
-    // Water is represented by the glass surface; additive point sprites read
-    // as glowing dust at ordinary viewing distance.
+
+    // 8c. Subtle interactive floor props (weathered watering cans & broken pots/shards)
+    floorProps = createInteractiveFloorProps(scene, {
+        renderer,
+        potMaterial: getPotMaterial(),
+        soilMaterial: getSoilMaterial(),
+        metalMaterial: getGlazingFrameMaterial(),
+        bounds: { minX: -7.75, maxX: 7.75, minZ: -44.75, maxZ: 4.75 },
+        onImpact: (kind, speed, pan) => greenhouseAudio.playPropImpact(kind, speed, pan),
+        onSettled: () => invalidateShadows(false)
+    });
 
     // 8e. Stars + moon, so the roof isn't a black void after dark
     buildNightSky();
@@ -1041,13 +1128,39 @@ function init() {
     // walking into a dark greenhouse and waiting four seconds is not the effect.
     lampState.level = lampState.on ? 1 : 0;
     updateLamps(performance.now(), 0);
+    greenhouseAtmosphere.update({
+        time: 0,
+        dt: 0,
+        dayness: currentDayness,
+        nightness: 1 - currentDayness,
+        twilight: skyState.twilight,
+        sunDir,
+        lampLevel: lampState.level,
+        lampFlicker: lampState.flicker,
+        fogColor: scene.fog?.color,
+        rainIntensity: greenhouseWeather.getRainIntensity()
+    });
+    greenhouseWeather.update({
+        time: 0,
+        dt: 0,
+        dayness: currentDayness,
+        nightness: 1 - currentDayness,
+        twilight: skyState.twilight
+    });
 
-    // 10. Load Saved Data
+    // 10. Load Saved Data + GPU-sway plant batch controller
+    plantShaderController = createPlantShaderController({ prefersReducedMotion });
     loadTodosFromLocal();
-    plantBatches = new PlantBatches(scene);
-    // Async surface factories acquire map identities after loading. Rebuild the
-    // bounded source batches once so the active save receives those materials too.
-    void texturesReady().then(() => { plantBatchesDirty = true; invalidateShadows(); });
+    plantBatches = new PlantBatches(scene, {
+        onBatchMaterial: plantShaderController.patchBatchMaterial
+    });
+    // Async surface factories acquire map identities after loading. Sync cloned
+    // pot/soil materials and rebuild source batches once so the active save receives them.
+    void texturesReady().then(() => {
+        syncPlantedMaterials();
+        plantBatchesDirty = true;
+        invalidateShadows(false);
+    });
     plantBatches.rebuild(objects);
     plantBatchesDirty = false;
 
@@ -1073,29 +1186,37 @@ function init() {
         instructions.setAttribute('aria-busy', 'true');
         void window.greenhouseDebug.prepare().then(result => {
             renderingReady = true;
+            firstRenderReady = true;
             instructions.removeAttribute('aria-busy');
             if (result.failed.length) loading.textContent = 'Some surface maps could not load. You can enter with fallback materials.';
             else loading.remove();
         }).catch(error => {
             renderingReady = true;
+            firstRenderReady = true;
             instructions.removeAttribute('aria-busy');
             loading.textContent = 'Graphics preparation was interrupted. You can enter and try the scene.';
             console.warn('Greenhouse preparation:', error.message);
         });
+    } else {
+        // Defer first live render in benchmark mode until real textures finish loading
+        // (or prepare() runs) so throwaway pre-texture fallback shaders are never compiled.
+        void window.greenhouseDebug.texturesReady().then(() => { firstRenderReady = true; });
     }
 }
 
 function loadWoodlandEnvironment() {
-    const url = new URL('./assets/environment/forest_slope_2k.hdr', import.meta.url).href;
+    const url = new URL('./assets/environment/forest_slope_512.hdr', import.meta.url).href;
+    loadWoodlandEnvironment.failed = false;
     return new Promise(resolve => {
         let settled = false;
         const failed = reason => {
             if (settled) return;
             settled = true;
+            loadWoodlandEnvironment.failed = true;
             clearTimeout(timer);
             resolve({ loaded: [], failed: [{ url, reason }] });
         };
-        // The 2K source supplies indirect light only; no photograph is drawn behind the forest.
+        // The 512x256 RGBE source supplies indirect IBL only; no photograph is drawn behind the forest.
         const timer = setTimeout(() => failed('Woodland HDR exceeded 120 seconds; using analytic sky.'), 120000);
         new RGBELoader().load(url, texture => {
             if (settled) { texture.dispose(); return; }
@@ -1113,416 +1234,18 @@ function loadWoodlandEnvironment() {
 
 // --- PBR Texture / Material Helpers ---
 
-// Convert a heightmap canvas (grayscale brightness = height) into a normal map texture.
-// Runs once per texture at startup.
-function makeNormalMapFromCanvas(srcCanvas, scale = 1.0) {
-    const w = srcCanvas.width, h = srcCanvas.height;
-    const src = srcCanvas.getContext('2d').getImageData(0, 0, w, h).data;
-    const out = new Uint8ClampedArray(w * h * 4);
-    const heightAt = (x, y) => {
-        const xi = ((x % w) + w) % w;
-        const yi = ((y % h) + h) % h;
-        const i = (yi * w + xi) * 4;
-        return (src[i] + src[i + 1] + src[i + 2]) / (3 * 255);
-    };
-    for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-            const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) * scale;
-            const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) * scale;
-            const nx = -dx, ny = -dy, nz = 1.0;
-            const inv = 1 / Math.hypot(nx, ny, nz);
-            const i = (y * w + x) * 4;
-            out[i + 0] = (nx * inv * 0.5 + 0.5) * 255;
-            out[i + 1] = (ny * inv * 0.5 + 0.5) * 255;
-            out[i + 2] = (nz * inv * 0.5 + 0.5) * 255;
-            out[i + 3] = 255;
-        }
-    }
-    const normCanvas = document.createElement('canvas');
-    normCanvas.width = w;
-    normCanvas.height = h;
-    normCanvas.getContext('2d').putImageData(new ImageData(out, w, h), 0, 0);
-    const tex = new THREE.CanvasTexture(normCanvas);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    return tex;
-}
-
-function configureRepeat(tex, repeat, srgb) {
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeat[0], repeat[1]);
-    tex.anisotropy = 8;
-    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-}
-
-// Tileable fractal value noise — returns a Float32Array of [0,1] values, size×size.
-// Used to give organic large-scale variation to procedural textures (wet patches,
-// leaf litter, bark, moss) instead of pure uniform speckle.
-function makeFbmField(size, octaves = 4, baseFreq = 4) {
-    const field = new Float32Array(size * size);
-    let amp = 1, freq = baseFreq, totalAmp = 0;
-    for (let o = 0; o < octaves; o++) {
-        const grid = [];
-        for (let i = 0; i < (freq + 1) * (freq + 1); i++) grid.push(Math.random());
-        const gAt = (gx, gy) => grid[(gy % freq) * (freq + 1) + (gx % freq)];
-        for (let y = 0; y < size; y++) {
-            const fy = (y / size) * freq;
-            const gy = Math.floor(fy);
-            const ty = fy - gy;
-            const sy = ty * ty * (3 - 2 * ty);
-            for (let x = 0; x < size; x++) {
-                const fx = (x / size) * freq;
-                const gx = Math.floor(fx);
-                const tx = fx - gx;
-                const sx = tx * tx * (3 - 2 * tx);
-                const v00 = gAt(gx, gy), v10 = gAt(gx + 1, gy);
-                const v01 = gAt(gx, gy + 1), v11 = gAt(gx + 1, gy + 1);
-                const v = (v00 * (1 - sx) + v10 * sx) * (1 - sy)
-                        + (v01 * (1 - sx) + v11 * sx) * sy;
-                field[y * size + x] += v * amp;
-            }
-        }
-        totalAmp += amp;
-        amp *= 0.5;
-        freq *= 2;
-    }
-    for (let i = 0; i < field.length; i++) field[i] /= totalAmp;
-    return field;
-}
-
-// Procedural weathered plank wood — replaces the pristine CDN hardwood, which
-// read as a showroom floor. Four planks per tile with individual tone/grey
-// wash, fBm-warped grain streaks, knots with rings, dark plank gaps, and
-// matching bump + roughness maps. Generated once; cloned per material so each
-// surface can carry its own UV repeat.
-function getWoodTextureSet() {
-    if (sharedAssets.woodSet) return sharedAssets.woodSet;
-    const SIZE = 512;
-    const PLANK = SIZE / 4;
-    const warp = makeFbmField(SIZE, 4, 4);
-    const fine = makeFbmField(SIZE, 5, 22);
-
-    // Per-plank character: tone variation + how far it has greyed with age. The
-    // spreads here are narrower than they were — planks in one bench came off
-    // the same stack, and a wide per-plank tone spread read as a deliberate
-    // stripe pattern rather than as timber.
-    const planks = [];
-    for (let p = 0; p < 4; p++) {
-        planks.push({
-            tone: 0.9 + Math.random() * 0.16,
-            grey: 0.2 + Math.random() * 0.25,
-            phase: Math.random() * Math.PI * 2,
-            freq: 0.26 + Math.random() * 0.18
-        });
-    }
-    // Where hands, pots and sleeves have rubbed the boards. A worn patch is
-    // *lighter* (the grey weathered layer is gone) and *smoother* (the raised
-    // grain is polished flat), which is what makes it catch a lamp. Thresholded
-    // high on purpose: wear is a few patches along the front edge of a bench, and
-    // at 50 % coverage the whole top goes smooth enough to mirror the sky.
-    // baseFreq must be an INTEGER. makeFbmField indexes its lattice with
-    // `gy % freq`, so a fractional frequency produces fractional indices, every
-    // lookup is undefined, and the whole field comes back NaN — which then lands
-    // in a Uint8ClampedArray as 0. The failure is silent and spectacular: a black
-    // albedo and a roughness map of zero, i.e. mirror-finish benches reflecting
-    // the sky as flat blue sheets.
-    const wearField = makeFbmField(SIZE, 3, 3);
-
-    const colorCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    const roughCanvas = document.createElement('canvas');
-    [colorCanvas, bumpCanvas, roughCanvas].forEach(c => { c.width = c.height = SIZE; });
-    const cctx = colorCanvas.getContext('2d');
-    const bctx = bumpCanvas.getContext('2d');
-    const rctx = roughCanvas.getContext('2d');
-    const cimg = cctx.createImageData(SIZE, SIZE);
-    const bimg = bctx.createImageData(SIZE, SIZE);
-    const rimg = rctx.createImageData(SIZE, SIZE);
-
-    for (let y = 0; y < SIZE; y++) {
-        for (let x = 0; x < SIZE; x++) {
-            const i = y * SIZE + x;
-            const plank = planks[Math.floor(x / PLANK) % 4];
-            const gx = x % PLANK;
-            const isGap = gx < 2 || gx > PLANK - 2;
-            // Grain: streaks running along the plank, warped by low-freq noise.
-            // Half the contrast it had. Old oak seen across a room is a tone with
-            // a texture in it, not a set of stripes; at the previous amplitude the
-            // benches read as painted-on woodgrain wallpaper.
-            const s = 0.5 + 0.5 * Math.sin((x + warp[i] * 46) * plank.freq + plank.phase);
-            // Worn patches: only the upper half of each board wears, since that
-            // is the face people and pots actually touch.
-            const wear = Math.max(0, wearField[i] - 0.64) * 2.6;
-            const lum = (0.62 + 0.11 * fine[i] + 0.1 * s + 0.1 * wear)
-                      * plank.tone * (isGap ? 0.4 : 1);
-            // Base oak browns desaturated toward weathered grey per plank, and
-            // back *toward* the raw brown wherever it has been rubbed.
-            const r0 = 128, g0 = 101, b0 = 74;
-            const grey = (r0 + g0 + b0) / 3;
-            const k = plank.grey * (1 - wear * 0.8);
-            const px = i * 4;
-            cimg.data[px + 0] = (r0 * (1 - k) + grey * k) * lum;
-            cimg.data[px + 1] = (g0 * (1 - k) + grey * k) * lum;
-            cimg.data[px + 2] = (b0 * (1 - k) + grey * k) * lum;
-            cimg.data[px + 3] = 255;
-            const b = isGap ? 40 : 110 + fine[i] * 60 + s * 34 - wear * 45;
-            bimg.data[px + 0] = bimg.data[px + 1] = bimg.data[px + 2] = b;
-            bimg.data[px + 3] = 255;
-            // Rough weathered timber, polished down where it is worn. The dip is
-            // small — 0.83 to 0.65 after the material's own multiplier — because a
-            // bench top is oiled timber, and anything that reaches 0.45 stops
-            // being wood and starts mirroring the sky in a flat blue sheet.
-            const rough = 212 + fine[i] * 30 - s * 14 - wear * 34;
-            rimg.data[px + 0] = rimg.data[px + 1] = rimg.data[px + 2] = rough;
-            rimg.data[px + 3] = 255;
-        }
-    }
-    cctx.putImageData(cimg, 0, 0);
-    bctx.putImageData(bimg, 0, 0);
-    rctx.putImageData(rimg, 0, 0);
-
-    // Knots: dark core with growth rings, echoed into the bump map
-    for (let k = 0; k < 6; k++) {
-        const kx = Math.random() * SIZE;
-        const ky = Math.random() * SIZE;
-        for (let ring = 5; ring >= 0; ring--) {
-            const rr = 3 + ring * (2.5 + Math.random() * 2);
-            cctx.strokeStyle = `rgba(38, 26, 16, ${0.5 - ring * 0.07})`;
-            cctx.lineWidth = 1.6;
-            cctx.beginPath();
-            cctx.ellipse(kx, ky, rr, rr * 0.75, 0.3, 0, Math.PI * 2);
-            cctx.stroke();
-            bctx.strokeStyle = `rgba(60, 60, 60, ${0.5 - ring * 0.07})`;
-            bctx.lineWidth = 1.6;
-            bctx.beginPath();
-            bctx.ellipse(kx, ky, rr, rr * 0.75, 0.3, 0, Math.PI * 2);
-            bctx.stroke();
-        }
-        cctx.fillStyle = 'rgba(30, 20, 12, 0.85)';
-        cctx.beginPath();
-        cctx.ellipse(kx, ky, 2.6, 2, 0.3, 0, Math.PI * 2);
-        cctx.fill();
-    }
-    // Old water marks and grime soaked into the boards
-    for (let w = 0; w < 14; w++) {
-        cctx.fillStyle = `rgba(28, 20, 12, ${0.05 + Math.random() * 0.1})`;
-        cctx.beginPath();
-        cctx.ellipse(
-            Math.random() * SIZE, Math.random() * SIZE,
-            12 + Math.random() * 50, 8 + Math.random() * 28,
-            Math.random() * Math.PI, 0, Math.PI * 2
-        );
-        cctx.fill();
-    }
-    // Scuffs and gouges — decades of trowels, pot rims and dragged crates. Short
-    // strokes across the grain, because that is the direction a tool travels.
-    for (let s = 0; s < 34; s++) {
-        const sx = Math.random() * SIZE, sy = Math.random() * SIZE;
-        const len = 6 + Math.random() * 26;
-        const dark = Math.random() < 0.6;
-        cctx.strokeStyle = dark
-            ? `rgba(48, 34, 21, ${0.18 + Math.random() * 0.24})`
-            : `rgba(196, 168, 132, ${0.12 + Math.random() * 0.18})`;
-        cctx.lineWidth = 0.6 + Math.random() * 1.6;
-        cctx.beginPath();
-        cctx.moveTo(sx, sy);
-        cctx.lineTo(sx + (Math.random() - 0.5) * 6, sy + len);
-        cctx.stroke();
-        // Same mark in the bump channel, so it reads as cut into the board.
-        bctx.strokeStyle = `rgba(${dark ? 52 : 190}, 128, 128, 0.5)`;
-        bctx.lineWidth = 0.8 + Math.random() * 1.6;
-        bctx.beginPath();
-        bctx.moveTo(sx, sy);
-        bctx.lineTo(sx + (Math.random() - 0.5) * 6, sy + len);
-        bctx.stroke();
-    }
-
-    sharedAssets.woodSet = {
-        color: new THREE.CanvasTexture(colorCanvas),
-        bump: new THREE.CanvasTexture(bumpCanvas),
-        rough: new THREE.CanvasTexture(roughCanvas)
-    };
-    return sharedAssets.woodSet;
-}
-
 function makeWoodMaterial({ repeat = [1, 1] } = {}) {
     return createScannedWoodMaterial(renderer, repeat);
 }
 
-// Real refracting glass: MeshPhysicalMaterial with transmission, so what you see
-// through a pane is the scene behind it sampled from the renderer's transmission
-// buffer, blurred by the pane's own roughness and bent by its IOR. That gives the
-// three things an unlit tinted plane can never fake — grazing-angle Fresnel
-// brightening, a specular sun glint, and slightly soft, displaced silhouettes
-// behind the dirty spots.
-//
-// Three canvases are painted from one pass of procedural grime (condensation
-// runs, algae film, mineral spots) so the same marks drive all three channels:
-//   • color     — the tint, which also tints the transmitted light
-//   • roughness — smeared film scatters, clean glass stays mirror-smooth
-//   • height    — a gentle normal map, i.e. the waviness of old rolled glass
-//
-// depthWrite stays off. The panes are drawn after the opaque scene, and leaving
-// depth alone keeps the panes out of the depth buffer the screen-space AO pass
-// samples. (With transparency-aware AO on — see setupPostProcessing — the panes'
-// alpha also masks AO off everything *behind* them, which is what keeps the
-// forest's occlusion from stamping itself onto glass and haze cones alike.)
-function makeGlassMaterial({ base, streaks, algae, spots, tint, roughness, transmission, thickness, envMapIntensity }) {
-    const SIZE = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    // Roughness channel: black = polished glass, white = fully diffuse film.
-    const roughCanvas = document.createElement('canvas');
-    roughCanvas.width = roughCanvas.height = SIZE;
-    const rctx = roughCanvas.getContext('2d');
-    // Height channel for the normal map: mid grey is flat.
-    const heightCanvas = document.createElement('canvas');
-    heightCanvas.width = heightCanvas.height = SIZE;
-    const hctx = heightCanvas.getContext('2d');
-
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, SIZE, SIZE);
-    rctx.fillStyle = '#000000';
-    rctx.fillRect(0, 0, SIZE, SIZE);
-    hctx.fillStyle = '#808080';
-    hctx.fillRect(0, 0, SIZE, SIZE);
-
-    // Broad, very low-frequency waves — the ripple of hand-drawn glass. Drawn
-    // into the height channel only, so it distorts what you see through the pane
-    // without dirtying it.
-    for (let i = 0; i < 10; i++) {
-        const wy = Math.random() * SIZE;
-        const grad = hctx.createLinearGradient(0, wy - 26, 0, wy + 26);
-        grad.addColorStop(0, 'rgba(128,128,128,0)');
-        grad.addColorStop(0.5, `rgba(${Math.random() < 0.5 ? 168 : 88},128,128,0.5)`);
-        grad.addColorStop(1, 'rgba(128,128,128,0)');
-        hctx.fillStyle = grad;
-        hctx.fillRect(0, wy - 26, SIZE, 52);
-    }
-
-    // Vertical condensation streaks running down the pane
-    for (let i = 0; i < streaks; i++) {
-        const x = Math.random() * SIZE;
-        const top = Math.random() * SIZE * 0.5;
-        const len = 30 + Math.random() * (SIZE - top);
-        const light = Math.random() < 0.5;
-        const width = 0.6 + Math.random() * 2.2;
-        const cx = x + (Math.random() - 0.5) * 5;
-        const ex = x + (Math.random() - 0.5) * 7;
-        const stroke = (context, style, w) => {
-            context.strokeStyle = style;
-            context.lineWidth = w;
-            context.beginPath();
-            context.moveTo(x, top);
-            context.quadraticCurveTo(cx, top + len * 0.5, ex, top + len);
-            context.stroke();
-        };
-        stroke(ctx, light
-            ? `rgba(230,245,235,${0.10 + Math.random() * 0.20})`
-            : `rgba(90,120,95,${0.08 + Math.random() * 0.18})`, width);
-        // A wet run is smoother than the film around it; a dried one is rougher.
-        stroke(rctx, light
-            ? `rgba(0,0,0,${0.25 + Math.random() * 0.3})`
-            : `rgba(255,255,255,${0.20 + Math.random() * 0.35})`, width);
-        stroke(hctx, `rgba(${light ? 150 : 105},128,128,0.35)`, width * 1.4);
-    }
-
-    // Algae film creeping up from the bottom edge — opaque and matte down there
-    const algaeGrad = ctx.createLinearGradient(0, SIZE, 0, SIZE * 0.55);
-    algaeGrad.addColorStop(0, `rgba(70,110,70,${algae})`);
-    algaeGrad.addColorStop(1, 'rgba(70,110,70,0)');
-    ctx.fillStyle = algaeGrad;
-    ctx.fillRect(0, 0, SIZE, SIZE);
-    const algaeRough = rctx.createLinearGradient(0, SIZE, 0, SIZE * 0.55);
-    algaeRough.addColorStop(0, `rgba(255,255,255,${Math.min(1, algae * 1.6)})`);
-    algaeRough.addColorStop(1, 'rgba(255,255,255,0)');
-    rctx.fillStyle = algaeRough;
-    rctx.fillRect(0, 0, SIZE, SIZE);
-
-    // Mineral spots / old splashes — hard little rough specks that catch light
-    for (let i = 0; i < spots; i++) {
-        const sx = Math.random() * SIZE;
-        const sy = Math.random() * SIZE;
-        const sr = 0.5 + Math.random() * 2.2;
-        ctx.fillStyle = `rgba(225,235,220,${0.06 + Math.random() * 0.16})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        ctx.fill();
-        rctx.fillStyle = `rgba(255,255,255,${0.3 + Math.random() * 0.5})`;
-        rctx.beginPath();
-        rctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        rctx.fill();
-        hctx.fillStyle = `rgba(${150 + Math.random() * 40 | 0},128,128,0.5)`;
-        hctx.beginPath();
-        hctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        hctx.fill();
-    }
-
-    const grimeTex = new THREE.CanvasTexture(canvas);
-    configureRepeat(grimeTex, [3, 1], true);
-    const roughTex = new THREE.CanvasTexture(roughCanvas);
-    configureRepeat(roughTex, [3, 1], false);
-    const normalTex = makeNormalMapFromCanvas(heightCanvas, 2.2);
-    configureRepeat(normalTex, [3, 1], false);
-
-    const mat = new THREE.MeshPhysicalMaterial({
-        color: tint,
-        map: grimeTex,
-        roughness,
-        roughnessMap: roughTex,
-        normalMap: normalTex,
-        normalScale: new THREE.Vector2(0.35, 0.35),
-        metalness: 0,
-        transmission,
-        thickness,
-        ior: 1.52,                 // soda-lime glass
-        specularIntensity: 1,
-        // Non-zero from the outset on purpose. three compiles USE_CLEARCOAT only
-        // when this is > 0, so starting at 0 and raising it after dark would
-        // recompile every glass program mid-dusk; starting low and animating the
-        // value keeps one program for the whole day. See updateSunAndLighting.
-        clearcoat: 0.08,
-        clearcoatRoughness: 0.22,
-        // The only IBL in this scene is the outdoor sky. Smooth glass viewed at a
-        // grazing angle is nearly a mirror, so at full strength the side walls
-        // mirrored the sky into a flat milky sheet and the forest behind them
-        // vanished. The reflection is kept, just turned down to the level the
-        // missing interior half of the environment would have justified.
-        envMapIntensity,
-        // transparent+opacity here is only about how a pane composites over the
-        // pane behind it; transmission is what makes it see-through.
-        transparent: true,
-        opacity: 1,
-        side: THREE.FrontSide,     // every pane is a closed box or extrusion
-        depthWrite: false,
-        fog: true
-    });
-    mat.userData.dayTint = new THREE.Color(tint);
-    mat.userData.dayTransmission = transmission;
-    // Slightly clearer after dark so the tree line survives a dim transmission
-    // buffer, and smoother so the lamp row reflects as distinct bulbs rather than
-    // a diffuse smear. Roof glass is the rougher of the two by design, so both
-    // are derived from its own daytime value rather than pinned to a constant.
-    mat.userData.nightTransmission = Math.min(1, transmission + 0.05);
-    mat.userData.dayRoughness = roughness;
-    mat.userData.nightRoughness = roughness * 0.45;
-    return mat;
-}
-
-// Vertical wall glazing — the clearer glass. Low-angle light comes in through
-// the sides of a greenhouse, and at night you can see out into the woods.
+// Vertical wall glazing — thin Fresnel glazing with shared live rain/condensation uniforms.
 function getWallGlassMaterial() {
-    return sharedAssets.wallGlass ||= createThinGlazing(false);
+    return sharedAssets.wallGlass ||= createThinGlazing(false, greenhouseWeather?.uniforms ?? null);
 }
 
-// Roof glazing — more translucent and greener, like old diffusing
-// horticultural glass: it scatters the overhead sun rather than passing a
-// clear view, and collects a heavier film of algae and mineral haze. The
-// higher roughness is what does the scattering: transmission samples the
-// backdrop from a blurrier mip the rougher the surface gets.
+// Roof glazing — weathered diffusing horticultural glass with roof-slope rivulets.
 function getRoofGlassMaterial() {
-    return sharedAssets.roofGlass ||= createThinGlazing(true);
+    return sharedAssets.roofGlass ||= createThinGlazing(true, greenhouseWeather?.uniforms ?? null);
 }
 
 // Scanned corrosion and real metallic coverage on the glazing bars.
@@ -1545,7 +1268,7 @@ function makeBulbMaterial() {
 
 function getMetalFrameMaterial() {
     if (sharedAssets.frame) return sharedAssets.frame;
-    sharedAssets.frame = new THREE.MeshPhysicalMaterial({
+    sharedAssets.frame = new THREE.MeshStandardMaterial({
         color: 0x2c3a30,
         metalness: 0.85,
         roughness: 0.45,
@@ -1556,7 +1279,7 @@ function getMetalFrameMaterial() {
 
 function getDoorHandleMaterial() {
     if (sharedAssets.handle) return sharedAssets.handle;
-    sharedAssets.handle = new THREE.MeshPhysicalMaterial({
+    sharedAssets.handle = new THREE.MeshStandardMaterial({
         color: 0xc8b870,
         metalness: 0.95,
         roughness: 0.18,
@@ -1565,2131 +1288,76 @@ function getDoorHandleMaterial() {
     return sharedAssets.handle;
 }
 
-function getDirtFloorMaterial() {
-    if (sharedAssets.floor) return sharedAssets.floor;
-    const SIZE = 512;
-    // Large-scale dampness variation + fine grain detail
-    const wet = makeFbmField(SIZE, 4, 3);
-    const grain = makeFbmField(SIZE, 5, 12);
-
-    // Color — dark waterlogged soil; wet patches read darker and slightly colder
-    const colorCanvas = document.createElement('canvas');
-    colorCanvas.width = colorCanvas.height = SIZE;
-    const cctx = colorCanvas.getContext('2d');
-    const img = cctx.createImageData(SIZE, SIZE);
-    for (let i = 0; i < SIZE * SIZE; i++) {
-        const w = wet[i];          // 0 dry … 1 soaked
-        const g = grain[i];
-        const dryness = 1 - w;
-        img.data[i * 4 + 0] = 22 + dryness * 38 + g * 26;
-        img.data[i * 4 + 1] = 14 + dryness * 24 + g * 18;
-        img.data[i * 4 + 2] = 8 + dryness * 12 + g * 12;
-        img.data[i * 4 + 3] = 255;
-    }
-    cctx.putImageData(img, 0, 0);
-    // Grit pressed into the mud. Small and numerous, and only a little lighter
-    // than the soil around it.
-    //
-    // This tile covers 16.7 m of floor, so a radius here of 4 px is a 13 cm
-    // stone — and at the old lightness (up to 130 against a soil base of 22–86)
-    // a field of those read from eye height as pale discs scattered across the
-    // aisle, like dropped coins. Grit is what makes earth look like earth, but
-    // only at grit scale: many small, low-contrast, and a handful of larger
-    // stones for punctuation.
-    for (let i = 0; i < 1100; i++) {
-        const big = Math.random() < 0.06;
-        const shade = 44 + Math.random() * (big ? 34 : 26);
-        cctx.fillStyle = `rgba(${shade|0},${(shade-9)|0},${(shade-17)|0},${0.5 + Math.random() * 0.4})`;
-        cctx.beginPath();
-        cctx.arc(Math.random() * SIZE, Math.random() * SIZE,
-                 big ? 1.8 + Math.random() * 1.6 : 0.5 + Math.random() * 1.2, 0, Math.PI * 2);
-        cctx.fill();
-    }
-    // Scattered dead-leaf fragments trodden into the floor
-    for (let i = 0; i < 120; i++) {
-        const r = 66 + Math.random() * 34;
-        const g = 46 + Math.random() * 24;
-        cctx.fillStyle = `rgba(${r|0},${g|0},20,${0.3 + Math.random() * 0.35})`;
-        cctx.save();
-        cctx.translate(Math.random() * SIZE, Math.random() * SIZE);
-        cctx.rotate(Math.random() * Math.PI);
-        cctx.beginPath();
-        cctx.ellipse(0, 0, 2 + Math.random() * 4, 1 + Math.random() * 2, 0, 0, Math.PI * 2);
-        cctx.fill();
-        cctx.restore();
-    }
-    const colorTex = new THREE.CanvasTexture(colorCanvas);
-    configureRepeat(colorTex, [12, 12], true);
-
-    // Roughness — damp patches take a sheen, but only a sheen. This used to drop
-    // to 0.18, and since the moisture field is fBm the result was a field of
-    // smooth pale ellipses across the whole floor, each one mirroring the sky:
-    // from eye height they read as scattered sheets of paper, not damp earth. The
-    // actual standing water in this room is the puddle geometry, which is a
-    // separate mesh and still a proper mirror.
-    const roughCanvas = document.createElement('canvas');
-    roughCanvas.width = roughCanvas.height = SIZE;
-    const rctx = roughCanvas.getContext('2d');
-    const rimg = rctx.createImageData(SIZE, SIZE);
-    for (let i = 0; i < SIZE * SIZE; i++) {
-        const w = Math.pow(wet[i], 1.6);
-        const rough = 240 - w * 70 + grain[i] * 15;
-        rimg.data[i * 4 + 0] = rimg.data[i * 4 + 1] = rimg.data[i * 4 + 2] = rough;
-        rimg.data[i * 4 + 3] = 255;
-    }
-    rctx.putImageData(rimg, 0, 0);
-    const roughTex = new THREE.CanvasTexture(roughCanvas);
-    configureRepeat(roughTex, [12, 12], false);
-
-    // Height — mud lumps, footprint-ish depressions following the wet field
-    const heightCanvas = document.createElement('canvas');
-    heightCanvas.width = heightCanvas.height = SIZE;
-    const hctx = heightCanvas.getContext('2d');
-    const himg = hctx.createImageData(SIZE, SIZE);
-    for (let i = 0; i < SIZE * SIZE; i++) {
-        const v = 70 + grain[i] * 120 - wet[i] * 40;
-        himg.data[i * 4 + 0] = himg.data[i * 4 + 1] = himg.data[i * 4 + 2] = v;
-        himg.data[i * 4 + 3] = 255;
-    }
-    hctx.putImageData(himg, 0, 0);
-    const normalTex = makeNormalMapFromCanvas(heightCanvas, 6);
-    configureRepeat(normalTex, [12, 12], false);
-
-    sharedAssets.floor = new THREE.MeshPhysicalMaterial({
-        map: colorTex,
-        normalMap: normalTex,
-        normalScale: new THREE.Vector2(1.2, 1.2),
-        roughnessMap: roughTex,
-        roughness: 1.0,
-        metalness: 0,
-        envMapIntensity: 0.35
-    });
-    return sharedAssets.floor;
-}
-
 function getPotMaterial() {
-    if (!sharedAssets.pot) sharedAssets.pot = createScannedPotMaterial(renderer);
+    if (!sharedAssets.pot) {
+        sharedAssets.pot = createScannedPotMaterial(renderer);
+        sharedAssets.pot.vertexColors = true;
+        sharedAssets.pot.userData.plantRole = 'pot';
+    }
     return sharedAssets.pot;
 }
 
 function getSoilMaterial() {
-    if (!sharedAssets.soil) sharedAssets.soil = createScannedSoilMaterial(renderer);
+    if (!sharedAssets.soil) {
+        sharedAssets.soil = createScannedSoilMaterial(renderer);
+        sharedAssets.soil.vertexColors = true;
+        sharedAssets.soil.userData.plantRole = 'soil';
+    }
     return sharedAssets.soil;
 }
 
-function createLeafMaterial() {
-    const SIZE = 256;
-
-    // Real leaf silhouette: pointed tip, broad shoulders, slightly ragged margin.
-    // The same path drives both the color fill and the alpha cutout.
-    const margin = [];
-    const lobes = 80;
-    for (let i = 0; i <= lobes; i++) margin.push(1 + (Math.random() - 0.5) * 0.07);
-    function traceLeaf(ctx) {
-        ctx.beginPath();
-        for (let side = 0; side < 2; side++) {
-            for (let i = 0; i <= lobes; i++) {
-                const t = side === 0 ? i / lobes : 1 - i / lobes;
-                const y = 10 + t * (SIZE - 20);
-                const w = Math.pow(Math.sin(t * Math.PI), 0.8) * (SIZE / 2.5) * margin[i];
-                const x = SIZE / 2 + (side === 0 ? w : -w);
-                if (side === 0 && i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            }
-        }
-        ctx.closePath();
+function getFlatSoilMaterial() {
+    if (!sharedAssets.flatSoil) {
+        sharedAssets.flatSoil = createScannedSoilMaterial(renderer);
+        sharedAssets.flatSoil.vertexColors = false;
     }
+    return sharedAssets.flatSoil;
+}
 
-    const colorCanvas = document.createElement('canvas');
-    colorCanvas.width = colorCanvas.height = SIZE;
-    const cctx = colorCanvas.getContext('2d');
-    cctx.clearRect(0, 0, SIZE, SIZE);
-    const grad = cctx.createRadialGradient(SIZE / 2, SIZE * 0.58, 8, SIZE / 2, SIZE / 2, SIZE / 1.7);
-    grad.addColorStop(0, '#5fa858');
-    grad.addColorStop(0.55, '#3c7e40');
-    grad.addColorStop(1, '#1e4a26');
-    cctx.fillStyle = grad;
-    traceLeaf(cctx);
-    cctx.fill();
-    // Chlorophyll mottling — irregular lighter/darker patches
-    cctx.save();
-    traceLeaf(cctx);
-    cctx.clip();
-    for (let i = 0; i < 120; i++) {
-        const light = Math.random() < 0.5;
-        cctx.fillStyle = light
-            ? `rgba(125, 185, 105, ${0.06 + Math.random() * 0.12})`
-            : `rgba(18, 52, 24, ${0.06 + Math.random() * 0.12})`;
-        cctx.beginPath();
-        cctx.ellipse(
-            Math.random() * SIZE, Math.random() * SIZE,
-            4 + Math.random() * 16, 3 + Math.random() * 10,
-            Math.random() * Math.PI, 0, Math.PI * 2
-        );
-        cctx.fill();
-    }
-    // Vein network — pale midrib with curved secondaries and fine veinlets
-    cctx.strokeStyle = 'rgba(178, 205, 150, 0.55)';
-    cctx.lineWidth = 2.4;
-    cctx.beginPath();
-    cctx.moveTo(SIZE / 2, 12);
-    cctx.lineTo(SIZE / 2, SIZE - 10);
-    cctx.stroke();
-    cctx.lineWidth = 1.1;
-    cctx.strokeStyle = 'rgba(170, 198, 142, 0.4)';
-    for (let i = 1; i < 11; i++) {
-        const t = i / 11;
-        const yPos = 16 + t * (SIZE - 32);
-        const len = Math.pow(Math.sin(t * Math.PI), 0.8) * SIZE / 2.7;
-        for (const s of [1, -1]) {
-            cctx.beginPath();
-            cctx.moveTo(SIZE / 2, yPos);
-            cctx.quadraticCurveTo(
-                SIZE / 2 + s * len * 0.5, yPos - len * 0.28,
-                SIZE / 2 + s * len, yPos - len * 0.5
-            );
-            cctx.stroke();
+function syncPlantedMaterials() {
+    let changed = false;
+    const potSrc = sharedAssets.pot;
+    if (potSrc && potSrc.map && sharedAssets.potVariants) {
+        for (const variant of sharedAssets.potVariants) {
+            if (variant.map === potSrc.map) continue;
+            variant.map = potSrc.map;
+            variant.normalMap = potSrc.normalMap;
+            variant.roughnessMap = potSrc.roughnessMap;
+            variant.normalScale.copy(potSrc.normalScale);
+            variant.roughness = potSrc.roughness;
+            variant.needsUpdate = true;
+            changed = true;
         }
     }
-    cctx.restore();
-    const colorTex = new THREE.CanvasTexture(colorCanvas);
-    colorTex.colorSpace = THREE.SRGBColorSpace;
-
-    const alphaCanvas = document.createElement('canvas');
-    alphaCanvas.width = alphaCanvas.height = SIZE;
-    const actx = alphaCanvas.getContext('2d');
-    actx.fillStyle = '#000';
-    actx.fillRect(0, 0, SIZE, SIZE);
-    actx.fillStyle = '#fff';
-    traceLeaf(actx);
-    actx.fill();
-    const alphaTex = new THREE.CanvasTexture(alphaCanvas);
-
-    const heightCanvas = document.createElement('canvas');
-    heightCanvas.width = heightCanvas.height = SIZE;
-    const hctx = heightCanvas.getContext('2d');
-    hctx.fillStyle = '#7a7a7a';
-    hctx.fillRect(0, 0, SIZE, SIZE);
-    hctx.strokeStyle = '#a8a8a8';
-    hctx.lineWidth = 4;
-    hctx.beginPath();
-    hctx.moveTo(SIZE / 2, 8);
-    hctx.lineTo(SIZE / 2, SIZE - 8);
-    hctx.stroke();
-    hctx.strokeStyle = '#909090';
-    hctx.lineWidth = 2;
-    hctx.beginPath();
-    for (let i = 1; i < 9; i++) {
-        const t = i / 9;
-        const yPos = 12 + t * (SIZE - 24);
-        const len = (1 - Math.abs(t - 0.5) * 1.5) * SIZE / 2.6;
-        hctx.moveTo(SIZE / 2, yPos);
-        hctx.lineTo(SIZE / 2 + len, yPos - len * 0.4);
-        hctx.moveTo(SIZE / 2, yPos);
-        hctx.lineTo(SIZE / 2 - len, yPos - len * 0.4);
+    const src = sharedAssets.soil;
+    if (!src || !src.map) return changed;
+    for (const root of objects) {
+        const soil = root.getObjectByName('potSoil');
+        if (!soil || !soil.material || soil.material === src) continue;
+        if (soil.material.map === src.map) continue;
+        soil.material.map = src.map;
+        soil.material.normalMap = src.normalMap;
+        soil.material.roughnessMap = src.roughnessMap;
+        soil.material.normalScale.copy(src.normalScale);
+        soil.material.roughness = src.roughness;
+        soil.material.needsUpdate = true;
+        changed = true;
     }
-    hctx.stroke();
-    const normalTex = makeNormalMapFromCanvas(heightCanvas, 6);
-
-    // MeshPhysicalMaterial with sheen — gives the soft velvety highlight real
-    // leaves have instead of a plasticky specular dot.
-    return new THREE.MeshPhysicalMaterial({
-        map: colorTex,
-        alphaMap: alphaTex,
-        normalMap: normalTex,
-        normalScale: new THREE.Vector2(0.6, 0.6),
-        roughness: 0.6,
-        metalness: 0,
-        sheen: 0.4,
-        sheenColor: new THREE.Color(0x9ad88a),
-        sheenRoughness: 0.5,
-        side: THREE.DoubleSide,
-        transparent: true,
-        alphaTest: 0.45
-    });
+    return changed;
 }
 
-// --- Haunted forest backdrop ---
-
-function createDeadTreeTexture() {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, 256, 512);
-    ctx.strokeStyle = '#0a0604';
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // Recursive gnarled branch generator
-    function drawBranch(x1, y1, x2, y2, w, depth) {
-        ctx.lineWidth = w;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        const cx = (x1 + x2) / 2 + (Math.random() - 0.5) * w * 4;
-        const cy = (y1 + y2) / 2 + (Math.random() - 0.5) * 8;
-        ctx.quadraticCurveTo(cx, cy, x2, y2);
-        ctx.stroke();
-        if (depth <= 0 || w < 1.6) return;
-        const len = Math.hypot(x2 - x1, y2 - y1);
-        const angle = Math.atan2(y2 - y1, x2 - x1);
-        const branches = 2 + Math.floor(Math.random() * 2);
-        for (let i = 0; i < branches; i++) {
-            const ba = angle + (Math.random() - 0.5) * 1.4;
-            const bl = len * (0.45 + Math.random() * 0.35);
-            drawBranch(
-                x2, y2,
-                x2 + Math.cos(ba) * bl,
-                y2 + Math.sin(ba) * bl,
-                w * 0.55, depth - 1
-            );
-        }
-    }
-
-    // Trunk (roots near bottom, taper toward top)
-    drawBranch(128, 510, 128 + (Math.random() - 0.5) * 20, 80, 18, 4);
-
-    // Side branches off the trunk
-    const sideCount = 4 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < sideCount; i++) {
-        const yStart = 380 - i * (260 / sideCount);
-        const isLeft = Math.random() > 0.5;
-        const dx = (isLeft ? -1 : 1) * (40 + Math.random() * 70);
-        const dy = -20 - Math.random() * 60;
-        drawBranch(128, yStart, 128 + dx, yStart + dy, 5 + Math.random() * 4, 3);
-    }
-
-    return new THREE.CanvasTexture(canvas);
-}
-
-// Leafy old-growth tree silhouette — thicker trunk, dense canopy with internal texture.
-function createOldGrowthTreeTexture() {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 512;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, 256, 512);
-
-    // Thick trunk
-    ctx.strokeStyle = '#2a1a0e';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 24;
-    ctx.beginPath();
-    ctx.moveTo(128 + (Math.random() - 0.5) * 8, 510);
-    ctx.bezierCurveTo(132, 380, 122, 280, 128, 220);
-    ctx.stroke();
-
-    // Major branches into the canopy
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(128, 290); ctx.lineTo(80, 230); ctx.lineTo(50, 180);
-    ctx.moveTo(128, 290); ctx.lineTo(180, 230); ctx.lineTo(210, 180);
-    ctx.moveTo(128, 230); ctx.lineTo(100, 180); ctx.lineTo(80, 130);
-    ctx.moveTo(128, 230); ctx.lineTo(160, 180); ctx.lineTo(180, 130);
-    ctx.stroke();
-
-    // Canopy — dense overlapping foliage clumps
-    const clumps = 14 + Math.floor(Math.random() * 6);
-    for (let i = 0; i < clumps; i++) {
-        const cx = 60 + Math.random() * 140;
-        const cy = 40 + Math.random() * 200;
-        const r = 32 + Math.random() * 38;
-        const shade = 8 + Math.floor(Math.random() * 22);
-        ctx.fillStyle = `rgb(${shade}, ${shade + 18}, ${shade + 4})`;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fill();
-    }
-
-    // Texture: small dark/light specks for foliage detail
-    for (let i = 0; i < 160; i++) {
-        const cx = 50 + Math.random() * 156;
-        const cy = 35 + Math.random() * 220;
-        const r = 1 + Math.random() * 4;
-        const dark = Math.random() < 0.6;
-        ctx.fillStyle = dark
-            ? `rgba(2, 8, 4, ${0.5 + Math.random() * 0.4})`
-            : `rgba(60, 95, 50, ${0.35 + Math.random() * 0.4})`;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fill();
-    }
-
-    return new THREE.CanvasTexture(canvas);
-}
-
-// GPU-only wind sway — uniforms are written from updateTreeWind once per frame.
-// Works on any material (basic billboards, standard foliage, undergrowth).
-function injectWindSway(mat, heightRange = 7) {
-    mat.onBeforeCompile = (shader) => {
-        shader.uniforms.uTime = { value: 0 };
-        shader.uniforms.uWindStrength = { value: 0 };
-        shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', `
-                #include <common>
-                uniform float uTime;
-                uniform float uWindStrength;
-            `)
-            .replace('#include <begin_vertex>', `
-                #include <begin_vertex>
-                #ifdef USE_INSTANCING
-                    vec4 _instOrigin = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-                    float _phase = uTime + _instOrigin.x * 0.3 + _instOrigin.z * 0.21;
-                #else
-                    float _phase = uTime;
-                #endif
-                float _swayFactor = smoothstep(0.0, ${heightRange.toFixed(1)}, position.y);
-                float _swayX = sin(_phase) * uWindStrength * _swayFactor;
-                float _swayZ = sin(_phase * 0.8 + 1.2) * uWindStrength * 0.5 * _swayFactor;
-                transformed.x += _swayX;
-                transformed.z += _swayZ;
-            `);
-        mat.userData.shader = shader;
-    };
-    treeMaterials.push(mat);
-    return mat;
-}
-
-function makeWindyTreeMaterial(texture, color) {
-    // MeshBasicMaterial — flat silhouette, identical from any angle. No per-side
-    // lighting variance, no sun shading, no IBL pulling color around as you turn.
-    // transparent:false + alphaTest puts trees in the OPAQUE pass so they write
-    // proper depth; the transparent glass then composites over them deterministically
-    // (otherwise the transparent-sort order flips as you move and the glass tint
-    // appears/disappears on the same trees).
-    const mat = new THREE.MeshBasicMaterial({
-        map: texture,
-        color,
-        side: THREE.DoubleSide,
-        transparent: false,
-        alphaTest: 0.5,
-        fog: true
-    });
-    return injectWindSway(mat, 7);
-}
-
-// Bark — vertical ridge texture from layered noise + carved fissures.
-function makeBarkTexture(baseR, baseG, baseB) {
-    const SIZE = 256;
-    const ridges = makeFbmField(SIZE, 4, 6);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    const img = ctx.createImageData(SIZE, SIZE);
-    for (let y = 0; y < SIZE; y++) {
-        for (let x = 0; x < SIZE; x++) {
-            // Stretch the noise vertically so it reads as bark ridges
-            const n = ridges[((y * 3) % SIZE) * SIZE + x];
-            const v = 0.45 + n * 0.85;
-            const i = (y * SIZE + x) * 4;
-            img.data[i + 0] = baseR * v;
-            img.data[i + 1] = baseG * v;
-            img.data[i + 2] = baseB * v;
-            img.data[i + 3] = 255;
-        }
-    }
-    ctx.putImageData(img, 0, 0);
-    // Deep vertical fissures
-    for (let i = 0; i < 26; i++) {
-        let x = Math.random() * SIZE;
-        ctx.strokeStyle = `rgba(8,5,3,${0.4 + Math.random() * 0.4})`;
-        ctx.lineWidth = 1 + Math.random() * 2.5;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        for (let y = 0; y < SIZE; y += 18) {
-            x += (Math.random() - 0.5) * 9;
-            ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-    }
-    // Lichen / moss blotches
-    for (let i = 0; i < 40; i++) {
-        ctx.fillStyle = `rgba(${60 + Math.random() * 40 | 0},${90 + Math.random() * 50 | 0},50,${0.10 + Math.random() * 0.22})`;
-        ctx.beginPath();
-        ctx.arc(Math.random() * SIZE, Math.random() * SIZE, 3 + Math.random() * 10, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    return tex;
-}
-
-// Ragged leaf-mass clump with alpha — used for canopy quads on 3D trees.
-function makeFoliageClumpTexture() {
-    if (sharedAssets.foliageTex) return sharedAssets.foliageTex;
-    const SIZE = 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    const cx = SIZE / 2, cy = SIZE / 2;
-    for (let i = 0; i < 420; i++) {
-        const a = Math.random() * Math.PI * 2;
-        // Bias leaves toward the center so edges go ragged and sparse
-        const d = Math.pow(Math.random(), 0.6) * SIZE * 0.46;
-        const x = cx + Math.cos(a) * d;
-        const y = cy + Math.sin(a) * d;
-        const g = 50 + Math.random() * 80;
-        const r = g * (0.35 + Math.random() * 0.3);
-        const b = g * (0.3 + Math.random() * 0.25);
-        ctx.fillStyle = `rgba(${r|0},${g|0},${b|0},${0.75 + Math.random() * 0.25})`;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(Math.random() * Math.PI);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 2.5 + Math.random() * 5, 1.4 + Math.random() * 3, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    sharedAssets.foliageTex = tex;
-    return tex;
-}
-
-// One real 3D tree: recursive tapered-cylinder branches merged into a single bark
-// geometry, plus (for living trees) merged canopy quads at the branch tips.
-function buildTreeArchetype({ dead = false } = {}) {
-    const barkParts = [];
-    const tips = [];
-    const up = new THREE.Vector3(0, 1, 0);
-    const maxDepth = dead ? 4 : 3;
-
-    function branch(p0, dir, len, r0, depth) {
-        const r1 = Math.max(0.015, r0 * 0.55);
-        const radial = depth === 0 ? 7 : 5;
-        const seg = new THREE.CylinderGeometry(r1, r0, len, radial, 1);
-        seg.translate(0, len / 2, 0);
-        const q = new THREE.Quaternion().setFromUnitVectors(up, dir);
-        seg.applyQuaternion(q);
-        seg.translate(p0.x, p0.y, p0.z);
-        barkParts.push(seg);
-        const p1 = p0.clone().addScaledVector(dir, len);
-        if (depth >= maxDepth) {
-            tips.push(p1.clone());
-            return;
-        }
-        const kids = depth === 0 ? 3 : (Math.random() < 0.5 ? 2 : 3);
-        for (let i = 0; i < kids; i++) {
-            const axis = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
-                .cross(dir);
-            if (axis.lengthSq() < 1e-6) axis.set(1, 0, 0);
-            axis.normalize();
-            const nd = dir.clone().applyAxisAngle(axis, (dead ? 0.55 : 0.4) + Math.random() * 0.55);
-            // Living trees reach upward; dead trees claw sideways
-            nd.y += dead ? 0.02 : 0.3;
-            nd.normalize();
-            branch(p1, nd, len * (0.58 + Math.random() * 0.16), r1, depth + 1);
-        }
-        if (depth >= 1 && !dead && Math.random() < 0.5) tips.push(p1.clone());
-    }
-
-    const trunkDir = new THREE.Vector3((Math.random() - 0.5) * 0.14, 1, (Math.random() - 0.5) * 0.14).normalize();
-    const trunkLen = 2.6 + Math.random() * 1.4;
-    const trunkR = 0.26 + Math.random() * 0.12;
-    branch(new THREE.Vector3(0, 0, 0), trunkDir, trunkLen, trunkR, 0);
-
-    // Root flare at the base
-    const root = new THREE.CylinderGeometry(trunkR * 1.02, trunkR * 2.1, 0.5, 7, 1);
-    root.translate(0, 0.25, 0);
-    barkParts.push(root);
-
-    const barkGeom = mergeGeometries(barkParts);
-
-    let foliageGeom = null;
-    if (!dead && tips.length) {
-        const quads = [];
-        for (const tip of tips) {
-            const clumps = 2 + (Math.random() < 0.4 ? 1 : 0);
-            for (let c = 0; c < clumps; c++) {
-                const s = 1.7 + Math.random() * 1.7;
-                const quad = new THREE.PlaneGeometry(s, s);
-                quad.rotateY(Math.random() * Math.PI);
-                quad.rotateZ((Math.random() - 0.5) * 0.7);
-                quad.translate(
-                    tip.x + (Math.random() - 0.5) * 0.9,
-                    tip.y + (Math.random() - 0.3) * 0.8,
-                    tip.z + (Math.random() - 0.5) * 0.9
-                );
-                quads.push(quad);
-            }
-        }
-        foliageGeom = mergeGeometries(quads);
-    }
-    return { barkGeom, foliageGeom };
-}
-
-// Per-instance colour for instanced foliage. instanceColor multiplies the
-// material's own colour, so these are multipliers centred near 1.0 rather than
-// absolute colours: one shared canopy texture then reads as hundreds of
-// individually-aged trees. `warmth` biases the spread toward autumn (red/yellow
-// gain, green loss); `spread` is how far the value can wander.
-const _tintScratch = new THREE.Color();
-function foliageTint(spread = 0.22, warmth = 0.35) {
-    // Value is skewed low — most foliage sits in its own shade — but deliberately
-    // centred on 1.0. A distribution with a mean below 1 would quietly dim every
-    // instanced plant in the scene, which is a lighting change disguised as
-    // variation. pow(r, 1.6) has mean 1/2.6, hence the 0.385 offset.
-    const v = 1 + spread * (Math.pow(Math.random(), 1.6) - 0.385);
-    // A minority of instances turn — the rest just vary in green. The red gain
-    // and the green/blue loss are balanced to be near luminance-neutral, so
-    // turning changes hue without changing how bright the forest reads.
-    const turn = Math.random() < warmth ? Math.pow(Math.random(), 1.6) : 0;
-    return _tintScratch.setRGB(
-        v * (1 + turn * 0.55),
-        v * (1 - turn * 0.10),
-        v * (1 - turn * 0.45) * (0.9 + Math.random() * 0.2)
-    );
-}
-
-// Write a tint per instance and flag the buffer. Safe to call on any InstancedMesh.
-function applyInstanceTints(mesh, count, spread, warmth) {
-    for (let i = 0; i < count; i++) {
-        mesh.setColorAt(i, foliageTint(spread, warmth));
-    }
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-}
-
-function buildHauntedForest() {
-    // --- Real 3D trees in the near/mid bands ---
-    const livingBarkTex = makeBarkTexture(96, 74, 56);
-    const deadBarkTex = makeBarkTexture(62, 58, 54);
-    const foliageTex = makeFoliageClumpTexture();
-
-    // Dimmed tints keep the woods in self-shadow — direct sun on bare trunks
-    // read as glowing tan poles instead of a gloomy understory.
-    const livingBarkMat = new THREE.MeshStandardMaterial({
-        map: livingBarkTex, color: 0x80705e, roughness: 0.95, metalness: 0, envMapIntensity: 0.25
-    });
-    const deadBarkMat = new THREE.MeshStandardMaterial({
-        map: deadBarkTex, color: 0x57504a, roughness: 1.0, metalness: 0, envMapIntensity: 0.25
-    });
-    const foliageMat = new THREE.MeshStandardMaterial({
-        map: foliageTex,
-        color: 0x5d7a54,
-        alphaTest: 0.45,
-        transparent: false,
-        side: THREE.DoubleSide,
-        roughness: 0.9,
-        metalness: 0,
-        envMapIntensity: 0.35
-    });
-    injectWindSway(foliageMat, 9);
-
-    // Five archetypes (3 living, 2 dead) so the forest doesn't look copy-pasted.
-    const archetypes = [];
-    for (let i = 0; i < 3; i++) archetypes.push({ ...buildTreeArchetype({ dead: false }), dead: false });
-    for (let i = 0; i < 2; i++) archetypes.push({ ...buildTreeArchetype({ dead: true }), dead: true });
-
-    // Scatter helper — picks a point on one of the four sides of the greenhouse.
-    function scatterPoint(distMin, distMax, i) {
-        const side = i % 4;
-        const dist = distMin + Math.random() * (distMax - distMin);
-        if (side === 0) return { x: -8 - dist, z: -62 + Math.random() * 84 };
-        if (side === 1) return { x: 8 + dist, z: -62 + Math.random() * 84 };
-        if (side === 2) return { x: -36 + Math.random() * 72, z: -45 - dist };
-        return { x: -36 + Math.random() * 72, z: 5 + dist };
-    }
-
-    // Place 3D trees and bin them per archetype.
-    const placements = archetypes.map(() => []);
-    const TREE3D_COUNT = 420;
-    for (let i = 0; i < TREE3D_COUNT; i++) {
-        const scale = 0.85 + Math.random() * 1.05;
-        // Branches + canopy quads reach ~4.5 m sideways at full scale; keep the
-        // trunk far enough out that foliage can overhang the roof line but
-        // never pass through the glass into the greenhouse.
-        const minDist = 5.0 + scale * 2.0;
-        const p = scatterPoint(minDist, 32, i);
-        // 70% living, 30% dead snags for the haunted look
-        const dead = Math.random() < 0.3;
-        const pool = archetypes
-            .map((a, idx) => ({ a, idx }))
-            .filter(e => e.a.dead === dead);
-        const pick = pool[Math.floor(Math.random() * pool.length)].idx;
-        placements[pick].push({
-            x: p.x, z: p.z,
-            rotY: Math.random() * Math.PI * 2,
-            scale
-        });
-    }
-
-    const _m = new THREE.Matrix4();
-    const _q = new THREE.Quaternion();
-    const _yAxis = new THREE.Vector3(0, 1, 0);
-    archetypes.forEach((arch, idx) => {
-        const list = placements[idx];
-        if (!list.length) return;
-        const bark = new THREE.InstancedMesh(arch.barkGeom, arch.dead ? deadBarkMat : livingBarkMat, list.length);
-        const foliage = arch.foliageGeom
-            ? new THREE.InstancedMesh(arch.foliageGeom, foliageMat, list.length)
-            : null;
-        for (let i = 0; i < list.length; i++) {
-            const t = list[i];
-            _q.setFromAxisAngle(_yAxis, t.rotY);
-            _m.compose(new THREE.Vector3(t.x, 0, t.z), _q, new THREE.Vector3(t.scale, t.scale, t.scale));
-            bark.setMatrixAt(i, _m);
-            if (foliage) foliage.setMatrixAt(i, _m);
-        }
-        bark.instanceMatrix.needsUpdate = true;
-        // Trunks vary too, just far less and never toward autumn.
-        applyInstanceTints(bark, list.length, 0.16, 0);
-        bark.castShadow = true;
-        bark.receiveShadow = false;
-        bark.frustumCulled = false;
-        scene.add(bark);
-        if (foliage) {
-            foliage.instanceMatrix.needsUpdate = true;
-            applyInstanceTints(foliage, list.length, 0.3, 0.4);
-            foliage.castShadow = false;
-            foliage.receiveShadow = false;
-            foliage.frustumCulled = false;
-            scene.add(foliage);
-        }
-    });
-
-    // --- Far band: dense billboard wall so you can't see through to infinity ---
-    const bareTex = createDeadTreeTexture();
-    bareTex.colorSpace = THREE.SRGBColorSpace;
-    const leafyTex = createOldGrowthTreeTexture();
-    leafyTex.colorSpace = THREE.SRGBColorSpace;
-
-    const treeWidth = 5;
-    const treeHeight = 10;
-    const plane1 = new THREE.PlaneGeometry(treeWidth, treeHeight);
-    plane1.translate(0, treeHeight / 2, 0);
-    const plane2 = plane1.clone();
-    plane2.rotateY(Math.PI / 2);
-    const treeGeom = mergeGeometries([plane1, plane2]);
-
-    const bareMat = makeWindyTreeMaterial(bareTex, 0x1c1814);
-    const leafyMat = makeWindyTreeMaterial(leafyTex, 0x141a14);
-
-    const farTrees = [];
-    for (let i = 0; i < 700; i++) {
-        const p = scatterPoint(24, 46, i);
-        farTrees.push({
-            x: p.x, z: p.z,
-            scale: 0.7 + Math.random() * 0.7,
-            rotY: Math.random() * Math.PI * 2,
-            type: Math.random() < 0.6 ? 1 : 0
-        });
-    }
-    [
-        { mat: bareMat, type: 0 },
-        { mat: leafyMat, type: 1 }
-    ].forEach(({ mat, type }) => {
-        const subset = farTrees.filter(t => t.type === type);
-        if (subset.length === 0) return;
-        const mesh = new THREE.InstancedMesh(treeGeom, mat, subset.length);
-        for (let i = 0; i < subset.length; i++) {
-            const t = subset[i];
-            _q.setFromAxisAngle(_yAxis, t.rotY);
-            _m.compose(new THREE.Vector3(t.x, 0, t.z), _q, new THREE.Vector3(t.scale, t.scale, t.scale));
-            mesh.setMatrixAt(i, _m);
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-        // The far band is 700 copies of two billboards; without per-instance
-        // tint it reads as wallpaper. Bare snags get a narrow grey spread,
-        // leafy ones a wide one with plenty of turned colour.
-        applyInstanceTints(mesh, subset.length, type === 0 ? 0.34 : 0.42, type === 0 ? 0.1 : 0.45);
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-        mesh.frustumCulled = false; // bounding sphere doesn't account for scattered instances
-        scene.add(mesh);
-    });
-
-    buildForestFloor();
-    buildUndergrowth(foliageTex);
-    buildForestBackdrop();
-}
-
-// Fully opaque painted forest wall encircling the playfield — the final
-// guarantee that nothing beyond the woods is ever visible, regardless of how
-// the instanced trees happen to line up. Three silhouette layers, fog-toned
-// far to dark near, with a ragged canopy line against the sky.
-function buildForestBackdrop() {
-    const W = 1024, H = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    // Deliberately NOT filled with a sky gradient. It used to paint its own hazy
-    // sky above the canopy, which made this an opaque dome rather than a tree
-    // line: it swallowed every sightline below ~33° elevation and, because the
-    // whole material dims with nightness, that band of sky went pitch black after
-    // dark. Leaving it transparent above the treetops lets the real sky show —
-    // the Sky shader by day, stars and the moon by night — and the ragged canopy
-    // silhouette becomes the horizon, which is what it should have been.
-    const layers = [
-        { top: 58, color: '#7c8a7c', trunkColor: '#6a7a6c' },
-        { top: 86, color: '#525f4b', trunkColor: '#414e3c' },
-        { top: 118, color: '#2c3629', trunkColor: '#1d251b' }
-    ];
-    for (const layer of layers) {
-        // Ragged canopy line: overlapping blobs along an undulating ridge
-        ctx.fillStyle = layer.color;
-        let x = -20;
-        while (x < W + 20) {
-            const y = layer.top + Math.sin(x * 0.05) * 8 + (Math.random() - 0.5) * 14;
-            const r = 14 + Math.random() * 22;
-            ctx.beginPath();
-            ctx.arc(x, y, r, 0, Math.PI * 2);
-            ctx.fill();
-            x += r * 0.7;
-        }
-        ctx.fillRect(0, layer.top + 18, W, H - layer.top - 18);
-        // Trunk striping fading down into the layer
-        ctx.fillStyle = layer.trunkColor;
-        for (let t = 0; t < 70; t++) {
-            const tx = Math.random() * W;
-            const tw = 2 + Math.random() * 6;
-            ctx.fillRect(tx, layer.top + 30 + Math.random() * 30, tw, H);
-        }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.repeat.set(7, 1);
-
-    // alphaTest with transparent:false keeps this in the OPAQUE draw list, which
-    // matters twice over: it still writes depth where there are trees, and the
-    // renderer builds its transmission buffer from the opaque list, so the glass
-    // would not show the tree line at all if this were a transparent material.
-    const mat = new THREE.MeshBasicMaterial({
-        map: tex, side: THREE.BackSide, fog: true,
-        transparent: false, alphaTest: 0.5
-    });
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(64, 64, 44, 48, 1, true), mat);
-    wall.position.set(0, 22, -20); // centered on the greenhouse footprint
-    scene.add(wall);
-    sharedAssets._backdropMat = mat;
-}
-
-// Leaf-litter / moss forest floor outside the greenhouse — a big plane with a
-// rectangular hole cut where the greenhouse dirt floor shows through.
-function buildForestFloor() {
-    const SIZE = 512;
-    const moss = makeFbmField(SIZE, 4, 4);
-    const litter = makeFbmField(SIZE, 5, 10);
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    const img = ctx.createImageData(SIZE, SIZE);
-    for (let i = 0; i < SIZE * SIZE; i++) {
-        const m = moss[i];     // mossy (green) vs bare loam (brown)
-        const l = litter[i];
-        img.data[i * 4 + 0] = 24 + l * 30 + (1 - m) * 18;
-        img.data[i * 4 + 1] = 22 + l * 26 + m * 26;
-        img.data[i * 4 + 2] = 12 + l * 14;
-        img.data[i * 4 + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-    // Dead leaves strewn across the floor
-    for (let i = 0; i < 900; i++) {
-        const r = 60 + Math.random() * 70;
-        const g = 40 + Math.random() * 45;
-        ctx.fillStyle = `rgba(${r|0},${g|0},${15 + Math.random() * 15|0},${0.35 + Math.random() * 0.45})`;
-        ctx.save();
-        ctx.translate(Math.random() * SIZE, Math.random() * SIZE);
-        ctx.rotate(Math.random() * Math.PI);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, 1.5 + Math.random() * 3, 0.8 + Math.random() * 1.6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    configureRepeat(tex, [22, 22], true);
-
-    const heightCanvas = document.createElement('canvas');
-    heightCanvas.width = heightCanvas.height = SIZE;
-    const hctx = heightCanvas.getContext('2d');
-    const himg = hctx.createImageData(SIZE, SIZE);
-    for (let i = 0; i < SIZE * SIZE; i++) {
-        const v = 60 + litter[i] * 140;
-        himg.data[i * 4 + 0] = himg.data[i * 4 + 1] = himg.data[i * 4 + 2] = v;
-        himg.data[i * 4 + 3] = 255;
-    }
-    hctx.putImageData(himg, 0, 0);
-    const normalTex = makeNormalMapFromCanvas(heightCanvas, 5);
-    configureRepeat(normalTex, [22, 22], false);
-
-    // ShapeGeometry rotated flat: shape (x, y) maps to world (x, -y), so the hole
-    // for the greenhouse footprint uses y = -worldZ.
-    const HALF = 160;
-    const shape = new THREE.Shape();
-    shape.moveTo(-HALF, -HALF);
-    shape.lineTo(HALF, -HALF);
-    shape.lineTo(HALF, HALF);
-    shape.lineTo(-HALF, HALF);
-    shape.closePath();
-    const hole = new THREE.Path();
-    const hx = 8.6;
-    const hyMin = -(GREENHOUSE_BOUNDS.zMax + 0.6); // worldZ 5.6 → shapeY -5.6
-    const hyMax = -(GREENHOUSE_BOUNDS.zMin - 0.6); // worldZ -45.6 → shapeY 45.6
-    hole.moveTo(-hx, hyMin);
-    hole.lineTo(hx, hyMin);
-    hole.lineTo(hx, hyMax);
-    hole.lineTo(-hx, hyMax);
-    hole.closePath();
-    shape.holes.push(hole);
-
-    const geom = new THREE.ShapeGeometry(shape);
-    // ShapeGeometry UVs span world units — rescale so the texture repeat is sane
-    const uvs = geom.attributes.uv;
-    for (let i = 0; i < uvs.count; i++) {
-        uvs.setXY(i, uvs.getX(i) / (HALF * 2), uvs.getY(i) / (HALF * 2));
-    }
-    const mat = new THREE.MeshPhysicalMaterial({
-        map: tex,
-        // Tinted down to fake canopy shade — the sun shadow camera only covers
-        // the greenhouse, so without this the deep forest floor glows in
-        // direct sun and reads as an open meadow.
-        color: 0x6f786a,
-        normalMap: normalTex,
-        normalScale: new THREE.Vector2(1, 1),
-        roughness: 0.95,
-        metalness: 0
-    });
-    const floor = new THREE.Mesh(geom, mat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = 0.02;
-    floor.receiveShadow = true;
-    scene.add(floor);
-}
-
-// Fern / bush silhouette with alpha for instanced undergrowth.
-function makeFernTexture() {
-    if (sharedAssets.fernTex) return sharedAssets.fernTex;
-    const SIZE = 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    const baseX = SIZE / 2, baseY = SIZE - 4;
-    const fronds = 7;
-    for (let f = 0; f < fronds; f++) {
-        const angle = -Math.PI / 2 + (f - (fronds - 1) / 2) * 0.32 + (Math.random() - 0.5) * 0.1;
-        const len = SIZE * (0.55 + Math.random() * 0.35);
-        const g = 70 + Math.random() * 60;
-        ctx.strokeStyle = `rgb(${g * 0.4|0},${g|0},${g * 0.35|0})`;
-        ctx.lineWidth = 2;
-        const tipX = baseX + Math.cos(angle) * len;
-        const tipY = baseY + Math.sin(angle) * len;
-        const bendX = baseX + Math.cos(angle) * len * 0.5 + (Math.random() - 0.5) * 10;
-        const bendY = baseY + Math.sin(angle) * len * 0.5 - 6;
-        ctx.beginPath();
-        ctx.moveTo(baseX, baseY);
-        ctx.quadraticCurveTo(bendX, bendY, tipX, tipY);
-        ctx.stroke();
-        // Pinnae along the frond
-        const steps = 11;
-        for (let s = 1; s < steps; s++) {
-            const t = s / steps;
-            const px = baseX + (bendX - baseX) * 2 * t * (1 - t) + (tipX - baseX) * t * t + (baseX - baseX) * (1 - t) * (1 - t);
-            const py = baseY + (bendY - baseY) * 2 * t * (1 - t) + (tipY - baseY) * t * t;
-            const pinLen = (1 - t) * 13 + 2;
-            ctx.lineWidth = 1.4;
-            ctx.beginPath();
-            ctx.moveTo(px - pinLen, py - pinLen * 0.35);
-            ctx.lineTo(px, py);
-            ctx.lineTo(px + pinLen, py - pinLen * 0.35);
-            ctx.stroke();
-        }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    sharedAssets.fernTex = tex;
-    return tex;
-}
-
-function buildUndergrowth(foliageTex) {
-    const fernTex = makeFernTexture();
-
-    // Cross-quad, base at y=0
-    const q1 = new THREE.PlaneGeometry(1.1, 0.9);
-    q1.translate(0, 0.45, 0);
-    const q2 = q1.clone();
-    q2.rotateY(Math.PI / 2);
-    const crossGeom = mergeGeometries([q1, q2]);
-
-    const fernMat = new THREE.MeshStandardMaterial({
-        map: fernTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide,
-        roughness: 0.95, metalness: 0, color: 0x8aa080, envMapIntensity: 0.25
-    });
-    injectWindSway(fernMat, 0.9);
-    const bushMat = new THREE.MeshStandardMaterial({
-        map: foliageTex, alphaTest: 0.45, transparent: false, side: THREE.DoubleSide,
-        roughness: 0.95, metalness: 0, color: 0x66805e, envMapIntensity: 0.25
-    });
-    injectWindSway(bushMat, 0.9);
-
-    const _m = new THREE.Matrix4();
-    const _q = new THREE.Quaternion();
-    const _yAxis = new THREE.Vector3(0, 1, 0);
-    [
-        { mat: fernMat, count: 450, spread: 0.34, warmth: 0.3 },
-        { mat: bushMat, count: 520, spread: 0.38, warmth: 0.42 }
-    ].forEach(({ mat, count, spread, warmth }) => {
-        const mesh = new THREE.InstancedMesh(crossGeom, mat, count);
-        for (let i = 0; i < count; i++) {
-            const side = i % 4;
-            // Pack the understory close, but never so close that a wide
-            // cross-quad (up to ~1.3 m half-width) pokes through the glass
-            const dist = 1.7 + Math.pow(Math.random(), 1.4) * 34;
-            let x, z;
-            if (side === 0)      { x = -8 - dist; z = -60 + Math.random() * 80; }
-            else if (side === 1) { x =  8 + dist; z = -60 + Math.random() * 80; }
-            else if (side === 2) { x = -40 + Math.random() * 80; z = -45 - dist; }
-            else                 { x = -40 + Math.random() * 80; z =   5 + dist; }
-            _q.setFromAxisAngle(_yAxis, Math.random() * Math.PI * 2);
-            const s = 0.6 + Math.random() * 1.7;
-            _m.compose(new THREE.Vector3(x, 0, z), _q, new THREE.Vector3(s, s * (0.8 + Math.random() * 0.5), s));
-            mesh.setMatrixAt(i, _m);
-        }
-        mesh.instanceMatrix.needsUpdate = true;
-        applyInstanceTints(mesh, count, spread, warmth);
-        mesh.castShadow = false;
-        mesh.receiveShadow = false;
-        mesh.frustumCulled = false;
-        scene.add(mesh);
-    });
-}
-
-// --- Forest atmosphere: drifting ground mist + fireflies (night) ---
-
-function makeMistTexture() {
-    const SIZE = 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    const grad = ctx.createRadialGradient(SIZE / 2, SIZE / 2, 4, SIZE / 2, SIZE / 2, SIZE / 2);
-    grad.addColorStop(0, 'rgba(200, 215, 220, 0.55)');
-    grad.addColorStop(0.55, 'rgba(190, 205, 212, 0.22)');
-    grad.addColorStop(1, 'rgba(180, 200, 210, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, SIZE, SIZE);
-    return new THREE.CanvasTexture(canvas);
-}
-
-function buildForestAtmosphere() {
-    // Ground mist — big soft sprites drifting slowly between the trees.
-    const mistTex = makeMistTexture();
-    for (let i = 0; i < 14; i++) {
-        const mat = new THREE.SpriteMaterial({
-            map: mistTex,
-            transparent: true,
-            opacity: 0.05,
-            depthWrite: false,
-            fog: true
-        });
-        const sprite = new THREE.Sprite(mat);
-        const side = i % 4;
-        const dist = 9 + Math.random() * 22;
-        let x, z;
-        if (side === 0)      { x = -8 - dist; z = -55 + Math.random() * 70; }
-        else if (side === 1) { x =  8 + dist; z = -55 + Math.random() * 70; }
-        else if (side === 2) { x = -30 + Math.random() * 60; z = -45 - dist; }
-        else                 { x = -30 + Math.random() * 60; z =   5 + dist; }
-        sprite.position.set(x, 1.0 + Math.random() * 1.2, z);
-        sprite.scale.set(10 + Math.random() * 9, 3.2 + Math.random() * 2.2, 1);
-        sprite.userData.vx = (Math.random() - 0.5) * 0.16;
-        sprite.userData.vz = (Math.random() - 0.5) * 0.16;
-        sprite.userData.baseOpacity = 0.5 + Math.random() * 0.5;
-        scene.add(sprite);
-        mistSprites.push(sprite);
-    }
-
-    // Fireflies — additive shader points that twinkle and wander; night only.
-    const COUNT = 80;
-    const positions = new Float32Array(COUNT * 3);
-    const phases = new Float32Array(COUNT);
-    for (let i = 0; i < COUNT; i++) {
-        const side = i % 4;
-        const dist = 9 + Math.random() * 24;
-        let x, z;
-        if (side === 0)      { x = -8 - dist; z = -55 + Math.random() * 70; }
-        else if (side === 1) { x =  8 + dist; z = -55 + Math.random() * 70; }
-        else if (side === 2) { x = -30 + Math.random() * 60; z = -45 - dist; }
-        else                 { x = -30 + Math.random() * 60; z =   5 + dist; }
-        positions[i * 3 + 0] = x;
-        positions[i * 3 + 1] = 0.4 + Math.random() * 1.9;
-        positions[i * 3 + 2] = z;
-        phases[i] = Math.random() * Math.PI * 2;
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geom.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    const mat = new THREE.ShaderMaterial({
-        uniforms: {
-            uTime: { value: 0 },
-            uNight: { value: 0 }
-        },
-        vertexShader: `
-            uniform float uTime;
-            attribute float aPhase;
-            varying float vTwinkle;
-            void main() {
-                vec3 p = position;
-                p.x += sin(uTime * 0.31 + aPhase) * 0.8;
-                p.y += sin(uTime * 0.43 + aPhase * 2.0) * 0.35;
-                p.z += cos(uTime * 0.27 + aPhase) * 0.8;
-                vTwinkle = smoothstep(0.15, 0.9, 0.5 + 0.5 * sin(uTime * 1.7 + aPhase * 7.0));
-                vec4 mv = modelViewMatrix * vec4(p, 1.0);
-                gl_PointSize = min((4.0 + 5.0 * vTwinkle) * (18.0 / max(1.0, -mv.z)), 16.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            uniform float uNight;
-            varying float vTwinkle;
-            void main() {
-                float d = length(gl_PointCoord - vec2(0.5));
-                float falloff = smoothstep(0.5, 0.0, d);
-                vec3 col = mix(vec3(0.5, 0.9, 0.3), vec3(1.0, 0.95, 0.55), vTwinkle);
-                gl_FragColor = vec4(col, falloff * vTwinkle * uNight);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    fireflySystem = new THREE.Points(geom, mat);
-    fireflySystem.frustumCulled = false;
-    scene.add(fireflySystem);
-}
-
-// --- The far light ---
-//
-// One cold blue-white light, a long way back in the trees, at about the height of
-// a window. It is never explained and never approached: the tree line hides it
-// for most of a lap of the greenhouse and it is only ever a few pixels across.
-//
-// Opaque on purpose, like the stars and the moon. The renderer builds its
-// transmission buffer from the opaque draw list only, so a transparent sprite —
-// which is what the fireflies and the eyes are — does not exist as far as the
-// glass is concerned, and the whole point of this one is that you catch it
-// through a pane. transparent:false plus a discard in the shader gets it into
-// that buffer; on a near-black night wood, "replace" and "add" look the same.
-let farLight = null;
-function buildFarForestLight() {
-    const geom = new THREE.PlaneGeometry(2.2, 2.2);
-    const mat = new THREE.ShaderMaterial({
-        uniforms: { uNight: { value: 0 }, uPulse: { value: 1 } },
-        vertexShader: `
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `,
-        fragmentShader: `
-            uniform float uNight;
-            uniform float uPulse;
-            varying vec2 vUv;
-            void main() {
-                vec2 p = (vUv - 0.5) * 2.0;
-                float r = length(p);
-                if (r > 1.0) discard;
-                // Tight core with a wide halo — a small bright source seen through
-                // a lot of damp air.
-                float core = pow(1.0 - smoothstep(0.0, 0.30, r), 2.0);
-                float halo = pow(1.0 - smoothstep(0.1, 1.0, r), 2.4) * 0.28;
-                float b = (core + halo) * uNight * uPulse;
-                if (b < 0.004) discard;
-                // Mercury-vapour blue-white, and brighter than 1 so the core
-                // tone-maps to a hard point rather than a pale smudge.
-                gl_FragColor = vec4(vec3(0.62, 0.80, 1.0) * b * 4.2, 1.0);
-            }
-        `,
-        transparent: false,
-        depthWrite: false,
-        fog: false
-    });
-    farLight = new THREE.Mesh(geom, mat);
-    // Deep in the woods off the north-west corner: 56 m out, just past the far
-    // tree band (which reaches ~46 m) so there is a lot of forest between you and
-    // it — but INSIDE the painted backdrop wall, which is an opaque cylinder at
-    // 64 m and hid this completely at its first position of 75 m.
-    // Up at 5 m — well above the undergrowth and most of the trunk clutter. At
-    // eye height it spent nearly the whole time behind a tree; the trees here are
-    // 10 m, so this is still inside the canopy, just up where a window would be.
-    farLight.position.set(-33, 5.0, -45);
-    farLight.renderOrder = 1;
-    farLight.visible = false;
-    scene.add(farLight);
-    sharedAssets._farLightMat = mat;
-}
-
-function updateFarForestLight(now) {
-    if (!farLight || !farLight.visible) return;
-    farLight.quaternion.copy(camera.quaternion);
-    // Slow unsteadiness, and every so often it drops out for a second or two.
-    const t = now / 1000;
-    const breathe = 0.72 + 0.28 * Math.sin(t * 0.29) * Math.sin(t * 0.11 + 2.0);
-    const gap = THREE.MathUtils.smoothstep(Math.sin(t * 0.041), -0.999, -0.986);
-    farLight.material.uniforms.uPulse.value = breathe * gap;
-}
-
-// --- Glowing red eyes at the forest edge (night only) ---
-
-function createEyeTexture() {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 64;
-    const ctx = canvas.getContext('2d');
-    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
-    grad.addColorStop(0,   'rgba(255, 120, 60, 1)');
-    grad.addColorStop(0.3, 'rgba(255, 30, 0, 0.85)');
-    grad.addColorStop(0.7, 'rgba(180, 0, 0, 0.25)');
-    grad.addColorStop(1,   'rgba(120, 0, 0, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
-    return new THREE.CanvasTexture(canvas);
-}
-
-function buildHauntedEyes() {
-    const tex = createEyeTexture();
-    const PAIRS = 6;
-    for (let i = 0; i < PAIRS; i++) {
-        const mat = new THREE.SpriteMaterial({
-            map: tex,
-            color: 0xff2200,
-            transparent: true,
-            opacity: 0,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-            fog: false
-        });
-        const left = new THREE.Sprite(mat);
-        const right = new THREE.Sprite(mat);
-        left.scale.set(0.16, 0.16, 1);
-        right.scale.set(0.16, 0.16, 1);
-        left.visible = false;
-        right.visible = false;
-        scene.add(left);
-        scene.add(right);
-        eyePairs.push({
-            material: mat,
-            left, right,
-            state: 'off',
-            // Stagger initial appearance so they don't all spawn together
-            nextEvent: performance.now() + 4000 + Math.random() * 30000,
-            transitionStart: 0,
-            transitionEnd: 0
-        });
-    }
-}
-
-function pickEyeForestPoint() {
-    const side = Math.floor(Math.random() * 4);
-    const dist = 11 + Math.random() * 9;
-    const y = 1.3 + Math.random() * 0.5;
-    if (side === 0) return new THREE.Vector3(-8 - dist, y, -50 + Math.random() * 60);
-    if (side === 1) return new THREE.Vector3( 8 + dist, y, -50 + Math.random() * 60);
-    if (side === 2) return new THREE.Vector3(-25 + Math.random() * 50, y, -45 - dist);
-    return                new THREE.Vector3(-25 + Math.random() * 50, y,   5 + dist);
-}
-
-function updateHauntedEyes(now) {
-    const isNight = currentDayness < 0.4;
-    for (const pair of eyePairs) {
-        if (!isNight) {
-            if (pair.state !== 'off') {
-                pair.state = 'off';
-                pair.left.visible = false;
-                pair.right.visible = false;
-                pair.material.opacity = 0;
-                pair.nextEvent = now + 5000 + Math.random() * 10000;
-            }
-            continue;
-        }
-        switch (pair.state) {
-            case 'off':
-                if (now >= pair.nextEvent) {
-                    const c = pickEyeForestPoint();
-                    pair.left.position.set(c.x - 0.05, c.y, c.z);
-                    pair.right.position.set(c.x + 0.05, c.y, c.z);
-                    pair.left.visible = true;
-                    pair.right.visible = true;
-                    pair.state = 'fadeIn';
-                    pair.transitionStart = now;
-                    pair.transitionEnd = now + 1000 + Math.random() * 1200;
-                }
-                break;
-            case 'fadeIn': {
-                const t = (now - pair.transitionStart) / (pair.transitionEnd - pair.transitionStart);
-                pair.material.opacity = Math.min(t, 1);
-                if (t >= 1) {
-                    pair.state = 'hold';
-                    pair.nextEvent = now + 2000 + Math.random() * 4500;
-                }
-                break;
-            }
-            case 'hold':
-                if (now >= pair.nextEvent) {
-                    pair.state = 'fadeOut';
-                    pair.transitionStart = now;
-                    pair.transitionEnd = now + 700 + Math.random() * 700;
-                }
-                break;
-            case 'fadeOut': {
-                const t = (now - pair.transitionStart) / (pair.transitionEnd - pair.transitionStart);
-                pair.material.opacity = Math.max(1 - t, 0);
-                if (t >= 1) {
-                    pair.state = 'off';
-                    pair.left.visible = false;
-                    pair.right.visible = false;
-                    pair.nextEvent = now + 5000 + Math.random() * 18000;
-                }
-                break;
-            }
-        }
-    }
-}
-
-function updateTreeWind(now) {
-    if (treeMaterials.length === 0) return;
-
-    let strength;
-    if (currentDayness < 0.5) {
-        strength = 0;
-    } else {
-        // Roughly every 22 s, a 5 s gust during the day
-        const cycle = (now / 1000) % 22;
-        if (cycle < 5) {
-            const t = cycle / 5;
-            strength = Math.sin(t * Math.PI) * 0.09 + 0.004;
-        } else {
-            strength = 0.004;
-        }
-    }
-
-    for (const mat of treeMaterials) {
-        if (!mat.userData.shader) continue;
-        mat.userData.shader.uniforms.uTime.value = now / 1000;
-        mat.userData.shader.uniforms.uWindStrength.value = strength;
-    }
-}
-
-// --- Wet interior: puddles, roof drips with ripples, floating dust ---
-
-function buildPuddles() {
-    // Irregular glossy puddles in the walking aisle and under table edges.
-    const puddleGeoms = [];
-    const spots = [
-        [0.4, -3.2, 1.0], [-0.8, -9.5, 1.3], [1.1, -15.8, 0.8], [-0.3, -22.5, 1.5],
-        [0.7, -29.0, 1.0], [-1.0, -35.5, 1.2], [0.2, -41.0, 0.9],
-        [-5.6, -12.0, 0.9], [5.8, -26.0, 1.1], [-5.9, -33.0, 0.8]
-    ];
-    for (const [px, pz, size] of spots) {
-        const pts = [];
-        const lobes = 9;
-        for (let i = 0; i < lobes; i++) {
-            const a = (i / lobes) * Math.PI * 2;
-            const r = size * (0.55 + Math.random() * 0.45);
-            pts.push(new THREE.Vector2(Math.cos(a) * r, Math.sin(a) * r));
-        }
-        const shape = new THREE.Shape();
-        shape.splineThru(pts);
-        shape.closePath();
-        const g = new THREE.ShapeGeometry(shape, 12);
-        g.rotateX(-Math.PI / 2);
-        g.translate(px, 0, pz);
-        puddleGeoms.push(g);
-    }
-    const merged = mergeGeometries(puddleGeoms);
-    const mat = new THREE.MeshPhysicalMaterial({
-        color: 0x0c1012,
-        // Standing water is close to a mirror, but the only thing there is to
-        // mirror in here is a bright sky directly overhead — so at an environment
-        // strength of 1.5 these came back as flat white cut-outs lying on the
-        // floor, brighter than anything else in the room. Water reads as water
-        // because it is *dark* with a sharp highlight, not because it is bright.
-        roughness: 0.09,
-        metalness: 0,
-        envMapIntensity: 0.5,
-        clearcoat: 0.7,
-        clearcoatRoughness: 0.08,
-        transparent: true,
-        opacity: 0.9
-    });
-    const puddles = new THREE.Mesh(merged, mat);
-    puddles.position.y = 0.012;
-    puddles.receiveShadow = true;
-    scene.add(puddles);
-}
-
-function buildGreenhouseParticles() {
-    // Roof height at a given x (gable: ridge y=11 at x=0 down to y=6 at |x|=8)
-    const roofY = (x) => 11 - Math.abs(x) * (5 / 8);
-
-    // --- Drips: condensation falling from the roof glass ---
-    const DRIPS = 45;
-    const positions = new Float32Array(DRIPS * 3);
-    const speeds = new Float32Array(DRIPS);
-    for (let i = 0; i < DRIPS; i++) {
-        const x = -7.5 + Math.random() * 15;
-        positions[i * 3 + 0] = x;
-        positions[i * 3 + 1] = Math.random() * roofY(x);
-        positions[i * 3 + 2] = -44 + Math.random() * 48;
-        speeds[i] = 2.6 + Math.random() * 2.0;
-    }
-    const dripGeom = new THREE.BufferGeometry();
-    dripGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    // Shader points with a HARD pixel clamp. Drops respawn anywhere in the
-    // walkable area, so one will eventually fall straight through the camera —
-    // an unclamped attenuated point then explodes to thousands of pixels and
-    // rasterizes as a giant garbage-black quad on some GPU backends.
-    const dripMat = new THREE.ShaderMaterial({
-        vertexShader: `
-            void main() {
-                vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                gl_PointSize = clamp(30.0 / max(0.6, -mv.z), 1.0, 9.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            void main() {
-                float d = length(gl_PointCoord - vec2(0.5));
-                float a = smoothstep(0.5, 0.12, d);
-                gl_FragColor = vec4(0.75, 0.85, 0.92, a * 0.55);
-            }
-        `,
-        transparent: true,
-        depthWrite: false
-    });
-    const dripPoints = new THREE.Points(dripGeom, dripMat);
-    dripPoints.frustumCulled = false;
-    scene.add(dripPoints);
-    dripSystem = { points: dripPoints, positions, speeds, roofY };
-
-    // --- Ripple pool: rings that expand where drips land ---
-    // Broad and faint. A narrow bright ring on a dark floor does not read as
-    // water — it reads as a drawn circle, which is exactly what the old
-    // 0.75→0.85 ring at 0.45 opacity looked like once the night ambient came down.
-    const rippleGeom = new THREE.RingGeometry(0.5, 0.9, 24);
-    rippleGeom.rotateX(-Math.PI / 2);
-    for (let i = 0; i < 10; i++) {
-        const mat = new THREE.MeshBasicMaterial({
-            color: 0xcfe4f0,
-            transparent: true,
-            opacity: 0,
-            depthWrite: false,
-            side: THREE.DoubleSide
-        });
-        const ring = new THREE.Mesh(rippleGeom, mat);
-        ring.position.y = 0.016;
-        ring.visible = false;
-        scene.add(ring);
-        ripplePool.push({ mesh: ring, age: 0, active: false });
-    }
-
-    // --- Dust motes / pollen drifting through the air ---
-    const DUST = 260;
-    const dustPos = new Float32Array(DUST * 3);
-    const dustPhase = new Float32Array(DUST);
-    for (let i = 0; i < DUST; i++) {
-        dustPos[i * 3 + 0] = -7.5 + Math.random() * 15;
-        dustPos[i * 3 + 1] = 0.3 + Math.random() * 5.0;
-        dustPos[i * 3 + 2] = -44 + Math.random() * 48;
-        dustPhase[i] = Math.random() * Math.PI * 2;
-    }
-    const dustGeom = new THREE.BufferGeometry();
-    dustGeom.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-    dustGeom.setAttribute('aPhase', new THREE.BufferAttribute(dustPhase, 1));
-    const dustMat = new THREE.ShaderMaterial({
-        uniforms: {
-            uTime: { value: 0 },
-            uIntensity: { value: 0.2 }
-        },
-        vertexShader: `
-            uniform float uTime;
-            attribute float aPhase;
-            void main() {
-                vec3 p = position;
-                p.x += sin(uTime * 0.13 + aPhase) * 0.4;
-                p.y += sin(uTime * 0.09 + aPhase * 2.0) * 0.3;
-                p.z += cos(uTime * 0.11 + aPhase) * 0.4;
-                vec4 mv = modelViewMatrix * vec4(p, 1.0);
-                gl_PointSize = min(2.2 * (14.0 / max(1.0, -mv.z)), 7.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            uniform float uIntensity;
-            void main() {
-                float d = length(gl_PointCoord - vec2(0.5));
-                float falloff = smoothstep(0.5, 0.05, d);
-                gl_FragColor = vec4(vec3(0.95, 0.92, 0.82), falloff * uIntensity);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    dustSystem = new THREE.Points(dustGeom, dustMat);
-    dustSystem.frustumCulled = false;
-    scene.add(dustSystem);
-}
-
-// --- Night garnish: ground fog, condensation on the panes, one restless vine ---
-
-// Cold air settling onto a warm wet floor after dark. Three horizontal planes
-// rather than a volume: at eye height you are looking along them, so each one
-// reads as a sheet of haze lying in the aisle, and three stacked at different
-// drift rates give it depth without a single ray-march.
-//
-// NormalBlending with alpha as density, not additive: fog's whole job here is to
-// *hide* the floor as it recedes. Additive would leave the floor's contrast
-// intact and paint a pale film over the top of it.
-let groundFog = null;
-const groundFogMats = [];
-function buildGroundFog() {
-    // Each layer gets its own material rather than sharing one. They sample the
-    // same noise function, so with a shared uniform block all three would show the
-    // *same* patch of fog stacked on itself; uOffset decorrelates them, which is
-    // what makes three planes read as a volume.
-    const LAYERS = [
-        { y: 0.10, scale: 0.95, drift: 0.013, alpha: 1.0, offset: [0, 0] },
-        { y: 0.24, scale: 1.05, drift: -0.009, alpha: 0.7, offset: [11.3, 4.1] },
-        { y: 0.42, scale: 1.15, drift: 0.006, alpha: 0.42, offset: [3.7, 19.6] }
-    ];
-    groundFog = new THREE.Group();
-    groundFogMats.length = 0;
-    const geom = new THREE.PlaneGeometry(17, 54);
-    geom.rotateX(-Math.PI / 2);
-    const baseMat = new THREE.ShaderMaterial({
-        uniforms: {
-            uTime: { value: 0 },
-            uNight: { value: 0 },
-            uAlpha: { value: 1 },
-            uOffset: { value: new THREE.Vector2() },
-            uColor: { value: new THREE.Color(0x9fb4bd) }
-        },
-        vertexShader: `
-            varying vec2 vUv;
-            varying vec3 vViewPos;
-            varying vec3 vViewNormal;
-            void main() {
-                vUv = uv;
-                vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                vViewPos = mv.xyz;
-                vViewNormal = normalMatrix * normal;
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            uniform float uTime;
-            uniform float uNight;
-            uniform float uAlpha;
-            uniform vec2 uOffset;
-            uniform vec3 uColor;
-            varying vec2 vUv;
-            varying vec3 vViewPos;
-            varying vec3 vViewNormal;
-            // Value noise. Two octaves is plenty — fog has no fine detail, and
-            // any more just costs fill rate on a plane this large on screen.
-            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-            float vnoise(vec2 p) {
-                vec2 i = floor(p), f = fract(p);
-                f = f * f * (3.0 - 2.0 * f);
-                return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-                           mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-            }
-            void main() {
-                vec2 uv = vUv * vec2(6.0, 19.0) + uOffset;
-                float n = vnoise(uv + vec2(uTime, uTime * 0.6)) * 0.65
-                        + vnoise(uv * 2.7 - vec2(uTime * 1.7, 0.0)) * 0.35;
-                n = smoothstep(0.42, 0.95, n);
-                // Thin out toward the ends of the house so the sheet has no edge,
-                // and fade the few metres nearest the camera: you are standing in
-                // this, and un-faded it becomes a flat wash across the screen.
-                // Fade every edge of the sheet, sides as well as ends. Without the
-                // side fade the plane's own boundary lands on the floor as a
-                // straight-edged pale rectangle in each near corner — the layers
-                // are wider than the house, so that edge is inside the view.
-                float ends = smoothstep(0.0, 0.06, vUv.y) * (1.0 - smoothstep(0.94, 1.0, vUv.y))
-                           * smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
-                float near = smoothstep(2.5, 9.0, length(vViewPos));
-                // Grazing term — the whole reason this reads as fog rather than as
-                // paint. A sheet of haze contributes in proportion to how much of
-                // it a sightline crosses: looking along it, metres; looking
-                // straight down at it, millimetres. Without this the layer nearest
-                // the camera is seen face-on and lands on the floor as a flat
-                // white smear.
-                vec3 nrm = normalize(vViewNormal);
-                float grazing = pow(1.0 - abs(dot(nrm, normalize(-vViewPos))), 2.0);
-                float a = n * ends * near * grazing * uNight * uAlpha * 0.42;
-                if (a < 0.004) discard;
-                gl_FragColor = vec4(uColor, a);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false
-    });
-    for (const L of LAYERS) {
-        const mat = baseMat.clone();
-        mat.uniforms.uAlpha.value = L.alpha;
-        mat.uniforms.uOffset.value.set(L.offset[0], L.offset[1]);
-        const m = new THREE.Mesh(geom, mat);
-        m.position.set(0, L.y, -20);
-        m.scale.set(L.scale, 1, 1);
-        m.renderOrder = 2;
-        m.userData.fogLayer = L;
-        groundFog.add(m);
-        groundFogMats.push(mat);
-    }
-    baseMat.dispose();
-    groundFog.visible = false;
-    scene.add(groundFog);
-}
-
-// Condensation gathering on the inside of the wall panes, running down in fits
-// and starts, then letting go and falling. Each drop carries its own stall timer
-// — a real runnel hangs up on a speck of grime, swells, and goes again.
-let paneDrops = null;
-function buildPaneCondensation() {
-    const COUNT = 30;
-    const pos = new Float32Array(COUNT * 3);
-    const state = [];
-    for (let i = 0; i < COUNT; i++) {
-        const s = {
-            x: (i % 2 === 0 ? -1 : 1) * 7.72,
-            y: 1.4 + Math.random() * 3.4,
-            z: -44 + Math.random() * 48,
-            v: 0,
-            stall: Math.random() * 3,
-            falling: false
-        };
-        state.push(s);
-        pos[i * 3] = s.x; pos[i * 3 + 1] = s.y; pos[i * 3 + 2] = s.z;
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.ShaderMaterial({
-        uniforms: { uNight: { value: 0 } },
-        vertexShader: `
-            void main() {
-                vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                // Hard clamp — a drop can pass close to the camera, and an
-                // unclamped attenuated point becomes a screen-filling quad.
-                gl_PointSize = clamp(26.0 / max(0.6, -mv.z), 1.0, 7.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            void main() {
-                vec2 p = gl_PointCoord - vec2(0.5);
-                // Slightly taller than wide: a bead of water on glass, not a dot.
-                p.y *= 0.62;
-                float a = smoothstep(0.5, 0.1, length(p));
-                if (a < 0.02) discard;
-                gl_FragColor = vec4(0.80, 0.88, 0.94, a * 0.5);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    const points = new THREE.Points(geom, mat);
-    points.frustumCulled = false;
-    scene.add(points);
-    paneDrops = { points, positions: pos, state };
-}
-
-function updatePaneCondensation(delta) {
-    if (!paneDrops) return;
-    const { positions, state } = paneDrops;
-    for (let i = 0; i < state.length; i++) {
-        const s = state[i];
-        if (s.stall > 0) {
-            // Hung up on the glass, swelling. Nothing moves.
-            s.stall -= delta;
-        } else if (!s.falling) {
-            // Creeping down the pane, held back by surface tension.
-            s.v = Math.min(0.35, s.v + delta * 0.5);
-            s.y -= s.v * delta;
-            if (Math.random() < delta * 0.7) { s.stall = 0.4 + Math.random() * 2.5; s.v = 0; }
-            // Occasionally it detaches from the glass entirely and drops.
-            if (Math.random() < delta * 0.06) { s.falling = true; s.v = 0.4; }
-        } else {
-            s.v += delta * 9.8;
-            s.y -= s.v * delta;
-            s.x += (s.x > 0 ? -1 : 1) * delta * 0.05; // clears the wall base as it goes
-        }
-        if (s.y <= 0.03) {
-            if (s.falling) spawnRipple(s.x, s.z);
-            s.x = (i % 2 === 0 ? -1 : 1) * 7.72;
-            s.y = 2.4 + Math.random() * 3.2;
-            s.z = -44 + Math.random() * 48;
-            s.v = 0;
-            s.falling = false;
-            s.stall = Math.random() * 4;
-        }
-        positions[i * 3] = s.x;
-        positions[i * 3 + 1] = s.y;
-        positions[i * 3 + 2] = s.z;
-    }
-    paneDrops.points.geometry.attributes.position.needsUpdate = true;
-}
-
-// One vine that will not hold still. Everything else in here is merged into a
-// single static mesh, which is the right call for 300 metres of ivy — but a room
-// where nothing at all moves reads as a photograph. This is a separate group
-// pivoted at the beam it hangs from, swinging on two beats so it never looks like
-// a metronome.
-let swayVine = null;
-function buildSwayingVine() {
-    const anchor = new THREE.Vector3(-1.7, 3.0, -11.0);
-    const pts = [];
-    const len = 1.9;
-    for (let s = 0; s <= 6; s++) {
-        const f = s / 6;
-        pts.push(new THREE.Vector3(
-            Math.sin(f * 2.2) * 0.16,
-            -f * len,
-            Math.sin(f * 3.1) * 0.1
-        ));
-    }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    swayVine = new THREE.Group();
-    swayVine.position.copy(anchor);
-    const stem = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 22, 0.012, 5, false),
-        new THREE.MeshStandardMaterial({ color: 0x3c4a24, roughness: 0.9, metalness: 0 })
-    );
-    swayVine.add(stem);
-
-    const leafMat = new THREE.MeshStandardMaterial({
-        map: makeIvyLeafTexture(), alphaTest: 0.4, transparent: false,
-        side: THREE.DoubleSide, roughness: 0.75, metalness: 0
-    });
-    const leafGeom = new THREE.PlaneGeometry(1, 1);
-    const COUNT = 22;
-    const leaves = new THREE.InstancedMesh(leafGeom, leafMat, COUNT);
-    const _m = new THREE.Matrix4();
-    const _q = new THREE.Quaternion();
-    const _e = new THREE.Euler();
-    for (let i = 0; i < COUNT; i++) {
-        const p = curve.getPointAt(Math.min(0.99, (i + 0.5) / COUNT));
-        _e.set(Math.random() * 0.9 - 0.45, Math.random() * Math.PI * 2, Math.random() * 0.9 - 0.45);
-        _q.setFromEuler(_e);
-        const s = 0.075 + Math.random() * 0.06;
-        _m.compose(
-            new THREE.Vector3(p.x + (Math.random() - 0.5) * 0.05, p.y, p.z + (Math.random() - 0.5) * 0.05),
-            _q, new THREE.Vector3(s, s, s));
-        leaves.setMatrixAt(i, _m);
-    }
-    leaves.instanceMatrix.needsUpdate = true;
-    leaves.frustumCulled = false;
-    swayVine.add(leaves);
-    scene.add(swayVine);
-}
-
-function updateSwayingVine(now) {
-    if (!swayVine) return;
-    const t = now / 1000;
-    // Two incommensurate periods, so the swing never repeats on a beat you can
-    // count. Amplitude is a couple of degrees — draughty, not windy.
-    swayVine.rotation.z = Math.sin(t * 0.41) * 0.045 + Math.sin(t * 0.97 + 1.1) * 0.016;
-    swayVine.rotation.x = Math.sin(t * 0.33 + 2.0) * 0.03;
-}
-
-function spawnRipple(x, z) {
-    const free = ripplePool.find(r => !r.active);
-    if (!free) return;
-    free.active = true;
-    free.age = 0;
-    free.mesh.position.x = x;
-    free.mesh.position.z = z;
-    free.mesh.visible = true;
-}
-
-function updateParticles(now, delta) {
-    const t = now / 1000;
-
-    // Drips fall, land, and respawn at the roof
-    if (dripSystem) {
-        const { points, positions, speeds, roofY } = dripSystem;
-        for (let i = 0; i < speeds.length; i++) {
-            positions[i * 3 + 1] -= speeds[i] * delta;
-            if (positions[i * 3 + 1] <= 0.02) {
-                if (Math.random() < 0.6) spawnRipple(positions[i * 3], positions[i * 3 + 2]);
-                const x = -7.5 + Math.random() * 15;
-                positions[i * 3 + 0] = x;
-                positions[i * 3 + 1] = roofY(x) - Math.random() * 1.5;
-                positions[i * 3 + 2] = -44 + Math.random() * 48;
-            }
-        }
-        points.geometry.attributes.position.needsUpdate = true;
-    }
-
-    // Ripples expand and fade over ~0.9 s
-    for (const r of ripplePool) {
-        if (!r.active) continue;
-        r.age += delta;
-        const k = r.age / 0.9;
-        if (k >= 1) {
-            r.active = false;
-            r.mesh.visible = false;
-            continue;
-        }
-        const s = 0.08 + k * 0.55;
-        r.mesh.scale.set(s, 1, s);
-        // Fades in fast then out, so it never appears at full strength — a ripple
-        // is a disturbance you half-notice, not an outline.
-        r.mesh.material.opacity = 0.17 * Math.min(1, k * 6) * (1 - k) * (1 - k);
-    }
-
-    // Dust + firefly shader clocks
-    if (dustSystem) dustSystem.material.uniforms.uTime.value = t;
-    if (fireflySystem) fireflySystem.material.uniforms.uTime.value = t;
-
-    // Night garnish: fog sheets drift at their own rates, condensation runs.
-    if (groundFog) {
-        groundFog.visible = groundFogMats[0].uniforms.uNight.value > 0.02;
-        if (groundFog.visible) {
-            for (let i = 0; i < groundFog.children.length; i++) {
-                const layer = groundFog.children[i];
-                groundFogMats[i].uniforms.uTime.value = t * 0.02;
-                // Each sheet creeps along the house at its own pace; the parallax
-                // between them is what reads as depth in three flat planes.
-                layer.position.z = -20 + Math.sin(t * layer.userData.fogLayer.drift) * 6;
-            }
-        }
-    }
-    updatePaneCondensation(delta);
-
-    // Ground mist drifts slowly through the trees; denser at night
-    const mistDayFactor = 0.06 + (1 - currentDayness) * 0.16;
-    for (const sprite of mistSprites) {
-        sprite.position.x += sprite.userData.vx * delta;
-        sprite.position.z += sprite.userData.vz * delta;
-        // Keep mist out of the greenhouse and from wandering off into the void
-        const p = sprite.position;
-        const insideX = p.x > GREENHOUSE_BOUNDS.xMin - 1 && p.x < GREENHOUSE_BOUNDS.xMax + 1;
-        const insideZ = p.z > GREENHOUSE_BOUNDS.zMin - 1 && p.z < GREENHOUSE_BOUNDS.zMax + 1;
-        if ((insideX && insideZ) || Math.abs(p.x) > 60 || p.z < -100 || p.z > 50) {
-            sprite.userData.vx *= -1;
-            sprite.userData.vz *= -1;
-        }
-        sprite.material.opacity = sprite.userData.baseOpacity * mistDayFactor
-            * (0.85 + 0.15 * Math.sin(t * 0.21 + p.x));
-    }
-}
-
-// --- Vines, ivy, hanging baskets, big ferns (interior overgrowth) ---
-
-function makeIvyLeafTexture() {
-    if (sharedAssets.ivyTex) return sharedAssets.ivyTex;
-    const SIZE = 64;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    // Three-lobed ivy leaf pointing down, stem at top
-    const grad = ctx.createRadialGradient(32, 30, 4, 32, 32, 32);
-    grad.addColorStop(0, '#4f8a3c');
-    grad.addColorStop(0.7, '#33632a');
-    grad.addColorStop(1, '#1d4019');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(32, 6);                                  // stem joint
-    ctx.bezierCurveTo(14, 4, 2, 18, 10, 30);            // left basal lobe
-    ctx.bezierCurveTo(2, 36, 12, 50, 22, 44);           // left mid lobe
-    ctx.bezierCurveTo(24, 56, 40, 56, 42, 44);          // center tip
-    ctx.bezierCurveTo(52, 50, 62, 36, 54, 30);          // right mid lobe
-    ctx.bezierCurveTo(62, 18, 50, 4, 32, 6);            // right basal lobe
-    ctx.closePath();
-    ctx.fill();
-    // Veins
-    ctx.strokeStyle = 'rgba(190, 220, 170, 0.5)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(32, 8); ctx.lineTo(32, 52);
-    ctx.moveTo(32, 22); ctx.lineTo(14, 32);
-    ctx.moveTo(32, 22); ctx.lineTo(50, 32);
-    ctx.moveTo(32, 14); ctx.lineTo(12, 18);
-    ctx.moveTo(32, 14); ctx.lineTo(52, 18);
-    ctx.stroke();
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    sharedAssets.ivyTex = tex;
-    return tex;
-}
-
-function buildVinesAndIvy() {
-    const tubeGeoms = [];
-    const leafMatrices = [];
-    const _m = new THREE.Matrix4();
-    const _q = new THREE.Quaternion();
-    const _e = new THREE.Euler();
-
-    // One vine: tube along a curve + leaf transforms scattered along it
-    function addVine(points, leafEvery = 0.1, leafScale = 1) {
-        const curve = new THREE.CatmullRomCurve3(points);
-        const len = curve.getLength();
-        const segs = Math.max(6, Math.floor(len * 5));
-        tubeGeoms.push(new THREE.TubeGeometry(curve, segs, 0.013, 5, false));
-        const count = Math.max(2, Math.floor(len / leafEvery));
-        for (let i = 0; i < count; i++) {
-            const tt = Math.min(0.98, (i + Math.random() * 0.6) / count);
-            const p = curve.getPointAt(tt);
-            _e.set(Math.random() * 0.9 - 0.45, Math.random() * Math.PI * 2, Math.random() * 0.9 - 0.45);
-            _q.setFromEuler(_e);
-            const s = (0.07 + Math.random() * 0.07) * leafScale;
-            _m.compose(
-                new THREE.Vector3(
-                    p.x + (Math.random() - 0.5) * 0.06,
-                    p.y + (Math.random() - 0.5) * 0.06,
-                    p.z + (Math.random() - 0.5) * 0.06
-                ),
-                _q,
-                new THREE.Vector3(s, s, s)
-            );
-            leafMatrices.push(_m.clone());
-        }
-    }
-
-    // 1. Ivy climbing the side walls from the floor (inside, hugging the glass)
-    for (const wx of [-7.75, 7.75]) {
-        for (let i = 0; i < 5; i++) {
-            const z0 = -42 + Math.random() * 44;
-            const h = 3.2 + Math.random() * 2.2;
-            const pts = [];
-            const steps = 6;
-            for (let s = 0; s <= steps; s++) {
-                const f = s / steps;
-                pts.push(new THREE.Vector3(
-                    wx + (Math.random() - 0.5) * 0.18,
-                    f * h,
-                    z0 + Math.sin(f * Math.PI * 2 + i) * 0.7 + (Math.random() - 0.5) * 0.3
-                ));
-            }
-            addVine(pts, 0.1);
-        }
-    }
-
-    // 2. Vines dangling from the cross beams (y=3) over the aisle and tables
-    for (let beam = 0; beam < 10; beam++) {
-        const bz = -beam * 4;
-        const danglers = 2 + (beam % 2);
-        for (let d = 0; d < danglers; d++) {
-            const bx = -6 + Math.random() * 12;
-            const len = 0.9 + Math.random() * 1.4;
-            const sway = (Math.random() - 0.5) * 0.5;
-            const pts = [];
-            const steps = 4;
-            for (let s = 0; s <= steps; s++) {
-                const f = s / steps;
-                pts.push(new THREE.Vector3(
-                    bx + sway * f * f,
-                    3.0 - f * len,
-                    bz + Math.sin(f * Math.PI) * 0.2
-                ));
-            }
-            addVine(pts, 0.09);
-        }
-    }
-
-    // 3. Runners weaving along the trellises above the tables
-    for (const tx of [-3, 3]) {
-        for (let run = 0; run < 3; run++) {
-            const z0 = -36 + run * 14 + Math.random() * 4;
-            const runLen = 6 + Math.random() * 5;
-            const pts = [];
-            const steps = 7;
-            for (let s = 0; s <= steps; s++) {
-                const f = s / steps;
-                pts.push(new THREE.Vector3(
-                    tx + Math.sin(f * Math.PI * 3) * 0.65,
-                    3.04 + Math.sin(f * Math.PI * 5) * 0.06 - (s % 2) * 0.12,
-                    z0 + f * runLen
-                ));
-            }
-            addVine(pts, 0.09);
-        }
-    }
-
-    const stemMat = new THREE.MeshStandardMaterial({
-        color: 0x3c4a24, roughness: 0.9, metalness: 0
-    });
-    const stems = new THREE.Mesh(mergeGeometries(tubeGeoms), stemMat);
-    stems.castShadow = false;
-    stems.receiveShadow = false;
-    scene.add(stems);
-
-    const ivyMat = new THREE.MeshStandardMaterial({
-        map: makeIvyLeafTexture(),
-        alphaTest: 0.4,
-        transparent: false,
-        side: THREE.DoubleSide,
-        roughness: 0.75,
-        metalness: 0
-    });
-    const leafGeom = new THREE.PlaneGeometry(1, 1);
-    const leaves = new THREE.InstancedMesh(leafGeom, ivyMat, leafMatrices.length);
-    for (let i = 0; i < leafMatrices.length; i++) leaves.setMatrixAt(i, leafMatrices[i]);
-    leaves.instanceMatrix.needsUpdate = true;
-    leaves.frustumCulled = false;
-    scene.add(leaves);
-
-    buildHangingBaskets();
-    buildBigFerns();
-}
-
-function buildHangingBaskets() {
-    const potMat = getPotMaterial();
-    const soilMat = getSoilMaterial();
-    const cordMat = new THREE.MeshBasicMaterial({ color: 0x1f140b });
-    const foliageMat = new THREE.MeshStandardMaterial({
-        map: makeFoliageClumpTexture(),
-        alphaTest: 0.45,
-        transparent: false,
-        side: THREE.DoubleSide,
-        roughness: 0.85,
-        metalness: 0,
-        color: 0x9cc488
-    });
-
-    const basketSpots = [
-        [-3, -6], [3, -10], [-3, -18], [3, -26], [-3, -34]
-    ];
-    for (const [bx, bz] of basketSpots) {
-        const g = new THREE.Group();
-        g.position.set(bx + (Math.random() - 0.5) * 0.8, 2.35, bz);
-
-        const bowl = new THREE.Mesh(
-            new THREE.SphereGeometry(0.26, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
-            potMat
-        );
-        bowl.castShadow = true;
-        g.add(bowl);
-        const soil = new THREE.Mesh(new THREE.CircleGeometry(0.25, 14), soilMat);
-        soil.rotation.x = -Math.PI / 2;
-        soil.position.y = 0.01;
-        g.add(soil);
-
-        // Three cords up to the cross-beam level (y=3 world)
-        const cordLen = 3.0 - g.position.y;
-        for (let c = 0; c < 3; c++) {
-            const a = (c / 3) * Math.PI * 2;
-            const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, cordLen, 4), cordMat);
-            const topX = 0, topZ = 0;
-            const botX = Math.cos(a) * 0.24, botZ = Math.sin(a) * 0.24;
-            cord.position.set((topX + botX) / 2, cordLen / 2, (topZ + botZ) / 2);
-            cord.rotation.z = Math.atan2(botX - topX, cordLen);
-            cord.rotation.x = -Math.atan2(botZ - topZ, cordLen);
-            g.add(cord);
-        }
-
-        // Foliage tuft bursting out of the bowl
-        for (let f = 0; f < 3; f++) {
-            const quad = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.55), foliageMat);
-            quad.position.y = 0.16;
-            quad.rotation.set((Math.random() - 0.5) * 0.5, (f / 3) * Math.PI, (Math.random() - 0.5) * 0.4);
-            g.add(quad);
-        }
-
-        // Trailing strands spilling over the rim
-        const ivyMat = new THREE.MeshStandardMaterial({
-            map: makeIvyLeafTexture(), alphaTest: 0.4, side: THREE.DoubleSide,
-            roughness: 0.75, metalness: 0
-        });
-        const strandLeaf = new THREE.PlaneGeometry(0.09, 0.09);
-        for (let v = 0; v < 4; v++) {
-            const a = Math.random() * Math.PI * 2;
-            const sx = Math.cos(a) * 0.22, sz = Math.sin(a) * 0.22;
-            const drop = 0.5 + Math.random() * 0.7;
-            for (let s = 0; s < 6; s++) {
-                const f = s / 5;
-                const leaf = new THREE.Mesh(strandLeaf, ivyMat);
-                leaf.position.set(sx * (1 + f * 0.5), 0.02 - f * drop, sz * (1 + f * 0.5));
-                leaf.rotation.set(Math.random() * 0.8 - 0.4, Math.random() * Math.PI * 2, Math.random() * 0.8 - 0.4);
-                g.add(leaf);
-            }
-        }
-        scene.add(g);
-    }
-}
-
-function buildBigFerns() {
-    const fernTex = makeFernTexture();
-    const potMat = getPotMaterial();
-    const soilMat = getSoilMaterial();
-    const fernMat = new THREE.MeshStandardMaterial({
-        map: fernTex, alphaTest: 0.4, transparent: false, side: THREE.DoubleSide,
-        roughness: 0.9, metalness: 0, color: 0xc4d8ba
-    });
-
-    const spots = [
-        [-6.9, -43.6], [6.9, -43.6], [-6.9, 3.6], [6.9, 3.6],
-        [-6.9, -20.2], [6.9, -28.4]
-    ];
-    for (const [fx, fz] of spots) {
-        const g = new THREE.Group();
-        g.position.set(fx, 0, fz);
-        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.25, 0.42, 16), potMat);
-        pot.position.y = 0.21;
-        pot.castShadow = true;
-        pot.receiveShadow = true;
-        g.add(pot);
-        const soil = new THREE.Mesh(new THREE.CircleGeometry(0.31, 14), soilMat);
-        soil.rotation.x = -Math.PI / 2;
-        soil.position.y = 0.41;
-        g.add(soil);
-        const fronds = 4;
-        for (let f = 0; f < fronds; f++) {
-            const quad = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.15), fernMat);
-            quad.position.y = 0.95;
-            quad.rotation.y = (f / fronds) * Math.PI;
-            quad.rotation.z = (Math.random() - 0.5) * 0.15;
-            g.add(quad);
-        }
-        g.rotation.y = Math.random() * Math.PI * 2;
-        g.scale.setScalar(0.85 + Math.random() * 0.4);
-        scene.add(g);
-    }
-}
-
-// --- Mess: moss, fallen leaves, and worn clutter props ---
-
-function makeMossTexture() {
-    if (sharedAssets.mossTex) return sharedAssets.mossTex;
-    const SIZE = 64;
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = SIZE;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, SIZE, SIZE);
-    for (let i = 0; i < 350; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const d = Math.pow(Math.random(), 0.5) * SIZE * 0.46;
-        const x = SIZE / 2 + Math.cos(a) * d;
-        const y = SIZE / 2 + Math.sin(a) * d;
-        const g = 70 + Math.random() * 60;
-        ctx.fillStyle = `rgba(${g * 0.45|0},${g|0},${g * 0.35|0},${0.5 + Math.random() * 0.5})`;
-        ctx.beginPath();
-        ctx.arc(x, y, 0.8 + Math.random() * 2.2, 0, Math.PI * 2);
-        ctx.fill();
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    sharedAssets.mossTex = tex;
-    return tex;
-}
+// --- Clutter props (crates, hose, soil bags, nested pot stacks, tabletop stains) ---
+// Interactive watering cans and broken terracotta pots/shards live in realism-props.js.
 
 function buildClutter() {
     const potMat = getPotMaterial();
-    const soilMat = getSoilMaterial();
+    const soilMat = getFlatSoilMaterial();
     const _m = new THREE.Matrix4();
     const _q = new THREE.Quaternion();
     const _e = new THREE.Euler();
 
     // --- Stacked wooden crates in the front corner ---
-    const crateMat = makeWoodMaterial({ repeat: [1, 1], roughness: 0.9, color: 0x9a7c58 });
+    const crateMat = makeWoodMaterial({ repeat: [1, 1] });
     const crates = [
         { p: [-6.6, 0.35, -43.2], s: 0.7, ry: 0.1 },
         { p: [-5.7, 0.3, -43.5], s: 0.6, ry: -0.35 },
@@ -3704,49 +1372,8 @@ function buildClutter() {
         scene.add(crate);
     }
 
-    // --- Galvanized watering can by the aisle ---
-    const galvMat = new THREE.MeshStandardMaterial({ color: 0x8a9298, metalness: 0.85, roughness: 0.4 });
-    const can = new THREE.Group();
-    can.position.set(1.15, 0, -9.4);
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.3, 14), galvMat);
-    body.position.y = 0.15;
-    body.castShadow = true;
-    can.add(body);
-    const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.03, 0.36, 8), galvMat);
-    spout.position.set(0.2, 0.22, 0);
-    spout.rotation.z = -Math.PI / 3.2;
-    can.add(spout);
-    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.012, 6, 12, Math.PI), galvMat);
-    handle.position.set(-0.13, 0.27, 0);
-    handle.rotation.z = Math.PI / 2.4;
-    can.add(handle);
-    can.rotation.y = 0.7;
-    scene.add(can);
-
-    // --- Tipped-over broken pot with spilled soil and shards ---
-    const tipped = new THREE.Group();
-    tipped.position.set(-1.35, 0, -23.2);
-    const tpot = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.105, 0.2, 18, 1, true), potMat);
-    tpot.rotation.z = Math.PI / 2;
-    tpot.rotation.y = 0.4;
-    tpot.position.y = 0.13;
-    tpot.castShadow = true;
-    tipped.add(tpot);
-    const spill = new THREE.Mesh(new THREE.CircleGeometry(0.28, 12), soilMat);
-    spill.rotation.x = -Math.PI / 2;
-    spill.position.set(0.28, 0.017, 0.05);
-    spill.scale.set(1.4, 1, 0.8);
-    tipped.add(spill);
-    for (let s = 0; s < 3; s++) {
-        const shard = new THREE.Mesh(new THREE.CircleGeometry(0.06 + Math.random() * 0.04, 3), potMat);
-        shard.position.set(0.2 + Math.random() * 0.4, 0.02, -0.2 + Math.random() * 0.4);
-        shard.rotation.set(-Math.PI / 2 + (Math.random() - 0.5) * 0.5, 0, Math.random() * Math.PI);
-        tipped.add(shard);
-    }
-    tipped.rotation.y = Math.random() * Math.PI * 2;
-    scene.add(tipped);
-
     // --- Coiled garden hose by the door ---
+    const galvMat = new THREE.MeshStandardMaterial({ color: 0x8a9298, metalness: 0.85, roughness: 0.4 });
     const hoseMat = new THREE.MeshStandardMaterial({ color: 0x274d2a, roughness: 0.6, metalness: 0 });
     const hose = new THREE.Group();
     hose.position.set(6.7, 0, 3.5);
@@ -3764,8 +1391,6 @@ function buildClutter() {
     scene.add(hose);
 
     // --- Bags of potting soil slumped against the bases ---
-    // One open and half used with its contents spilling out, one still sealed and
-    // lying flat where it was dropped, plus a third leaning further down the row.
     const bagMat = new THREE.MeshStandardMaterial({ color: 0x33281c, roughness: 1, metalness: 0 });
     const bags = [
         { p: [7.45, 0.3, -12.3], rot: [0, 0, 0.42], s: [1, 0.85, 0.6], spill: [7.1, -12.0] },
@@ -3789,34 +1414,28 @@ function buildClutter() {
     }
 
     // --- Stacks of empty pots, nested rim-to-rim ---
-    // Nested pots do not sit one on top of another; each drops most of the way
-    // into the one below, so a stack of six is only about knee high and every rim
-    // shows as a ring. The lean accumulates up the stack the way a real one does.
     const stacks = [
         { x: -6.2, z: -18.4, n: 7, lean: 0.035, ry: 0.4 },
         { x: 6.4, z: -37.2, n: 5, lean: -0.05, ry: -1.1 },
-        // Kept out of the centre aisle: nothing here has collision, and a stack
-        // in the walkway is a stack you walk straight through every lap.
         { x: 5.95, z: 2.6, n: 4, lean: 0.06, ry: 2.2 }
     ];
-    stacks.forEach((st, si) => {
+    const bodyGeom = sharedGeometry('pot-body', createPatinaPotBodyGeometry);
+    const rimGeom = sharedGeometry('pot-rim', createPatinaPotRimGeometry);
+    stacks.forEach((st) => {
         const g = new THREE.Group();
         g.position.set(st.x, 0, st.z);
         g.rotation.y = st.ry;
-        const stackMat = getPotVariantMaterial(si * 2);
-        const bodyGeom = new THREE.CylinderGeometry(0.155, 0.105, 0.2, 16, 1, true);
-        const rimGeom = new THREE.TorusGeometry(0.155, 0.012, 6, 16);
         for (let i = 0; i < st.n; i++) {
-            const y = 0.045 * i;      // nesting depth, not pot height
+            const y = 0.045 * i;
             const tilt = st.lean * i;
-            const body = new THREE.Mesh(bodyGeom, stackMat);
+            const body = new THREE.Mesh(bodyGeom, potMat);
             body.position.set(Math.sin(tilt) * 0.1 * i, y + 0.1, 0);
             body.rotation.z = tilt;
             body.rotation.y = i * 1.3;
             body.castShadow = true;
             body.receiveShadow = true;
             g.add(body);
-            const rim = new THREE.Mesh(rimGeom, stackMat);
+            const rim = new THREE.Mesh(rimGeom, potMat);
             rim.position.set(body.position.x, y + 0.205, 0);
             rim.rotation.set(Math.PI / 2, 0, tilt);
             g.add(rim);
@@ -3829,7 +1448,6 @@ function buildClutter() {
     stainCanvas.width = stainCanvas.height = 128;
     const sctx = stainCanvas.getContext('2d');
     sctx.clearRect(0, 0, 128, 128);
-    // Ragged ring (where a wet pot sat) with a faint inner blotch
     sctx.strokeStyle = 'rgba(255,255,255,0.9)';
     for (let i = 0; i < 3; i++) {
         sctx.lineWidth = 3 + Math.random() * 4;
@@ -3882,9 +1500,13 @@ function addFlowerFoliage(stem, variantIdx, positionIndex, stemMaterial) {
     const length = tulip ? .23 : .14;
     const width = tulip ? .052 : variant === 4 ? .092 : .066;
     const geometry = sharedGeometry(`flower-leaf-${variant}`, () =>
-        createBotanicalLeafGeometry(width, length, 317 + variant * 13));
-    if (!sharedLeafMat) sharedLeafMat = createBotanicalLeafMaterial();
+        createBotanicalLeafGeometry(width, length, 317 + variant * 13, { rings: 8 }));
+    if (!sharedLeafMat) {
+        sharedLeafMat = createBotanicalLeafMaterial();
+        sharedLeafMat.userData.plantRole = 'foliage';
+    }
     const leafMaterial = sharedLeafMat.clone();
+    leafMaterial.userData = { ...sharedLeafMat.userData, shared: false, plantRole: 'foliage' };
     const petioleGeometry = sharedGeometry('flower-leaf-petiole', () =>
         new THREE.CylinderGeometry(.0011, .0017, .02, 6).translate(0, .01, 0));
     const count = tulip ? 3 : variant === 4 ? 6 : 5;
@@ -3910,7 +1532,7 @@ function createLeafGeometry(variant = 0) {
     sharedAssets.leafGeometries ||= new Map();
     const index = Math.abs(variant | 0) % 3;
     if (!sharedAssets.leafGeometries.has(index)) {
-        const geometry = createBotanicalLeafGeometry([.152, .16, .168][index], .24, [3, 19, 41][index]);
+        const geometry = createBotanicalLeafGeometry([.152, .16, .168][index], .24, [3, 19, 41][index], { rings: 8 });
         geometry.userData.shared = true;
         sharedAssets.leafGeometries.set(index, geometry);
     }
@@ -3949,15 +1571,14 @@ function getStemTexture() {
 }
 
 function makeStemMaterial() {
-    return new THREE.MeshPhysicalMaterial({
+    const mat = new THREE.MeshStandardMaterial({
         color: 0x55833f,
         map: getStemTexture(),
-        roughness: 0.7,
-        metalness: 0,
-        sheen: 0.3,
-        sheenColor: new THREE.Color(0xa8cc8a),
-        sheenRoughness: 0.6
+        roughness: 0.72,
+        metalness: 0
     });
+    mat.userData.plantRole = 'stem';
+    return mat;
 }
 
 // --- Plant Generation Logic ---
@@ -3986,9 +1607,9 @@ function buildGreenhouse() {
     // Empty pots — InstancedMesh (one per pot piece) for all 120 positions
     createEmptyPotsInstanced();
 
-    // Floor
+    // Floor (interior dirt carries rising damp & moss; exterior forest floor is covered by understory)
     const floorGeometry = createWoodlandGroundGeometry();
-    const floorMaterial = createScannedGroundMaterial(renderer);
+    const floorMaterial = createScannedGroundMaterial(renderer, { organicWeathering: true });
     const forestFloorMaterial = createScannedForestFloorMaterial(renderer);
     floorMaterial.vertexColors = forestFloorMaterial.vertexColors = true;
     const floor = new THREE.Mesh(floorGeometry, [floorMaterial, forestFloorMaterial]);
@@ -3996,6 +1617,9 @@ function buildGreenhouse() {
     floor.receiveShadow = true;
     scene.add(floor);
     createWoodlandUnderstory(scene);
+    greenhouseGroundDetails = buildGreenhouseGroundDetails(scene, renderer, {
+        weatherUniforms: greenhouseWeather?.uniforms ?? null
+    });
 
     buildPottingBenches(scene, renderer);
     const numTables = 10;
@@ -4037,7 +1661,7 @@ function buildGreenhouse() {
     // The old 50 m box stretched one wood image across the entire wall.
     const doorWidth = 2.0;
     const backBaseLeftWidth = (totalWidth - doorWidth) / 2;
-    const dadoMat = createScannedWoodMaterial(renderer);
+    const dadoMat = createScannedWoodMaterial(renderer, [1, 1], { organicWeathering: true });
     function dadoRun(length, x, z, angle = 0) {
         const run = new THREE.Group();
         run.position.set(x, 0, z);
@@ -4146,7 +1770,7 @@ function buildGreenhouse() {
         for (const x of [-halfWidth - 0.04, halfWidth + 0.04]) {
             const m = new THREE.Mesh(longMullionGeom, glazingFrameMat);
             m.position.set(x, wallTopY - wallHeight / 2, z);
-            m.userData.detail = true;
+            m.userData.noShadow = true;
             ghGroup.add(m);
         }
     }
@@ -4159,13 +1783,13 @@ function buildGreenhouse() {
         // Front wall (z = -45)
         const fm = new THREE.Mesh(shortMullionGeom, glazingFrameMat);
         fm.position.set(x, wallTopY - wallHeight / 2, -45 - 0.04);
-        fm.userData.detail = true;
+        fm.userData.noShadow = true;
         ghGroup.add(fm);
         // Back wall (z = 5) — skip if mullion would land in the door gap
         if (Math.abs(x) > 1.05) {
             const bm = new THREE.Mesh(shortMullionGeom, glazingFrameMat);
             bm.position.set(x, wallTopY - wallHeight / 2, 5 + 0.04);
-            bm.userData.detail = true;
+            bm.userData.noShadow = true;
             ghGroup.add(bm);
         }
     }
@@ -4176,7 +1800,7 @@ function buildGreenhouse() {
     for (const x of [-halfWidth - 0.04, halfWidth + 0.04]) {
         const rail = new THREE.Mesh(longRailGeom, glazingFrameMat);
         rail.position.set(x, midY, zCenter);
-        rail.userData.detail = true;
+        rail.userData.noShadow = true;
         ghGroup.add(rail);
     }
     const frontRail = new THREE.Mesh(
@@ -4184,7 +1808,7 @@ function buildGreenhouse() {
         glazingFrameMat
     );
     frontRail.position.set(0, midY, -45 - 0.04);
-    frontRail.userData.detail = true;
+    frontRail.userData.noShadow = true;
     ghGroup.add(frontRail);
 
     // Cap rail at top of glass walls (along all four walls) — copper
@@ -4192,17 +1816,17 @@ function buildGreenhouse() {
     for (const x of [-halfWidth, halfWidth]) {
         const cap = new THREE.Mesh(longCapGeom, glazingFrameMat);
         cap.position.set(x, wallTopY, zCenter);
-        cap.userData.detail = true;
+        cap.userData.noShadow = true;
         ghGroup.add(cap);
     }
     const shortCapGeom = new THREE.BoxGeometry(totalWidth, 0.1, 0.12);
     const frontCap = new THREE.Mesh(shortCapGeom, glazingFrameMat);
     frontCap.position.set(0, wallTopY, -45);
-    frontCap.userData.detail = true;
+    frontCap.userData.noShadow = true;
     ghGroup.add(frontCap);
     const backCap = new THREE.Mesh(shortCapGeom, glazingFrameMat);
     backCap.position.set(0, wallTopY, 5);
-    backCap.userData.detail = true;
+    backCap.userData.noShadow = true;
     ghGroup.add(backCap);
 
     // Glass Door at the back wall (entrance)
@@ -4289,14 +1913,14 @@ function buildGreenhouse() {
         for (const dx of [-trellisHalfWidth, trellisHalfWidth]) {
             const beam = new THREE.Mesh(trellisLongBeamGeom, rafterMat);
             beam.position.set(trellisX + dx, trellisY, trellisCenterZ);
-            beam.userData.detail = true;
+            beam.userData.noShadow = true;
             ghGroup.add(beam);
         }
         for (let i = 0; i <= tslatCount; i++) {
             const z = trellisStartZ + i * tslatSpacing;
             const slat = new THREE.Mesh(trellisSlatGeom, rafterMat);
             slat.position.set(trellisX, trellisY + 0.05, z);
-            slat.userData.detail = true;
+            slat.userData.noShadow = true;
             ghGroup.add(slat);
         }
     }
@@ -4308,7 +1932,7 @@ function buildGreenhouse() {
         const zPos = -i * tableSpacing;
         const beam = new THREE.Mesh(crossBeamGeom, rafterMat);
         beam.position.set(0, trellisY, zPos);
-        beam.userData.detail = true;
+        beam.userData.noShadow = true;
         ghGroup.add(beam);
     }
 
@@ -4384,126 +2008,8 @@ function buildGreenhouse() {
         m.userData.detail = true;
     });
 
-    // Visible haze cone, as emissive *and absorbing* media.
-    //
-    // This was additive at first, and additive light can only ever brighten — it
-    // has no way to hide what is behind it. So the wall grime and the tree line
-    // kept their full contrast straight through the beam and read as a ghostly
-    // negative laid over the cone. Real dust does two things at once: it scatters
-    // light toward you, and it obscures what is behind it. That is exactly
-    // `bg * T + L` for transmittance T, and setting L = colour * (1 - T) makes it
-    // ordinary alpha-over compositing — so this uses NormalBlending, with alpha as
-    // the density of air the sightline crossed. At full density the cone replaces
-    // what is behind it instead of tinting it.
-    //
-    // Because every fragment emits the same colour, the compositing is
-    // order-independent (`c·(a₁+a₂−a₁a₂)` either way), which matters: all 20 cones
-    // are one InstancedMesh and therefore cannot be depth-sorted against each other.
-    //
-    // Three terms shape the density:
-    //   facing  — follows |dot(normal, view)|, peaking down the middle of the cone
-    //             where a sightline crosses the most air and falling to zero at the
-    //             silhouette. Removes the hard triangular edge, and is roughly the
-    //             real path length through the volume.
-    //   along   — dims with distance from the bulb, and closes off both ends. The
-    //             ramp at the rim is deliberately short so the shade keeps a crisp
-    //             edge instead of dissolving into its own glow.
-    //   near    — fades out within ~4 m of the camera, so the cone you are standing
-    //             under doesn't fill the screen. Matches how godrays actually read.
-    const shaftTopY = hoodBottomY;              // emerges from the shade rim
-    // Stop clear of the pot rims rather than at the table top. The pots are the
-    // things you aim at and click, and running the haze down through them left
-    // them veiled; the lit pool on the bench is the bulb's job anyway.
-    const shaftHeight = shaftTopY - 1.24;
-    const shaftGeom = new THREE.CylinderGeometry(hoodRimR * 0.95, 0.85, shaftHeight, 24, 1, true);
-    // One lamp misbehaves, and its haze cone has to misbehave with it or the
-    // flicker reads as a bug in the light rather than a bad fixture. All 20 cones
-    // are one InstancedMesh sharing one uniform, so the flickering one is singled
-    // out by a per-instance flag: aFlicker is 1 on that lamp and 0 on the rest.
-    const shaftFlickerAttr = new THREE.InstancedBufferAttribute(new Float32Array(numLamps), 1);
-    const shaftMat = new THREE.ShaderMaterial({
-        uniforms: {
-            uIntensity: { value: 0 },
-            uFlicker: { value: 1 },
-            // Radiance of the lit air. Over 1 so the core tone-maps to a warm
-            // near-white glow rather than flat orange paint — but only just. This
-            // was 1.7 when the room had a generous ambient fill to compete with;
-            // against the near-black night ambient the cones at that radiance
-            // saturated to opaque white and read as milk-glass lampshades.
-            uColor: { value: new THREE.Color(0xffd7a8).multiplyScalar(1.3) }
-        },
-        vertexShader: `
-            attribute float aFlicker;
-            varying vec2 vUv;
-            varying vec3 vViewPos;
-            varying vec3 vViewNormal;
-            varying float vFlicker;
-            void main() {
-                vUv = uv;
-                vFlicker = aFlicker;
-                // instanceMatrix is pure translation for every lamp, so it does
-                // not affect normals and normalMatrix alone is correct here.
-                vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-                vViewPos = mvPos.xyz;
-                vViewNormal = normalMatrix * normal;
-                gl_Position = projectionMatrix * mvPos;
-            }
-        `,
-        fragmentShader: `
-            uniform float uIntensity;
-            uniform float uFlicker;
-            uniform vec3 uColor;
-            varying vec2 vUv;
-            varying vec3 vViewPos;
-            varying vec3 vViewNormal;
-            varying float vFlicker;
-            void main() {
-                vec3 n = normalize(vViewNormal);
-                vec3 v = normalize(-vViewPos);
-                // A higher exponent keeps the glow as a narrow core down the axis
-                // instead of filling the whole cone silhouette evenly, which is
-                // what made it read as frosted plastic rather than lit air.
-                // The exponent trades core density against edge softness. A dense
-                // core is what actually hides the woods; a steep exponent is what
-                // keeps the silhouette from going with it and reading as plastic.
-                float facing = pow(abs(dot(n, v)), 3.0);
-                // v = 1 at the shade rim, 0 at the table top. The top ramp is
-                // short on purpose: a long one bled glow up over the shade and
-                // lost its edge. The geometry's top rim sits just inside the
-                // shade, so the shade occludes the cut itself.
-                float along = (1.0 - smoothstep(0.965, 1.0, vUv.y))
-                            * smoothstep(0.0, 0.42, vUv.y)
-                            * mix(0.35, 1.0, vUv.y);
-                // Short fade, and only as a safety margin. This used to ramp from
-                // 1 m to 4.5 m, which was the right answer while the cone was
-                // additive — back then a nearby cone brightened the whole
-                // background and had to be suppressed. Now that it composites
-                // over instead, that long ramp was the bug: at 2 m it left the
-                // cone barely 19% opaque, so the forest showed straight through
-                // the beam. Table collision keeps the camera at least 1 m from a
-                // lamp axis and the cone is only 0.62 m wide at eye height, so it
-                // is never entered; this just thins it if you press right up
-                // against one, rather than filling the screen with flat glow.
-                float near = smoothstep(0.3, 1.4, length(vViewPos));
-                // Alpha is density, not brightness. NormalBlending turns it into
-                // bg * (1 - a) + colour * a, so a dense core genuinely hides the
-                // woods behind it instead of adding a tint on top of them.
-                float a = uIntensity * facing * along * near * mix(1.0, uFlicker, vFlicker);
-                gl_FragColor = vec4(uColor, a);
-            }
-        `,
-        transparent: true,
-        blending: THREE.NormalBlending, // absorbs as well as emits — see above
-        depthWrite: false,
-        side: THREE.DoubleSide
-    });
-    const shaftsMesh = new THREE.InstancedMesh(shaftGeom, shaftMat, numLamps);
-    shaftGeom.setAttribute('aFlicker', shaftFlickerAttr);
-    shaftsMesh.visible = false;
-    shaftsMesh.userData.detail = true;
-    // Track a single mesh-and-material pair for night updates
+    // Volumetric lantern glow halos & soft lit-air veils live in realism-atmosphere.js.
     shaftMeshes.length = 0;
-    shaftMeshes.push(shaftsMesh);
 
     // The one bad fixture. Fixed index rather than random so it is always the
     // same lamp between reloads — a flicker that moves house every session reads
@@ -4532,13 +2038,9 @@ function buildGreenhouse() {
         );
         bulbsMesh.setMatrixAt(i, _lm);
         filamentsMesh.setMatrixAt(i, _lm);
-        _lm.compose(new THREE.Vector3(p.x, shaftTopY - shaftHeight / 2, p.z), _lq, _ls);
-        shaftsMesh.setMatrixAt(i, _lm);
-        shaftFlickerAttr.setX(i, flickers ? 1 : 0);
 
         lampSlots.push({ pos: new THREE.Vector3(p.x, bulbY, p.z), flicker: flickers });
     }
-    shaftFlickerAttr.needsUpdate = true;
 
     // Its own bulb + filament, at full scale where the instanced pair is zeroed.
     const soloBulbMat = makeBulbMaterial();
@@ -4553,10 +2055,10 @@ function buildGreenhouse() {
     ghGroup.add(soloBulb, soloFilament);
 
     // Hooded lamps are spotlights: one cached shadow view instead of six cube
-    // faces. A fixed eight-light pool follows the camera without shader-count
-    // changes; only two cast shadows. Distant emissive bulbs remain visible.
+    // faces. A tight 4-light pool follows the camera (halving fragment lighting
+    // loops on every PBR surface); the nearest two cast tight bench shadows.
     lampShadowCount = 2;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 4; i++) {
         // 2700 K tungsten. Decay 2 is the physical inverse square; with it the
         // pool of light on the bench falls off fast enough that the aisle between
         // two lamps stays genuinely dim.
@@ -4568,15 +2070,15 @@ function buildGreenhouse() {
         if (i < lampShadowCount) {
             light.castShadow = true;
             light.shadow.mapSize.set(512, 512);
-            light.shadow.camera.near = 0.04;
-            // Match the spotlight's finite range; each shadow is one depth map.
-            light.shadow.camera.far = 11;
+            light.shadow.camera.near = 0.18;
+            // Tight frustum covering bulb (y=2.53) down to floor (y=0) with margin.
+            light.shadow.camera.far = 3.6;
             light.shadow.bias = -0.00006;
             light.shadow.normalBias = 0.004;
             light.shadow.radius = 3;
-            // Rebuild only after fixture reassignment or plant changes.
+            // Rebuild only when lamps are actually lit and after reassignment/changes.
             light.shadow.autoUpdate = false;
-            light.shadow.needsUpdate = true;
+            light.shadow.needsUpdate = false;
         }
         ghGroup.add(light);
         bulbLights.push(light);
@@ -4585,7 +2087,7 @@ function buildGreenhouse() {
     // Module-shared references for night-mode updates.
     sharedAssets._bulbMat = bulbMat;
     sharedAssets._soloBulbMat = soloBulbMat;
-    sharedAssets._shaftMat = shaftMat;
+    sharedAssets._shaftMat = null;
     sharedAssets._lampFlickerIndex = FLICKER_LAMP;
 
     [cordsMesh, socketsMesh, hoodsMesh, bulbsMesh, filamentsMesh].forEach(m => {
@@ -4593,202 +2095,33 @@ function buildGreenhouse() {
         ghGroup.add(m);
     });
 
-    // Clear air: avoid visible cone shells and glowing particle decorations.
-
     // Selectively set shadow casting/receiving:
-    // - Skip detail meshes (mullions, slats, bulbs) and transparent glass — they don't
-    //   produce useful shadows but cost real GPU time.
+    // - Skip detail & noShadow meshes (mullions, slats, bulbs) and transparent glass —
+    //   they don't produce useful shadows, and static noShadow bars merge cleanly below.
     // - Opaque structural meshes still cast and receive shadows.
     ghGroup.traverse(obj => {
         if (!obj.isMesh) return;
         const isDetail = obj.userData.detail === true;
+        const noShadow = isDetail || obj.userData.noShadow === true;
         const isGlass = obj.material === glassMat || obj.material === roofGlassMat;
         if (obj.material === woodMat || obj.material === rafterMat) timberUV(obj.geometry);
         if (obj.material === glazingFrameMat) metalUV(obj.geometry);
-        obj.castShadow = !isDetail && !isGlass;
-        obj.receiveShadow = !isDetail;
+        obj.castShadow = !noShadow && !isGlass;
+        obj.receiveShadow = !noShadow;
     });
 
     mergeStaticArchitecture(ghGroup);
     scene.add(ghGroup);
 }
 
-// --- Lamps: dust in the beam, the shadow-caster pool, and the filament ramp ---
-
-// Motes suspended in the lit air under each shade. The haze cone sells the shape
-// of the beam; these sell that it is full of something. They are placed *inside*
-// the cone geometry at build time — a mote outside the beam is just a firefly —
-// and drift by a few centimetres in the shader, which is small enough that none
-// of them wanders out of it.
+// --- Lamps: the shadow-caster pool and the filament ramp ---
 let lampMotes = null;
-function buildLampMotes(slots, bulbY, botY, rTop, rBot) {
-    const PER_LAMP = 26;
-    const total = slots.length * PER_LAMP;
-    const pos = new Float32Array(total * 3);
-    const phase = new Float32Array(total);
-    const depth = new Float32Array(total);   // 0 at the shade rim, 1 at the bottom
-    const flick = new Float32Array(total);
-    let n = 0;
-    for (const slot of slots) {
-        for (let i = 0; i < PER_LAMP; i++) {
-            // Biased toward the top: that is where the light is strongest and
-            // where you actually notice dust in a beam.
-            const f = Math.pow(Math.random(), 1.6);
-            const r = (rTop + (rBot - rTop) * f) * 0.88 * Math.sqrt(Math.random());
-            const a = Math.random() * Math.PI * 2;
-            pos[n * 3 + 0] = slot.pos.x + Math.cos(a) * r;
-            pos[n * 3 + 1] = bulbY + (botY - bulbY) * f;
-            pos[n * 3 + 2] = slot.pos.z + Math.sin(a) * r;
-            phase[n] = Math.random() * Math.PI * 2;
-            depth[n] = f;
-            flick[n] = slot.flicker ? 1 : 0;
-            n++;
-        }
-    }
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geom.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
-    geom.setAttribute('aDepth', new THREE.BufferAttribute(depth, 1));
-    geom.setAttribute('aFlicker', new THREE.BufferAttribute(flick, 1));
-    const mat = new THREE.ShaderMaterial({
-        uniforms: {
-            uTime: { value: 0 },
-            uLevel: { value: 0 },
-            uFlicker: { value: 1 }
-        },
-        vertexShader: `
-            uniform float uTime;
-            attribute float aPhase;
-            attribute float aDepth;
-            attribute float aFlicker;
-            varying float vBright;
-            varying float vFlick;
-            void main() {
-                vec3 p = position;
-                // Slow convection, not wind — warm air rising off a hot bulb.
-                p.x += sin(uTime * 0.21 + aPhase) * 0.05;
-                p.y += sin(uTime * 0.17 + aPhase * 1.7) * 0.04;
-                p.z += cos(uTime * 0.19 + aPhase) * 0.05;
-                vBright = 1.0 - aDepth * 0.65;
-                vFlick = aFlicker;
-                vec4 mv = modelViewMatrix * vec4(p, 1.0);
-                // Hard clamp, always. An attenuated point that drifts near the
-                // camera otherwise rasterises as a screen-filling quad.
-                gl_PointSize = clamp(2.6 * (12.0 / max(0.5, -mv.z)), 1.0, 6.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            uniform float uLevel;
-            uniform float uFlicker;
-            varying float vBright;
-            varying float vFlick;
-            void main() {
-                float d = length(gl_PointCoord - vec2(0.5));
-                float falloff = smoothstep(0.5, 0.04, d);
-                float a = falloff * vBright * uLevel * mix(1.0, uFlicker, vFlick) * 0.5;
-                if (a < 0.003) discard;
-                gl_FragColor = vec4(1.0, 0.86, 0.66, a);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    lampMotes = new THREE.Points(geom, mat);
-    lampMotes.frustumCulled = false;
-    lampMotes.visible = false;
-    scene.add(lampMotes);
-    sharedAssets._moteMat = mat;
-}
-
-// Moths. Every one is tied to a fixture and flies a lopsided orbit around its
-// bulb — the classic moth-to-a-lamp spiral, which is a circle that keeps changing
-// its mind about radius and tilt. All of the motion is in the vertex shader, so
-// this is one draw call and one uniform write per frame for the whole swarm.
-//
-// They are billboarded points rather than modelled wings: at the range you see
-// them (across a dark greenhouse, against a bright shade) a moth is a pale flake
-// with a fluttering silhouette, and the flutter is what identifies it. That is a
-// size wobble, which a point can do.
 let lampMoths = null;
-function buildLampMoths(slots) {
-    const PER_LAMP = 3;
-    const total = slots.length * PER_LAMP;
-    const centre = new Float32Array(total * 3);
-    const orbit = new Float32Array(total * 4);   // radius, height offset, speed, phase
-    let n = 0;
-    for (const slot of slots) {
-        for (let i = 0; i < PER_LAMP; i++) {
-            centre[n * 3 + 0] = slot.pos.x;
-            centre[n * 3 + 1] = slot.pos.y;
-            centre[n * 3 + 2] = slot.pos.z;
-            orbit[n * 4 + 0] = 0.18 + Math.random() * 0.36;
-            orbit[n * 4 + 1] = -0.16 + Math.random() * 0.3;
-            orbit[n * 4 + 2] = (0.6 + Math.random() * 1.1) * (Math.random() < 0.5 ? -1 : 1);
-            orbit[n * 4 + 3] = Math.random() * Math.PI * 2;
-            n++;
-        }
-    }
-    const geom = new THREE.BufferGeometry();
-    // `position` is unused by the shader — the orbit is computed from aCentre —
-    // but three needs the attribute to work out the draw count.
-    geom.setAttribute('position', new THREE.BufferAttribute(centre, 3));
-    geom.setAttribute('aCentre', new THREE.BufferAttribute(centre, 3));
-    geom.setAttribute('aOrbit', new THREE.BufferAttribute(orbit, 4));
-    const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uLevel: { value: 0 } },
-        vertexShader: `
-            uniform float uTime;
-            attribute vec3 aCentre;
-            attribute vec4 aOrbit;
-            varying float vFlutter;
-            void main() {
-                float r = aOrbit.x, dy = aOrbit.y, sp = aOrbit.z, ph = aOrbit.w;
-                float a = uTime * sp + ph;
-                // Radius breathes and the orbit plane tilts, so the path is a
-                // wandering spiral rather than a clean ring.
-                float rr = r * (0.72 + 0.28 * sin(uTime * 0.61 + ph * 2.0));
-                vec3 p = aCentre + vec3(
-                    cos(a) * rr,
-                    dy + sin(uTime * 1.7 + ph) * 0.06 + sin(a * 2.0) * 0.03,
-                    sin(a) * rr
-                );
-                // Wingbeat. Fast, and slightly different for every moth.
-                vFlutter = 0.55 + 0.45 * sin(uTime * (24.0 + ph * 3.0));
-                vec4 mv = modelViewMatrix * vec4(p, 1.0);
-                gl_PointSize = clamp((3.4 + 2.6 * vFlutter) * (10.0 / max(0.4, -mv.z)), 1.0, 9.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            uniform float uLevel;
-            varying float vFlutter;
-            void main() {
-                vec2 p = gl_PointCoord - vec2(0.5);
-                float a = smoothstep(0.5, 0.15, length(p));
-                a *= uLevel * (0.35 + 0.4 * vFlutter);
-                if (a < 0.01) discard;
-                // Dusty pale brown, not white — and lit warm by the bulb it is
-                // circling, which is the only light reaching it.
-                gl_FragColor = vec4(0.85, 0.74, 0.56, a);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    lampMoths = new THREE.Points(geom, mat);
-    lampMoths.frustumCulled = false;
-    lampMoths.visible = false;
-    scene.add(lampMoths);
-    sharedAssets._mothMat = mat;
-}
 
 // Hand the shadow-casting lights to the fixtures nearest the camera. The lamps
 // are identical, so which light object sits in which fixture is unobservable —
 // what matters is that the pool's members never change their castShadow flag,
-// because that would alter numPointLightShadows and recompile every material.
+// because that would alter numSpotLightShadows and recompile every material.
 const _lampOrder = [];
 let lastLampAssign = 0;
 function assignLampLights(now) {
@@ -4799,33 +2132,82 @@ function assignLampLights(now) {
         _lampOrder.length = 0;
         for (let i = 0; i < lampSlots.length; i++) _lampOrder.push(i);
     }
-    const cam = camera.position;
-    _lampOrder.sort((a, b) =>
-        lampSlots[a].pos.distanceToSquared(cam) - lampSlots[b].pos.distanceToSquared(cam));
-    // Reserve the nearest fixtures for shadow casters. Retain assignments within
-    // each pool so swapping the nearest two's order does not redraw their maps.
-    const shadowCount = bulbLights.filter(light => light.castShadow).length;
-    const desired = [
-        new Set(_lampOrder.slice(0, shadowCount)),
-        new Set(_lampOrder.slice(shadowCount, bulbLights.length))
-    ];
-    const available = desired.map((slots, pool) => {
-        const retained = new Set(bulbLights
-            .filter(light => (light.castShadow ? 0 : 1) === pool && slots.has(light.userData.slot))
-            .map(light => light.userData.slot));
-        return [...slots].filter(slot => !retained.has(slot));
+    const scratch = assignLampLights._scratch || (assignLampLights._scratch = {
+        dists: [],
+        desired0: new Set(),
+        desired1: new Set(),
+        avail0: [],
+        avail1: []
     });
+    const dists = scratch.dists;
+    const cam = camera.position;
+    for (let i = 0; i < lampSlots.length; i++) {
+        dists[i] = lampSlots[i].pos.distanceToSquared(cam);
+    }
+    _lampOrder.sort((a, b) => dists[a] - dists[b]);
+
+    // Reserve the nearest fixtures for shadow casters with 0.5 m² hysteresis
+    // so walking across a bench midpoint never flaps shadow maps back and forth.
+    let shadowCount = 0;
+    for (let i = 0; i < bulbLights.length; i++) {
+        if (bulbLights[i].castShadow) shadowCount++;
+    }
+    const desired0 = scratch.desired0;
+    const desired1 = scratch.desired1;
+    desired0.clear();
+    desired1.clear();
+    const cutoffDist = shadowCount > 0 && shadowCount <= _lampOrder.length
+        ? dists[_lampOrder[shadowCount - 1]]
+        : -1;
+    for (let i = 0; i < bulbLights.length && desired0.size < shadowCount; i++) {
+        const light = bulbLights[i];
+        if (!light.castShadow) continue;
+        const slotIdx = light.userData.slot;
+        if (slotIdx >= 0 && slotIdx < lampSlots.length && dists[slotIdx] <= cutoffDist + 0.5) {
+            desired0.add(slotIdx);
+        }
+    }
+    for (let i = 0; i < _lampOrder.length && desired0.size < shadowCount; i++) {
+        desired0.add(_lampOrder[i]);
+    }
+    const nonShadowCount = bulbLights.length - shadowCount;
+    for (let i = 0; i < _lampOrder.length && desired1.size < nonShadowCount; i++) {
+        const slotIdx = _lampOrder[i];
+        if (!desired0.has(slotIdx)) desired1.add(slotIdx);
+    }
+
+    const avail0 = scratch.avail0;
+    const avail1 = scratch.avail1;
+    avail0.length = 0;
+    avail1.length = 0;
+    for (const slotIdx of desired0) {
+        let kept = false;
+        for (let i = 0; i < bulbLights.length; i++) {
+            if (bulbLights[i].castShadow && bulbLights[i].userData.slot === slotIdx) { kept = true; break; }
+        }
+        if (!kept) avail0.push(slotIdx);
+    }
+    for (const slotIdx of desired1) {
+        let kept = false;
+        for (let i = 0; i < bulbLights.length; i++) {
+            if (!bulbLights[i].castShadow && bulbLights[i].userData.slot === slotIdx) { kept = true; break; }
+        }
+        if (!kept) avail1.push(slotIdx);
+    }
+
+    // Skip rendering spotlight shadows while lamps are dark in daylight.
+    const lampsLit = lampState.level === undefined || lampState.level > 0.004;
+    let a0 = 0, a1 = 0;
     lampState.flickerLight = -1;
     for (let i = 0; i < bulbLights.length; i++) {
         const light = bulbLights[i];
-        const pool = light.castShadow ? 0 : 1;
-        if (!desired[pool].has(light.userData.slot)) light.userData.slot = available[pool].shift();
+        const isShadow = light.castShadow;
+        const desired = isShadow ? desired0 : desired1;
+        if (!desired.has(light.userData.slot)) {
+            light.userData.slot = isShadow ? avail0[a0++] : avail1[a1++];
+        }
         const slot = lampSlots[light.userData.slot];
-        // Only the lights that cast shadows care about having moved, and only if
-        // they actually did — walking a few metres usually leaves the nearest four
-        // fixtures the same four, and re-rendering six cube faces for a light that
-        // did not move is pure waste.
-        if (light.castShadow && !light.position.equals(slot.pos)) {
+        if (isShadow && lampsLit && !light.position.equals(slot.pos)) {
             light.shadow.needsUpdate = true;
         }
         light.position.copy(slot.pos);
@@ -4836,12 +2218,15 @@ function assignLampLights(now) {
 }
 
 // Something that casts a shadow has appeared, moved or gone. Shadow maps here are
-// on-demand (see setupLighting), so they have to be told.
-function invalidateShadows() {
-    if (sunLight) sunLight.shadow.needsUpdate = true;
-    if (moonLight) moonLight.shadow.needsUpdate = true;
-    for (const light of bulbLights) {
-        if (light.castShadow) light.shadow.needsUpdate = true;
+// on-demand (see setupLighting), so only active lights are marked dirty unless forced.
+function invalidateShadows(force = false) {
+    if (sunLight && (force || sunLight.intensity > 0.001)) sunLight.shadow.needsUpdate = true;
+    if (moonLight && (force || moonLight.intensity > 0.001)) moonLight.shadow.needsUpdate = true;
+    const lampsActive = force || typeof lampState === 'undefined' || lampState.level === undefined || lampState.level > 0.004;
+    if (lampsActive) {
+        for (const light of bulbLights) {
+            if (light.castShadow) light.shadow.needsUpdate = true;
+        }
     }
 }
 
@@ -4866,6 +2251,8 @@ function updateLamps(now, delta) {
     // Updating it only on the solar tick left it stale for up to two minutes.
     warmFill.intensity = 0.6 * currentDayness + 2.4 * (1 - currentDayness) * lvl;
     const lit = lvl > 0.004;
+    const wasLit = !!lampState._wasLit;
+    lampState._wasLit = lit;
     // Radiant output climbs far faster than temperature, so the perceived
     // brightness curve is steep while the colour is still crawling up from ember.
     const glow = Math.pow(lvl, 2.2);
@@ -4884,6 +2271,7 @@ function updateLamps(now, delta) {
         const light = bulbLights[i];
         light.visible = true;
         if (!lit) { light.intensity = 0; continue; }
+        if (!wasLit && light.castShadow) light.shadow.needsUpdate = true;
         const f = i === lampState.flickerLight ? lampState.flicker : 1;
         light.intensity = LAMP_PEAK * glow * f;
         light.color.copy(_lampColor);
@@ -4894,16 +2282,6 @@ function updateLamps(now, delta) {
     if (sharedAssets._soloBulbMat) {
         sharedAssets._soloBulbMat.emissiveIntensity = glow * 1.8 * lampState.flicker;
     }
-    // Haze cone density — alpha, i.e. how much of the background the beam hides,
-    // which is a separate dial from the radiance above. Over 1 because the
-    // shader's facing/along/near terms scale it well down everywhere except the
-    // core; the peak alpha this produces is a little over half, so the beam is
-    // genuinely translucent lit air. It used to be pinned high enough to occlude
-    // the woods completely, and a fully opaque beam is not a beam — it is a cone.
-    // The cone is DoubleSide, so a sightline through it crosses two faces and the
-    // alpha compounds as 1-(1-a)². 0.38 per face gives a peak around 0.6 — dense
-    // enough to soften what is behind the beam, translucent enough to still be
-    // lit air rather than a cone-shaped object.
     if (sharedAssets._shaftMat) {
         sharedAssets._shaftMat.uniforms.uIntensity.value = glow * 0.035;
         sharedAssets._shaftMat.uniforms.uFlicker.value = lampState.flicker;
@@ -4916,43 +2294,12 @@ function updateLamps(now, delta) {
         u.uLevel.value = glow;
         u.uFlicker.value = lampState.flicker;
     }
-    // Moths only come to a lit lamp, and they take a moment to find it — hence
-    // the extra ramp rather than reusing `glow` directly.
     if (lampMoths) {
         lampMoths.visible = lit;
         const u = sharedAssets._mothMat.uniforms;
         u.uTime.value = t;
         u.uLevel.value = THREE.MathUtils.smoothstep(lvl, 0.35, 1.0);
     }
-}
-
-function createTable(x, z, material) {
-    const tableGroup = new THREE.Group();
-
-    // Top
-    const topGeom = new THREE.BoxGeometry(2, 0.1, 3);
-    const top = new THREE.Mesh(topGeom, material);
-    top.position.y = 1.0; // Table height
-    top.castShadow = true;
-    top.receiveShadow = true;
-    tableGroup.add(top);
-
-    // Legs
-    const legGeom = new THREE.BoxGeometry(0.1, 1.0, 0.1);
-    const legPositions = [
-        [-0.9, -1.4], [0.9, -1.4],
-        [-0.9, 1.4], [0.9, 1.4]
-    ];
-
-    legPositions.forEach(pos => {
-        const leg = new THREE.Mesh(legGeom, material);
-        leg.position.set(pos[0], 0.5, pos[1]);
-        leg.castShadow = true;
-        tableGroup.add(leg);
-    });
-
-    tableGroup.position.set(x, 0, z);
-    scene.add(tableGroup);
 }
 
 // --- Per-slot pot character ---
@@ -5014,38 +2361,23 @@ function buildPotJitter(count) {
 // instanceColor, which keeps a planted pot the same colour as the empty one it
 // replaced.
 function getPotVariantColors() {
-    // The captured clay is already calibrated; avoid multiplying it into brown.
-    if (!sharedAssets.potTints) sharedAssets.potTints =
-        Array.from({ length: POT_HUE_VARIANTS }, () => new THREE.Color(0xffffff));
+    if (!sharedAssets.potTints) sharedAssets.potTints = getRealisticPotTints();
     return sharedAssets.potTints;
 }
 
-function getPotVariantMaterial() {
-    // Share the asynchronously populated material; cloning before it loads loses maps.
-    return getPotMaterial();
-}
-
-// Planar soil UVs prevent the texture from winding into rings at a sphere's pole.
-function makeSoilGeometry() {
-    const pos = [0, 0.065, 0], uv = [0.5, 0.5], indices = [];
-    const steps = 32, rings = 4;
-    for (let ring = 1; ring <= rings; ring++) for (let j = 0; j < steps; j++) {
-        const t = ring / rings, a = j / steps * Math.PI * 2;
-        const x = Math.cos(a) * t, z = Math.sin(a) * t;
-        pos.push(x * .142, .065 - t * t * .033 + Math.sin(a * 7) * .002 * t, z * .142);
-        uv.push(x * .5 + .5, z * .5 + .5);
-        const current = 1 + (ring - 1) * steps + j, next = 1 + (ring - 1) * steps + (j + 1) % steps;
-        if (ring === 1) indices.push(0, next, current);
-        else {
-            indices.push(current - steps, next - steps, next, current - steps, next, current);
-        }
+function getPotVariantMaterial(hue = 0) {
+    if (!sharedAssets.potVariants) {
+        const base = getPotMaterial();
+        const tints = getPotVariantColors();
+        sharedAssets.potVariants = tints.map(tint => {
+            const m = base.clone();
+            m.color.copy(tint);
+            m.userData = { ...base.userData, shared: true, plantRole: 'pot' };
+            return m;
+        });
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    return geometry;
+    const idx = ((hue | 0) % sharedAssets.potVariants.length + sharedAssets.potVariants.length) % sharedAssets.potVariants.length;
+    return sharedAssets.potVariants[idx];
 }
 
 function sharedGeometry(key, create) {
@@ -5060,8 +2392,10 @@ function sharedGeometry(key, create) {
 
 function buildPotMeshes(group, jitter) {
     const potMat = jitter ? getPotVariantMaterial(jitter.hue) : getPotMaterial();
-    const soilMat = getSoilMaterial();
-    potMat.userData.shared = soilMat.userData.shared = true;
+    const baseSoil = getSoilMaterial();
+    const soilMat = baseSoil.clone();
+    soilMat.userData = { ...baseSoil.userData, shared: false, plantRole: 'soil' };
+    potMat.userData.shared = true;
 
     // Sub-group so the pot can be scaled and turned without touching the plant
     // growing out of it. gatherIntersectables looks inside groups flagged this way
@@ -5074,8 +2408,17 @@ function buildPotMeshes(group, jitter) {
     }
     group.add(pot);
 
+    const saucer = new THREE.Mesh(
+        sharedGeometry('pot-saucer', createPotSaucerGeometry),
+        potMat
+    );
+    saucer.position.y = 0;
+    saucer.castShadow = true;
+    saucer.receiveShadow = true;
+    pot.add(saucer);
+
     const body = new THREE.Mesh(
-        sharedGeometry('pot-body', () => new THREE.CylinderGeometry(0.155, 0.105, 0.2, 32, 1, true)),
+        sharedGeometry('pot-body', createPatinaPotBodyGeometry),
         potMat
     );
     body.position.y = 0.1;
@@ -5084,7 +2427,7 @@ function buildPotMeshes(group, jitter) {
     pot.add(body);
 
     const rim = new THREE.Mesh(
-        sharedGeometry('pot-rim', () => new THREE.TorusGeometry(0.155, 0.012, 8, 32)),
+        sharedGeometry('pot-rim', createPatinaPotRimGeometry),
         potMat
     );
     rim.rotation.x = Math.PI / 2;
@@ -5093,11 +2436,12 @@ function buildPotMeshes(group, jitter) {
     rim.receiveShadow = true;
     pot.add(rim);
 
-    // Soil mound (slightly domed)
+    // Organic mounded soil with per-plant moisture-reactive tinting
     const soil = new THREE.Mesh(
-        sharedGeometry('pot-soil', makeSoilGeometry),
+        sharedGeometry('pot-soil', createPatinaSoilGeometry),
         soilMat
     );
+    soil.name = 'potSoil';
     soil.position.y = 0.18;
     soil.scale.y = 0.45;
     soil.receiveShadow = true;
@@ -5112,16 +2456,17 @@ function createEmptyPotsInstanced() {
     const jitter = buildPotJitter(count);
     const tints = getPotVariantColors();
 
-    // Lower-poly geometries for the instanced empty pots — they're seen at distance
-    const bodyGeom = sharedGeometry('pot-body', () => new THREE.CylinderGeometry(0.155, 0.105, 0.2, 32, 1, true));
-    const rimGeom = sharedGeometry('pot-rim', () => new THREE.TorusGeometry(0.155, 0.012, 8, 32));
-    const soilGeom = sharedGeometry('pot-soil', makeSoilGeometry);
+    const saucerGeom = sharedGeometry('pot-saucer', createPotSaucerGeometry);
+    const bodyGeom = sharedGeometry('pot-body', createPatinaPotBodyGeometry);
+    const rimGeom = sharedGeometry('pot-rim', createPatinaPotRimGeometry);
+    const soilGeom = sharedGeometry('pot-soil', createPatinaSoilGeometry);
 
+    const saucers = new THREE.InstancedMesh(saucerGeom, potMat, count);
     const bodies = new THREE.InstancedMesh(bodyGeom, potMat, count);
     const rims = new THREE.InstancedMesh(rimGeom, potMat, count);
     const soils = new THREE.InstancedMesh(soilGeom, soilMat, count);
 
-    [bodies, rims, soils].forEach(m => {
+    [saucers, bodies, rims, soils].forEach(m => {
         m.castShadow = true;
         m.receiveShadow = true;
         m.userData.isEmptyPotMesh = true;
@@ -5129,24 +2474,28 @@ function createEmptyPotsInstanced() {
 
     for (let i = 0; i < count; i++) {
         emptyPotOccupied.push(false);
-        writeEmptyPotMatrices(bodies, rims, soils, i);
+        writeEmptyPotMatrices(bodies, rims, soils, saucers, i);
         // Firing colour. The clay itself is one texture; this is the per-pot tint
         // the plant's own material will match when the slot gets planted.
         const c = tints[jitter[i].hue];
+        saucers.setColorAt(i, c);
         bodies.setColorAt(i, c);
         rims.setColorAt(i, c);
     }
+    saucers.instanceMatrix.needsUpdate = true;
     bodies.instanceMatrix.needsUpdate = true;
     rims.instanceMatrix.needsUpdate = true;
     soils.instanceMatrix.needsUpdate = true;
+    if (saucers.instanceColor) saucers.instanceColor.needsUpdate = true;
     if (bodies.instanceColor) bodies.instanceColor.needsUpdate = true;
     if (rims.instanceColor) rims.instanceColor.needsUpdate = true;
 
+    scene.add(saucers);
     scene.add(bodies);
     scene.add(rims);
     scene.add(soils);
 
-    emptyPotInstances = { bodies, rims, soils };
+    emptyPotInstances = { saucers, bodies, rims, soils };
     buildTippedBenchPot();
 }
 
@@ -5163,7 +2512,7 @@ const _potTmpVec = new THREE.Vector3();
 
 // One place that knows where an unoccupied pot sits, so createEmptyPotsInstanced
 // and setEmptyPotOccupied cannot drift apart on the jitter.
-function writeEmptyPotMatrices(bodies, rims, soils, index) {
+function writeEmptyPotMatrices(bodies, rims, soils, saucers, index) {
     const j = potJitter[index];
     // Missing and tipped slots have no upright instanced pot. The tipped one is a
     // separate little group; the missing ones are bare bench. Both are excluded
@@ -5173,6 +2522,7 @@ function writeEmptyPotMatrices(bodies, rims, soils, index) {
         bodies.setMatrixAt(index, _potZeroScale);
         rims.setMatrixAt(index, _potZeroScale);
         soils.setMatrixAt(index, _potZeroScale);
+        if (saucers) saucers.setMatrixAt(index, _potZeroScale);
         return;
     }
     const p = tablePositions[index];
@@ -5181,6 +2531,10 @@ function writeEmptyPotMatrices(bodies, rims, soils, index) {
     _potJitRot.setFromAxisAngle(_potYAxis, j.ry);
     _potScale.setScalar(j.s);
     _potSoilScale.set(j.s, j.s * 0.45, j.s);
+    if (saucers) {
+        _potTmpMatrix.compose(_potTmpVec.set(x, p.y, z), _potJitRot, _potScale);
+        saucers.setMatrixAt(index, _potTmpMatrix);
+    }
     // Scaling a pot about its own base, not its middle, or a big pot sinks into
     // the bench and a small one floats above it.
     _potTmpMatrix.compose(_potTmpVec.set(x, p.y + 0.1 * j.s, z), _potJitRot, _potScale);
@@ -5196,18 +2550,20 @@ function setEmptyPotOccupied(index, occupied) {
     if (!emptyPotInstances) return;
     emptyPotOccupied[index] = occupied;
 
-    const { bodies, rims, soils } = emptyPotInstances;
+    const { saucers, bodies, rims, soils } = emptyPotInstances;
     if (occupied) {
         // Hide via zero-scale matrix
+        if (saucers) saucers.setMatrixAt(index, _potZeroScale);
         bodies.setMatrixAt(index, _potZeroScale);
         rims.setMatrixAt(index, _potZeroScale);
         soils.setMatrixAt(index, _potZeroScale);
     } else {
-        writeEmptyPotMatrices(bodies, rims, soils, index);
+        writeEmptyPotMatrices(bodies, rims, soils, saucers, index);
     }
     // A saved to-do from before pots had personalities can land on the slot that
     // now holds the tipped pot. The plant wins; the wreckage gets tidied away.
     if (tippedPot && tippedPot.userData.slot === index) tippedPot.visible = !occupied;
+    if (saucers) saucers.instanceMatrix.needsUpdate = true;
     bodies.instanceMatrix.needsUpdate = true;
     rims.instanceMatrix.needsUpdate = true;
     soils.instanceMatrix.needsUpdate = true;
@@ -5227,17 +2583,17 @@ function buildTippedBenchPot() {
     g.rotation.y = j.ry;
 
     const potMat = getPotVariantMaterial(j.hue);
-    const soilMat = getSoilMaterial();
+    const soilMat = getFlatSoilMaterial();
 
-    // Open cylinder on its side, so you can see into it.
     const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.155, 0.105, 0.2, 20, 1, true), potMat);
+        sharedGeometry('pot-body', createPatinaPotBodyGeometry), potMat);
     body.rotation.z = Math.PI / 2;
     body.position.set(0, 0.155, 0);
     body.castShadow = true;
     body.receiveShadow = true;
     g.add(body);
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.012, 6, 20), potMat);
+    const rim = new THREE.Mesh(
+        sharedGeometry('pot-rim', createPatinaPotRimGeometry), potMat);
     rim.rotation.y = Math.PI / 2;
     rim.position.set(0.1, 0.155, 0);
     g.add(rim);
@@ -5291,7 +2647,7 @@ function createPlant(todoData, isLoad = false) {
         isEmpty: false
     };
 
-    // 1. Pot + soil
+    // 1. Pot + saucer + moisture-reactive soil
     buildPotMeshes(plantGroup, jitter);
     // Soil surface rises and falls with the pot's scale, so the stem has to
     // follow it or a big pot buries its seedling and a small one floats it.
@@ -5325,66 +2681,31 @@ function createPlant(todoData, isLoad = false) {
         // Slight bend
         stem.rotation.x = Math.PI / 14;
         stem.rotation.z = (slotRandom(positionIndex, 240) - 0.5) * 0.12;
+
+        // Completed blooming pots sit in rich, well-tended damp soil.
+        const soilMesh = plantGroup.getObjectByName('potSoil');
+        if (soilMesh?.material?.color) computeSoilMoistureColor(100, 0.45, soilMesh.material.color);
     } else {
-        // Shorter thinner stem for growing plants too.
-        const stemHeight = 0.35;
-        const stemGeom = sharedGeometry('growing-stem', () => new THREE.CylinderGeometry(0.0045, 0.0085, stemHeight, 10).translate(0, stemHeight / 2, 0));
+        if (!sharedLeafMat) {
+            sharedLeafMat = createBotanicalLeafMaterial();
+            sharedLeafMat.userData.plantRole = 'foliage';
+        }
         const plantMat = makeStemMaterial();
-        const stem = new THREE.Mesh(stemGeom, plantMat);
-        stem.position.y = soilY; // Start at dirt level
-        stem.castShadow = true;
-        stem.name = "stem";
-        stem.userData.healthyLean = (slotRandom(positionIndex, 71) - .5) * .11;
-        stem.rotation.z = (slotRandom(positionIndex, 72) - .5) * .10;
-        plantGroup.add(stem);
-
-        // Opposite leaf pairs on a living stem, attached through fine petioles.
-        if (!sharedLeafMat) sharedLeafMat = createBotanicalLeafMaterial();
         const perPlantLeafMat = sharedLeafMat.clone();
-        const leafGeom = createLeafGeometry(positionIndex);
-        const petioleGeom = sharedGeometry('leaf-petiole', () =>
-            new THREE.CylinderGeometry(.0013, .0021, .035, 6).translate(0, .0175, 0));
-        const plantTurn = slotRandom(positionIndex, 82) * Math.PI * 2;
-        for (let node = 0; node < 7; node++) for (let side = 0; side < 2; side++) {
-            const i = node * 2 + side;
-            const ry = plantTurn + node * 1.48 + side * Math.PI
-                + (slotRandom(positionIndex, 90 + i) - .5) * .34;
-            const rz = -1.03 + node * .075 + (slotRandom(positionIndex, 110 + i) - .5) * .18;
-            const scale = (.73 - node * .055) * (.88 + slotRandom(positionIndex, 140 + i) * .23);
-            const branch = new THREE.Group();
-            branch.position.y = .055 + node * .044 + (slotRandom(positionIndex, 170 + i) - .5) * .014;
-            branch.rotation.set(.18, ry, rz);
-            branch.scale.setScalar(scale);
-            branch.userData.wilt = { baseRz: rz, baseScale: scale, idx: node,
-                attachmentY: branch.position.y, petiole: true };
-            const petiole = new THREE.Mesh(petioleGeom, plantMat);
-            petiole.castShadow = petiole.receiveShadow = true;
-            branch.add(petiole);
-            const leaf = new THREE.Mesh(leafGeom, perPlantLeafMat);
-            leaf.position.y = .035 + .12;
-            leaf.rotation.y = (slotRandom(positionIndex, 200 + i) - .5) * .38;
-            leaf.name = i === 0 ? "leaf1" : `leaf${i + 1}`;
-            leaf.castShadow = leaf.receiveShadow = true;
-            branch.add(leaf);
-            stem.add(branch);
-        }
-
-        // Two dead leaves lying on the soil — hidden while healthy, revealed as
-        // the plant sheds foliage at low health.
-        for (let i = 0; i < 2; i++) {
-            const dead = new THREE.Mesh(leafGeom, perPlantLeafMat);
-            const a = Math.random() * Math.PI * 2;
-            dead.position.set(Math.cos(a) * 0.07, soilY + 0.04, Math.sin(a) * 0.07);
-            dead.rotation.set(-Math.PI / 2 + 0.18, Math.random() * Math.PI * 2, 0, 'YXZ');
-            dead.scale.setScalar(0.55 + Math.random() * 0.15);
-            dead.name = `fallenLeaf${i + 1}`;
-            dead.visible = false;
-            plantGroup.add(dead);
-        }
+        perPlantLeafMat.userData = { ...sharedLeafMat.userData, shared: false, plantRole: 'foliage' };
+        buildGrowingPlantDetails({
+            plantGroup,
+            positionIndex,
+            soilY,
+            stemMaterial: plantMat,
+            leafMaterial: perPlantLeafMat,
+            sharedGeometry
+        });
     }
 
     // Save reference for interaction and updates
     objects.push(plantGroup);
+    intersectablesDirty = true;
     scene.add(plantGroup);
 
     // Bind mesh to data
@@ -5397,189 +2718,9 @@ function createPlant(todoData, isLoad = false) {
     plantBatchesDirty = true;
 
     // A new shadow caster on the bench — the on-demand shadow maps need to know.
-    invalidateShadows();
+    invalidateShadows(false);
 
     return true;
-}
-
-// --- Volumetric sun shafts through the roof glass ---
-//
-// Real volumetrics would mean ray-marching the shadow map. This does the cheap
-// trick that sells the same read: each shaft is a flat quad that spins around
-// its own axis to keep facing the camera, so it never shows an edge and reads as
-// a solid column of lit dust.
-//
-// The geometry is derived backwards from where you want the light to land. Each
-// shaft owns a fixed spot on the floor; every frame we trace from that spot
-// toward the sun, find where the ray crosses one of the two roof planes, and
-// stand the quad up between the two points. That means the shafts track the real
-// sun continuously — sweeping across the floor over the day, standing straight up
-// at noon, swinging over to the other slope in the afternoon — with no seam when
-// the sun crosses the ridge, and each one is exactly as long as it needs to be.
-const SUNSHAFT_COUNT = 24;
-
-function buildSunShafts() {
-    // Unit quad hanging from its top edge: local -Y is down-beam, v = 1 is the
-    // roof end, v = 0 the floor end. The instance matrix supplies width, length
-    // and orientation.
-    const geom = new THREE.PlaneGeometry(1, 1);
-    geom.translate(0, -0.5, 0);
-
-    const seeds = new Float32Array(SUNSHAFT_COUNT);
-    const beams = [];
-    for (let i = 0; i < SUNSHAFT_COUNT; i++) {
-        seeds[i] = Math.random();
-        // Spread the landing spots down the length of the house and across it,
-        // biased away from dead centre so shafts fall across the benches and
-        // aisle rather than lining up in one stripe.
-        const row = i % 3;                    // left aisle / centre / right aisle
-        const along = (Math.floor(i / 3) + 0.5) / Math.ceil(SUNSHAFT_COUNT / 3);
-        beams.push({
-            x: (row - 1) * 4.3 + (Math.random() - 0.5) * 2.6,
-            z: THREE.MathUtils.lerp(roofShape.zMin + 2, roofShape.zMax - 2, along)
-                + (Math.random() - 0.5) * 3,
-            width: 0.85 + Math.random() * 1.15
-        });
-    }
-    geom.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
-
-    const mat = new THREE.ShaderMaterial({
-        uniforms: {
-            uSunDir: { value: new THREE.Vector3(0, 1, 0) },
-            uIntensity: { value: 0 },
-            uColor: { value: new THREE.Color(0xffeec2) }
-        },
-        vertexShader: `
-            attribute float aSeed;
-            varying vec2 vUv;
-            varying vec3 vWorldPos;
-            varying float vSeed;
-            void main() {
-                vUv = uv;
-                vSeed = aSeed;
-                vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
-                vWorldPos = wp.xyz;
-                gl_Position = projectionMatrix * viewMatrix * wp;
-            }
-        `,
-        fragmentShader: `
-            uniform vec3 uSunDir;
-            uniform float uIntensity;
-            uniform vec3 uColor;
-            varying vec2 vUv;
-            varying vec3 vWorldPos;
-            varying float vSeed;
-            void main() {
-                // Soft shoulders across the beam so there is no hard silhouette.
-                float across = 1.0 - abs(vUv.x * 2.0 - 1.0);
-                float edge = smoothstep(0.0, 0.42, across);
-                edge *= edge;
-                // Fade in below the glass and out again before the floor, so the
-                // quad never shows a crisp line where it meets geometry.
-                float along = smoothstep(0.0, 0.30, vUv.y) * (1.0 - smoothstep(0.80, 1.0, vUv.y));
-                // Forward scattering: dust lights up when you look toward the sun.
-                vec3 viewDir = normalize(vWorldPos - cameraPosition);
-                float phase = mix(0.28, 1.0, pow(max(dot(viewDir, uSunDir), 0.0), 2.5));
-                // Standing inside a shaft should not white out the screen.
-                float near = smoothstep(0.5, 3.2, length(vWorldPos - cameraPosition));
-                float a = uIntensity * edge * along * phase * near * (0.65 + vSeed * 0.7);
-                // AdditiveBlending is (SRC_ALPHA, ONE), so the alpha channel is
-                // the multiplier — pre-multiplying rgb here would apply it twice.
-                gl_FragColor = vec4(uColor, a);
-            }
-        `,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide
-    });
-
-    sunShafts = new THREE.InstancedMesh(geom, mat, SUNSHAFT_COUNT);
-    sunShafts.frustumCulled = false; // instances are repositioned every frame
-    sunShafts.visible = false;
-    sunShafts.userData.beams = beams;
-    // Last of the transparent objects, so a beam adds light on top of the drips,
-    // mist and dust it passes through rather than being occluded by their sort
-    // order. (The glass is already ahead of all of them — three draws the
-    // transmissive pass before the transparent one.)
-    sunShafts.renderOrder = 5;
-    scene.add(sunShafts);
-}
-
-const _shaftEntry = new THREE.Vector3();
-const _shaftAxis = new THREE.Vector3();
-const _shaftRight = new THREE.Vector3();
-const _shaftUp = new THREE.Vector3();
-const _shaftFwd = new THREE.Vector3();
-const _shaftToCam = new THREE.Vector3();
-const _shaftMatrix = new THREE.Matrix4();
-const _ROOF_SIGNS = [-1, 1];
-
-// Trace from a floor point toward the sun and return the distance to the roof
-// glass, or -1 if that ray leaves through a wall or gable instead.
-function distanceToRoof(x, z) {
-    const { wallTopY, ridgeY, halfWidth, zMin, zMax } = roofShape;
-    const slope = (ridgeY - wallTopY) / halfWidth;
-    // The two roof planes, as  ±slope * x + y = ridgeY.
-    for (const sign of _ROOF_SIGNS) {
-        const denom = sign * slope * sunDir.x + sunDir.y;
-        if (Math.abs(denom) < 1e-4) continue;
-        const s = (ridgeY - (sign * slope * x + 0.05)) / denom;
-        if (s <= 0.5) continue;
-        const hx = x + sunDir.x * s;
-        const hy = 0.05 + sunDir.y * s;
-        const hz = z + sunDir.z * s;
-        // Only count it if the hit is actually on that pane.
-        if (sign * hx < -1e-3 || sign * hx > halfWidth) continue;
-        if (hy < wallTopY - 1e-3 || hy > ridgeY + 1e-3) continue;
-        if (hz < zMin || hz > zMax) continue;
-        return s;
-    }
-    return -1;
-}
-
-function updateSunShafts() {
-    if (!sunShafts) return;
-    // Only while the sun is high enough to actually come through the roof rather
-    // than the side walls, and only in daylight.
-    const elevGate = THREE.MathUtils.smoothstep(sunDir.y, 0.18, 0.5);
-    const strength = currentDayness * elevGate;
-    if (strength <= 0.001) {
-        sunShafts.visible = false;
-        return;
-    }
-    sunShafts.visible = true;
-    sunShafts.material.uniforms.uIntensity.value = 0.30 * strength;
-    sunShafts.material.uniforms.uSunDir.value.copy(sunDir);
-
-    const beams = sunShafts.userData.beams;
-    _shaftAxis.copy(sunDir).multiplyScalar(-1); // direction the light travels
-    for (let i = 0; i < beams.length; i++) {
-        const b = beams[i];
-        const len = distanceToRoof(b.x, b.z);
-        if (len < 0) {
-            // No roof entry for this spot right now — collapse the instance.
-            _shaftMatrix.makeScale(0, 0, 0);
-            sunShafts.setMatrixAt(i, _shaftMatrix);
-            continue;
-        }
-        _shaftEntry.set(b.x + sunDir.x * len, 0.05 + sunDir.y * len, b.z + sunDir.z * len);
-        // Billboard around the beam's own axis: spin the quad until its face is
-        // as square to the camera as the axis allows.
-        _shaftToCam.subVectors(camera.position, _shaftEntry);
-        _shaftRight.crossVectors(_shaftAxis, _shaftToCam);
-        if (_shaftRight.lengthSq() < 1e-8) {
-            // Looking straight down the beam — any perpendicular will do.
-            _shaftRight.set(1, 0, 0).cross(_shaftAxis);
-        }
-        _shaftRight.normalize().multiplyScalar(b.width);
-        _shaftUp.copy(sunDir).multiplyScalar(len);           // local +Y = up-beam
-        _shaftFwd.crossVectors(_shaftRight, _shaftUp).normalize();
-        _shaftMatrix.makeBasis(_shaftRight, _shaftUp, _shaftFwd);
-        _shaftMatrix.setPosition(_shaftEntry);
-        sunShafts.setMatrixAt(i, _shaftMatrix);
-    }
-    sunShafts.instanceMatrix.needsUpdate = true;
 }
 
 // --- Sky positions (SunCalc algorithms) and day/night lighting ---
@@ -5677,7 +2818,7 @@ function computeMoonIllumination(date) {
 // Celestial materials bypass distance fog, which would otherwise swallow
 // everything at the 1.4 km sky-dome distance.
 const STAR_COUNT = 1600;
-const STAR_RADIUS = 1400;
+const STAR_RADIUS = 200;
 let nightSky = null, starField = null, starRig = null, moonDisc = null;
 
 function buildNightSky() {
@@ -5775,8 +2916,8 @@ function buildNightSky() {
     nightSky.add(starRig);
 
     // ---- Moon ----
-    // Physical apparent diameter: 0.52 degrees at the celestial dome distance.
-    const moonGeom = new THREE.PlaneGeometry(12.2, 12.2);
+    // Physical apparent diameter: 0.52 degrees at the 200 m celestial dome distance.
+    const moonGeom = new THREE.PlaneGeometry(1.75, 1.75);
     const moonMat = new THREE.ShaderMaterial({
         uniforms: {
             uFraction: { value: 1 },     // illuminated fraction, 0 new .. 1 full
@@ -5904,7 +3045,8 @@ function updateSunAndLighting() {
 
     sky.material.uniforms.sunPosition.value.copy(dir);
     fitForestShadow(sunLight, dir);
-    sunDir.copy(dir); // read every frame by updateSunShafts
+    sunDir.copy(dir);
+    greenhouseAtmosphere?.setSunDirection(dir);
 
     // Three bands, keyed off solar elevation:
     //   day      >= +10°  full sun, hard frame shadows
@@ -6006,6 +3148,9 @@ function updateSunAndLighting() {
         // The photographed environment is static. Rebuilding an unused analytic
         // PMREM every solar tick introduces GPU work without changing a pixel.
         scene.environment = woodlandEnvRT.texture;
+    } else if (dayness > 0.15 && !woodlandEnvRT && !loadWoodlandEnvironment.failed) {
+        // Skip throwaway analytic PMREM generation while the photographed HDR
+        // is already in flight; loadWoodlandEnvironment() refreshes on arrival.
     } else if (pmremGen && envSky) {
         envSky.material.uniforms.sunPosition.value.copy(dir);
         envSky.material.uniforms.rayleigh.value = sky.material.uniforms.rayleigh.value;
@@ -6022,30 +3167,18 @@ function updateSunAndLighting() {
         if (old) old.dispose();
     }
 
-    // Lamp brightness, bulb emissive and the haze cones all follow lampState.level,
+    // Lamp brightness, bulb emissive and the atmospheric halos follow lampState.level,
     // which is ramped per frame — see updateLamps().
 
-    // The glass is lit, so it darkens on its own after sunset. It keeps its green
-    // tint after dark: the tint is old horticultural glass, and glass does not
-    // stop being green when the sun goes down. It used to be lerped 75% toward
-    // clear to help see the woods, which read as the panes turning into open air.
-    // A little of that is still worth having — the transmission buffer is dim at
-    // night and heavy grime on top of it hides the tree line entirely — so the
-    // panes open up slightly and no further.
     for (const mat of [sharedAssets.wallGlass, sharedAssets.roofGlass]) {
         if (!mat) continue;
-        // A little extra through twilight as well as at night. The blue hour is
-        // the one time the sky above the roof is worth looking at, and heavy green
-        // horticultural glass turns a deep blue sky into flat teal.
         mat.color.copy(mat.userData.dayTint).lerp(_WHITE, nightness * 0.22 + twilight * 0.34);
-        // Thin glazing uses angle-dependent reflectance, no transmission target.
         mat.roughness = THREE.MathUtils.lerp(
             mat.userData.dayRoughness, mat.userData.nightRoughness, nightness);
     }
 
     // Humid haze. Densest through twilight — cool air over a warm wet floor is
-    // exactly when a greenhouse fogs, and it is what puts the sunbeams and the
-    // lamp cones in visible air at the moment they overlap.
+    // exactly when a greenhouse fogs.
     if (scene.fog) {
         scene.fog.density = 0.020 + nightness * 0.006 + twilight * 0.003;
         scene.fog.color
@@ -6055,29 +3188,9 @@ function updateSunAndLighting() {
         forestAtmosphere?.update(scene.fog.color, dayness, nightness, dir);
     }
 
-    // Painted forest wall darkens with the night but keeps a moonlit trace so
-    // the tree line is still there when you look out through the glass.
-    if (sharedAssets._backdropMat) {
-        sharedAssets._backdropMat.color.setScalar(0.17 + 0.83 * dayness);
-    }
-
-    // Fireflies only come out after dark; dust motes show best in daylight.
-    if (fireflySystem) fireflySystem.material.uniforms.uNight.value = nightness;
-    if (dustSystem) dustSystem.material.uniforms.uIntensity.value = 0.08 + 0.16 * dayness;
-
-    // Night garnish that only needs the slow tick.
-    for (const m of groundFogMats) m.uniforms.uNight.value = nightness;
-    if (farLight) {
-        // Visibility belongs on this tick, not the per-frame updater: it is purely
-        // a function of nightness, and setting it here means it is already correct
-        // on the first rendered frame rather than one frame later.
-        farLight.material.uniforms.uNight.value = nightness;
-        farLight.visible = nightness > 0.02;
-    }
-
-    // The sun and moon have moved, so their shadow maps are stale.
-    sunLight.shadow.needsUpdate = true;
-    if (moonLight) moonLight.shadow.needsUpdate = true;
+    // Only redraw active directional shadow maps when their light contributes.
+    if (sunLight.intensity > 0.001) sunLight.shadow.needsUpdate = true;
+    if (moonLight && moonLight.intensity > 0.001) moonLight.shadow.needsUpdate = true;
 
     // Snapshot for the diagnostics overlay.
     skyState.altDeg = altDeg;
@@ -6096,121 +3209,7 @@ let lastTaskActivity = 0;          // performance.now() of the last deliberate a
 const IDLE_HINT_DELAY = 6000;      // ms of not gardening before the nudge appears
 const HINT_RANGE = 16;             // m — beyond this, pointing at a pot is noise
 
-let plantHint = null;              // { group, ring, motes, slot, level, target }
-
-// A ring of light spreading out across the soil, plus a few motes lifting off it.
-// Deliberately on the pot rather than in the HUD: the thing being pointed at is a
-// place in the room, and an arrow on the screen would make you translate between
-// the two.
-function buildPlantHint() {
-    const group = new THREE.Group();
-    group.visible = false;
-
-    // Sized to stay inside its own slot — the pots are on a 1 m grid, and a wider
-    // ring reaches over its neighbours and stops reading as "this one".
-    const geom = new THREE.PlaneGeometry(0.82, 0.82);
-    geom.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uLevel: { value: 0 } },
-        vertexShader: `
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `,
-        fragmentShader: `
-            uniform float uTime;
-            uniform float uLevel;
-            varying vec2 vUv;
-            void main() {
-                float r = length(vUv - 0.5) * 2.0;
-                if (r > 1.0) discard;
-                // Two rings, half a cycle apart, so there is always one arriving.
-                // They start out past the pot rim rather than at the centre: the
-                // middle of this plane sits inside the pot, where the soil mound
-                // hides it, so a ring born at r=0 spends its brightest moments
-                // invisible.
-                float a = 0.0;
-                for (int i = 0; i < 2; i++) {
-                    float phase = fract(uTime * 0.5 + float(i) * 0.5);
-                    float rad = 0.34 + phase * 0.62;
-                    // Thins as it spreads — a ripple, not a hoop. Fades linearly
-                    // rather than quadratically, or it is faint for most of its life.
-                    float w = 0.055 * (1.0 - phase * 0.45);
-                    a += (1.0 - smoothstep(0.0, w, abs(r - rad))) * (1.0 - phase);
-                }
-                // A steady hairline at the rim, so there is always an outline even
-                // between ripples, plus a soft bloom under it.
-                a += (1.0 - smoothstep(0.02, 0.07, abs(r - 0.36))) * 0.30;
-                a += (1.0 - smoothstep(0.30, 0.85, r)) * 0.16;
-                a *= uLevel;
-                if (a < 0.004) discard;
-                gl_FragColor = vec4(vec3(0.62, 1.0, 0.55) * a * 1.6, a);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide
-    });
-    const ring = new THREE.Mesh(geom, ringMat);
-    group.add(ring);
-
-    const COUNT = 10;
-    const pos = new Float32Array(COUNT * 3);
-    const seed = new Float32Array(COUNT);
-    for (let i = 0; i < COUNT; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.05 + Math.random() * 0.14;
-        pos[i * 3] = Math.cos(a) * r;
-        pos[i * 3 + 1] = 0;
-        pos[i * 3 + 2] = Math.sin(a) * r;
-        seed[i] = Math.random();
-    }
-    const mGeom = new THREE.BufferGeometry();
-    mGeom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    mGeom.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
-    const moteMat = new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uLevel: { value: 0 } },
-        vertexShader: `
-            uniform float uTime;
-            attribute float aSeed;
-            varying float vFade;
-            void main() {
-                // Each mote drifts up on its own loop and restarts at the soil.
-                float k = fract(uTime * (0.22 + aSeed * 0.16) + aSeed);
-                vec3 p = position;
-                p.y += k * 0.55;
-                p.x += sin(uTime * 0.9 + aSeed * 6.28) * 0.035;
-                p.z += cos(uTime * 0.8 + aSeed * 6.28) * 0.035;
-                vFade = sin(k * 3.14159);          // fades in and out over the rise
-                vec4 mv = modelViewMatrix * vec4(p, 1.0);
-                gl_PointSize = clamp(3.2 * (12.0 / max(0.4, -mv.z)), 1.0, 7.0);
-                gl_Position = projectionMatrix * mv;
-            }
-        `,
-        fragmentShader: `
-            uniform float uLevel;
-            varying float vFade;
-            void main() {
-                float d = length(gl_PointCoord - vec2(0.5));
-                float a = smoothstep(0.5, 0.05, d) * vFade * uLevel;
-                if (a < 0.004) discard;
-                gl_FragColor = vec4(0.72, 1.0, 0.62, a);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    const motes = new THREE.Points(mGeom, moteMat);
-    motes.frustumCulled = false;
-    group.add(motes);
-
-    scene.add(group);
-    plantHint = { group, ringMat, moteMat, slot: -1, level: 0, target: 0 };
-}
+let plantHint = null;              // kept null; real plants use subtle motion instead of glow cards
 
 // Nearest slot that has a pot in it and nothing planted. Missing and tipped slots
 // are excluded for the same reason they are unclickable: you cannot plant there.
@@ -6297,54 +3296,6 @@ function stalenessOf(todo) {
 function clearAttention(id) {
     suppressedAttention.add(id);
     if (rattleState.id === id) rattleState.id = null;
-}
-
-function buildAttentionHalos() {
-    const geom = new THREE.PlaneGeometry(1, 1);
-    const mat = new THREE.ShaderMaterial({
-        uniforms: {
-            uTime: { value: 0 },
-            uLevel: { value: 0 },
-            uHue: { value: 0 }      // 0 amber .. 1 red
-        },
-        vertexShader: `
-            varying vec2 vUv;
-            void main() {
-                vUv = uv;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `,
-        fragmentShader: `
-            uniform float uTime;
-            uniform float uLevel;
-            uniform float uHue;
-            varying vec2 vUv;
-            void main() {
-                float r = length(vUv - 0.5) * 2.0;
-                if (r > 1.0) discard;
-                // A soft body with a brighter shell, breathing about once a second
-                // — slow enough to read as a glow, quick enough to catch the eye.
-                float pulse = 0.62 + 0.38 * sin(uTime * 6.0);
-                float body = pow(1.0 - smoothstep(0.0, 0.85, r), 2.2) * 0.5;
-                float shell = (1.0 - smoothstep(0.06, 0.30, abs(r - 0.62))) * 0.5 * pulse;
-                float a = (body + shell) * uLevel;
-                if (a < 0.004) discard;
-                vec3 col = mix(vec3(1.0, 0.72, 0.26), vec3(1.0, 0.34, 0.22), uHue);
-                gl_FragColor = vec4(col * a * 1.5, a);
-            }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-    });
-    for (let i = 0; i < ATTENTION_SLOTS; i++) {
-        const m = new THREE.Mesh(geom, mat.clone());
-        m.visible = false;
-        m.frustumCulled = false;
-        m.renderOrder = 3;
-        scene.add(m);
-        attentionPool.push(m);
-    }
 }
 
 const _attnPos = new THREE.Vector3();
@@ -6439,7 +3390,10 @@ function edgeProminence(mesh) {
 }
 
 // --- Raycasting helpers — handle both regular Plant Groups and InstancedMesh empty pots ---
+const _NO_HIT = Object.freeze({ kind: null });
+
 function gatherIntersectables() {
+    if (!intersectablesDirty && cachedIntersectables) return cachedIntersectables;
     const list = [];
     for (const group of objects) {
         for (const child of group.children) {
@@ -6455,16 +3409,76 @@ function gatherIntersectables() {
         }
     }
     if (emptyPotInstances) {
+        if (emptyPotInstances.saucers) list.push(emptyPotInstances.saucers);
         list.push(emptyPotInstances.bodies);
         list.push(emptyPotInstances.rims);
         list.push(emptyPotInstances.soils);
     }
+    cachedIntersectables = list;
+    intersectablesDirty = false;
     return list;
+}
+
+// Pre-filter hover raycasts by bounding sphere so looking around never walks
+// 600+ meshes on the CPU while turning or walking.
+function queryHoverHit() {
+    raycaster.setFromCamera(mouse, camera);
+    const ray = raycaster.ray;
+    const ox = ray.origin.x, oy = ray.origin.y, oz = ray.origin.z;
+    const dx = ray.direction.x, dy = ray.direction.y, dz = ray.direction.z;
+    _hoverCandidates.length = 0;
+
+    for (let i = 0; i < objects.length; i++) {
+        const group = objects[i];
+        const vx = group.position.x - ox;
+        const vy = group.position.y + 0.34 - oy;
+        const vz = group.position.z - oz;
+        const t = vx * dx + vy * dy + vz * dz;
+        if (t < -0.65) continue;
+        const cx = vx - dx * t, cy = vy - dy * t, cz = vz - dz * t;
+        if (cx * cx + cy * cy + cz * cz > 0.4225) continue; // 0.65 m radius
+        for (let c = 0; c < group.children.length; c++) {
+            const child = group.children[c];
+            if (child.userData && child.userData.isPotGroup) {
+                for (let p = 0; p < child.children.length; p++) _hoverCandidates.push(child.children[p]);
+            } else {
+                _hoverCandidates.push(child);
+            }
+        }
+    }
+
+    if (emptyPotInstances) {
+        let nearEmpty = false;
+        for (let i = 0; i < tablePositions.length; i++) {
+            if (emptyPotOccupied[i]) continue;
+            const j = potJitter[i];
+            if (j && (j.missing || j.tipped)) continue;
+            const p = tablePositions[i];
+            const vx = p.x + (j ? j.dx : 0) - ox;
+            const vy = p.y + 0.14 - oy;
+            const vz = p.z + (j ? j.dz : 0) - oz;
+            const t = vx * dx + vy * dy + vz * dz;
+            if (t < -0.35) continue;
+            const cx = vx - dx * t, cy = vy - dy * t, cz = vz - dz * t;
+            if (cx * cx + cy * cy + cz * cz <= 0.1225) { // 0.35 m radius
+                nearEmpty = true;
+                break;
+            }
+        }
+        if (nearEmpty) {
+            if (emptyPotInstances.saucers) _hoverCandidates.push(emptyPotInstances.saucers);
+            _hoverCandidates.push(emptyPotInstances.bodies, emptyPotInstances.rims, emptyPotInstances.soils);
+        }
+    }
+
+    if (_hoverCandidates.length === 0) return _NO_HIT;
+    const intersects = raycaster.intersectObjects(_hoverCandidates, false);
+    return classifyHit(intersects[0]);
 }
 
 // Classify the first raycast hit. Returns { kind: 'empty'|'plant'|null, ... }
 function classifyHit(hit) {
-    if (!hit || !hit.object) return { kind: null };
+    if (!hit || !hit.object) return _NO_HIT;
     const obj = hit.object;
     if (obj.userData && obj.userData.isEmptyPotMesh) {
         const idx = hit.instanceId;
@@ -6583,6 +3597,10 @@ function onWindowResize() {
     // composer.setSize forwards the pixel-ratio-scaled size to every pass,
     // including N8AO's beauty/depth/AO targets.
     if (composer) composer.setSize(w, h);
+    if (fxaaPass) {
+        const pr = renderer.getPixelRatio();
+        fxaaPass.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
+    }
 }
 
 function animate() {
@@ -6630,32 +3648,54 @@ function animate() {
         if (pos.z < -44.5) pos.z = -44.5;
         if (pos.z > 4.5) pos.z = 4.5;
 
-        // 20 Hz hover probing; clicks always raycast immediately.
+        // 20 Hz spatially pre-filtered hover probing; clicks always raycast immediately.
         if (time - lastHoverUpdate >= 50) {
-        lastHoverUpdate = time;
-        raycaster.setFromCamera(mouse, camera);
-        const intersects = raycaster.intersectObjects(gatherIntersectables(), false);
-        const hit = classifyHit(intersects[0]);
-        // Aiming at something interactable counts as engagement: the nudge exists
-        // to help you find a pot, so it has nothing left to do once you are
-        // looking at one.
-        if (hit.kind) markTaskActivity();
-        if (hit.kind === 'empty') {
-            hoverTooltip.textContent = "Click to plant a new to-do";
-            hoverTooltip.style.display = 'block';
-        } else if (hit.kind === 'plant') {
-            const todo = hit.todo;
-            hoverTooltip.textContent = todo.completed
-                ? `Completed: ${todo.title}`
-                : `${todo.title}\n[${todo.status || "Not Started"}]`;
-            hoverTooltip.style.display = 'block';
-        } else {
-            hoverTooltip.style.display = 'none';
+            lastHoverUpdate = time;
+            const hit = queryHoverHit();
+            if (hit.kind) markTaskActivity();
+            let hoverKey = '';
+            let hoverText = '';
+            if (hit.kind === 'empty') {
+                hoverKey = 'empty';
+                hoverText = 'Click to plant a new to-do';
+            } else if (hit.kind === 'plant') {
+                const todo = hit.todo;
+                hoverKey = `p:${todo.id}:${todo.completed ? 1 : 0}:${todo.status || ''}`;
+                hoverText = todo.completed
+                    ? `Completed: ${todo.title}`
+                    : `${todo.title}\n[${todo.status || 'Not Started'}]`;
+            }
+            if (hoverKey !== lastHoverKey) {
+                lastHoverKey = hoverKey;
+                if (hoverKey) {
+                    hoverTooltip.textContent = hoverText;
+                    hoverTooltip.style.display = 'block';
+                } else {
+                    hoverTooltip.style.display = 'none';
+                }
+            }
         }
-        }
-    } else {
+    } else if (lastHoverKey !== '') {
+        lastHoverKey = '';
         hoverTooltip.style.display = 'none';
     }
+
+    // Track player ground velocity & right axis for interactive floor prop kicks.
+    // Ignore instant camera teleports (> 1.5 m in one frame) so pose snaps don't launch props.
+    const playerPos = controls.getObject().position;
+    if (_hasPrevPlayerPos && delta > 1e-4) {
+        const dx = playerPos.x - _prevPlayerPos.x;
+        const dz = playerPos.z - _prevPlayerPos.z;
+        if (dx * dx + dz * dz <= 2.25) {
+            _playerVel.set(dx / delta, 0, dz / delta);
+        } else {
+            _playerVel.set(0, 0, 0);
+        }
+    } else {
+        _playerVel.set(0, 0, 0);
+        _hasPrevPlayerPos = true;
+    }
+    _prevPlayerPos.copy(playerPos);
 
     const afterInput = performance.now();
     // Update plant decay
@@ -6675,31 +3715,72 @@ function animate() {
     assignLampLights(time);
     updateLamps(time, delta);
 
-    // Attention cues. Both are per-frame: one is a timer against the player's
-    // idleness, the other reads screen-space position every frame.
+    // Attention cues. Only sync the single actively rattling plant (plus one reset frame).
     updatePlantHint(time, delta);
     updateAttention(time, delta);
 
     if (plantBatchesDirty) { plantBatches.rebuild(objects); plantBatchesDirty = false; }
-    for (const entry of attentionRanked) plantBatches?.sync(entry.todo.mesh);
-    botanicalEnvironment?.update?.(time / 1000);
+    const activeRattleId = rattleState.id;
+    if (activeRattleId !== null || lastRattleSyncedId !== null) {
+        for (let i = 0; i < attentionRanked.length; i++) {
+            const todo = attentionRanked[i].todo;
+            if (todo.id === activeRattleId || todo.id === lastRattleSyncedId) {
+                plantBatches?.sync(todo.mesh);
+            }
+        }
+        lastRattleSyncedId = activeRattleId;
+    }
 
-    // Atmosphere — wind sway (GPU-side, just a uniform write) + glowing eyes state
-    updateTreeWind(time);
-    updateHauntedEyes(time);
-    updateFarForestLight(time);
-    updateSwayingVine(time);
-    updateParticles(time, delta);
-    // Shafts re-aim at the camera every frame, so this can't ride the 30 s tick.
-    updateSunShafts();
+    const timeSec = time * 0.001;
+    botanicalEnvironment?.update?.(timeSec);
+
+    // Zero-CPU GPU plant air-draft sway, weather/rain, volumetric atmosphere, and floor prop physics.
+    const rainIntensity = greenhouseWeather ? greenhouseWeather.getRainIntensity() : 0;
+    plantShaderController?.update({
+        time: timeSec,
+        dt: delta,
+        dayness: currentDayness,
+        lampLevel: lampState.level,
+        sunDir,
+        rainIntensity,
+        wetness: greenhouseWeather?.uniforms?.uWetness?.value
+    });
+    greenhouseWeather?.update({
+        time: timeSec,
+        dt: delta,
+        dayness: currentDayness,
+        nightness: 1 - currentDayness,
+        twilight: skyState.twilight
+    });
+    greenhouseAtmosphere?.update({
+        time: timeSec,
+        dt: delta,
+        dayness: currentDayness,
+        nightness: 1 - currentDayness,
+        twilight: skyState.twilight,
+        sunDir,
+        lampLevel: lampState.level,
+        lampFlicker: lampState.flicker,
+        fogColor: scene.fog?.color,
+        rainIntensity
+    });
+    if (floorProps) {
+        const m = camera.matrixWorld.elements;
+        _camRight.set(m[0], m[1], m[2]);
+        floorProps.update(playerPos, _playerVel, delta, time, _camRight);
+    }
+
     // Star dome tracks the camera; twinkle needs a per-frame clock.
     updateNightSky(time);
 
-    // Ambient beds follow the same dayness as the lighting; the creature and
-    // violin schedulers ride along. Cheap no-op until the player has entered.
-    greenhouseAudio.update(currentDayness);
+    // Ambient beds + rain-on-glass follow dayness and rainIntensity.
+    greenhouseAudio.update(currentDayness, rainIntensity);
 
     prevTime = time;
+
+    // Defer live frames until textures and GPU warmup complete so throwaway
+    // pre-texture shaders are never compiled during startup.
+    if (!renderingReady && (!benchmarkMode || !firstRenderReady)) return;
 
     const beforeRender = performance.now();
     frameProfiler.begin();
@@ -6723,7 +3804,7 @@ function animate() {
             programs: renderer.info.programs.length, camera: camera.position.toArray() });
         if (slowFrames.length > 30) slowFrames.shift();
     }
-    if (stats) stats.update();
+    if (stats && stats.dom.style.display !== 'none') stats.update();
     updateDiagPanel(time);
 }
 
@@ -6751,10 +3832,9 @@ function updateDiagPanel(time) {
     const activeCount = todos.filter(t => !t.completed).length;
     const completedCount = todos.length - activeCount;
     const bulbsOn = `${lampState.on ? 'ON' : 'off'} ${lampState.level.toFixed(2)}`;
-    const eyesLit = eyePairs.filter(p => p.state !== 'off').length;
-    const winds = treeMaterials[0] && treeMaterials[0].userData.shader
-        ? treeMaterials[0].userData.shader.uniforms.uWindStrength.value.toFixed(3)
-        : '-';
+    const rainPct = greenhouseWeather ? `${Math.round(greenhouseWeather.getRainIntensity() * 100)}%` : '-';
+    const propStats = floorProps ? floorProps.stats() : null;
+    const propsText = propStats ? `${propStats.activeProps}/${propStats.totalProps} awake` : '-';
     const programs = info.programs ? info.programs.length : '-';
 
     diagPanel.textContent = [
@@ -6780,8 +3860,8 @@ function updateDiagPanel(time) {
         `Moon         ${skyState.moonAltDeg.toFixed(0)}° ${(skyState.moonPhase * 100).toFixed(0)}%`
             + (moonLight && moonLight.visible ? ` ${moonLight.intensity.toFixed(2)}` : ' —'),
         `Exposure     ${renderer.toneMappingExposure.toFixed(2)}`,
-        `Wind         ${winds}`,
-        `Eyes lit     ${eyesLit}`,
+        `Rain         ${rainPct}`,
+        `Props        ${propsText}`,
         `Pos          ${cam.x.toFixed(1)}, ${cam.y.toFixed(1)}, ${cam.z.toFixed(1)}`,
         `Todos        ${activeCount} active · ${completedCount} done`
     ].join('\n');
@@ -6821,6 +3901,11 @@ function updateDecay() {
         const decay = Math.pow(0.5, daysElapsed / halfLifeDaysFor(todo.urgency));
         todo.health = Math.max(0, baseHealth * decay);
 
+        if (todo._lastVisualHealth !== undefined
+            && Math.abs(todo.health - todo._lastVisualHealth) < 0.25
+            && Math.abs(growthScaleFor(todo) - todo._lastVisualGrowth) < 0.004) {
+            return;
+        }
         updatePlantVisual(todo);
     });
 }
@@ -6838,64 +3923,71 @@ function updatePlantVisual(todo) {
     const stem = todo.mesh.getObjectByName("stem");
     if (!stem) return;
 
-    const r = Math.max(0, Math.min(1, todo.health / 100));
-
-    // Two-stop color lerp: vibrant green -> mustard yellow -> dry brown.
-    // More lifelike wilt than the previous green-to-brown linear lerp.
-    const greenC = new THREE.Color(0x819456);
-    const yellowC = new THREE.Color(0x9a8443);
-    const brownC = new THREE.Color(0x5a3a20);
-    const color = r > 0.5
-        ? greenC.clone().lerp(yellowC, (1 - r) * 2)
-        : yellowC.clone().lerp(brownC, (0.5 - r) * 2);
-
-    stem.material.color.copy(color);
-    // Leaves on a plant share one cloned material, so a single color write tints all leaves.
-    const anyLeaf = stem.getObjectByName("leaf1");
-    if (anyLeaf) anyLeaf.material.color.copy(color);
-
-    // Growth: seedlings start small and reach full size over ~1.5 days of life.
     const growth = growthScaleFor(todo);
 
-    // Droop stronger as health drops (max ~80° bend at zero health).
-    stem.rotation.x = (stem.userData.healthyLean || 0) + (1 - r) * (Math.PI / 2.2);
-    // Uniform parent scale preserves correct instanced normals under leaf rotation.
-    // Wither bends the stem and curls individual blades instead of shearing them.
-    stem.scale.setScalar(growth * (0.78 + r * 0.22));
+    if (typeof applyPlantGrowthAndHealthVisuals === 'function' && todo.mesh.userData?.plantDetails) {
+        const now = typeof getCurrentSimulatedTime === 'function' ? getCurrentSimulatedTime() : Date.now();
+        applyPlantGrowthAndHealthVisuals(todo, {
+            now,
+            growthScale: growth,
+            soilMesh: todo.mesh.getObjectByName('potSoil')
+        });
+    } else {
+        const r = Math.max(0, Math.min(1, todo.health / 100));
+        const scratch = updatePlantVisual._scratch || (updatePlantVisual._scratch = {
+            greenC: new THREE.Color(0x819456),
+            yellowC: new THREE.Color(0x9a8443),
+            brownC: new THREE.Color(0x5a3a20),
+            color: new THREE.Color(),
+            offset: new THREE.Vector3()
+        });
+        if (r > 0.5) {
+            scratch.color.copy(scratch.greenC).lerp(scratch.yellowC, (1 - r) * 2);
+        } else {
+            scratch.color.copy(scratch.yellowC).lerp(scratch.brownC, (0.5 - r) * 2);
+        }
 
-    // Per-leaf wither: each leaf droops, curls inward, and eventually detaches.
-    // Higher leaves (later idx) drop first, like a real dying plant.
-    const wiltAmount = 1 - r;
-    const dropThresholds = [0, 0.06, 0.14, 0.24, 0.34, 0.44, 0.52];
-    for (const child of stem.children) {
-        const w = child.userData && child.userData.wilt;
-        if (!w) continue;
-        const stagger = 1 + w.idx * 0.18;
-        const droop = wiltAmount * 0.85 * stagger;
-        child.rotation.z = w.baseRz + (w.baseRz > 0 ? droop : -droop);
-        // Curl: leaf narrows and shortens as it dries out
-        child.scale.set(
-            w.baseScale * (1 - 0.4 * wiltAmount),
-            w.baseScale * (1 - 0.2 * wiltAmount),
-            w.baseScale * (1 - 0.4 * wiltAmount)
-        );
-        if (w.petiole) child.scale.setScalar(w.baseScale * (1 - .3 * wiltAmount));
-        child.position.set(0, w.attachmentY, 0);
-        if (!w.petiole) child.position.add(
-            new THREE.Vector3(0, 0.12 * child.scale.y, 0).applyEuler(child.rotation));
-        child.visible = r > dropThresholds[w.idx] || w.idx < 2;
+        stem.material.color.copy(scratch.color);
+        const anyLeaf = stem.getObjectByName("leaf1");
+        if (anyLeaf) anyLeaf.material.color.copy(scratch.color);
+
+        stem.rotation.x = (stem.userData.healthyLean || 0) + (1 - r) * (Math.PI / 2.2);
+        stem.scale.setScalar(growth * (0.78 + r * 0.22));
+
+        const wiltAmount = 1 - r;
+        const dropThresholds = [0, 0.06, 0.14, 0.24, 0.34, 0.44, 0.52];
+        for (const child of stem.children) {
+            const w = child.userData && child.userData.wilt;
+            if (!w) continue;
+            const stagger = 1 + w.idx * 0.18;
+            const droop = wiltAmount * 0.85 * stagger;
+            child.rotation.z = w.baseRz + (w.baseRz > 0 ? droop : -droop);
+            child.scale.set(
+                w.baseScale * (1 - 0.4 * wiltAmount),
+                w.baseScale * (1 - 0.2 * wiltAmount),
+                w.baseScale * (1 - 0.4 * wiltAmount)
+            );
+            if (w.petiole) child.scale.setScalar(w.baseScale * (1 - .3 * wiltAmount));
+            child.position.set(0, w.attachmentY, 0);
+            if (!w.petiole) child.position.add(
+                scratch.offset.set(0, 0.12 * child.scale.y, 0).applyEuler(child.rotation));
+            child.visible = r > dropThresholds[w.idx] || w.idx < 2;
+        }
+
+        const fallen1 = todo.mesh.getObjectByName("fallenLeaf1");
+        const fallen2 = todo.mesh.getObjectByName("fallenLeaf2");
+        if (fallen1) fallen1.visible = r < 0.45;
+        if (fallen2) fallen2.visible = r < 0.25;
     }
 
-    // Shed leaves appear on the soil once the plant starts dropping foliage.
-    const fallen1 = todo.mesh.getObjectByName("fallenLeaf1");
-    const fallen2 = todo.mesh.getObjectByName("fallenLeaf2");
-    if (fallen1) fallen1.visible = r < 0.45;
-    if (fallen2) fallen2.visible = r < 0.25;
+    todo._lastVisualHealth = todo.health;
+    todo._lastVisualGrowth = growth;
+
     plantBatches?.sync(todo.mesh);
     const shadow = todo.mesh.userData.shadowState;
     if (!shadow || Math.abs(shadow.health - todo.health) >= 2 || Math.abs(shadow.growth - growth) >= .015) {
         todo.mesh.userData.shadowState = { health: todo.health, growth };
-        invalidateShadows();
+        invalidateShadows(false);
     }
 }
 
@@ -7167,6 +4259,15 @@ btnCheckin.addEventListener('click', function() {
     activeTodo.healthAtLastUpdate = newHealth;
     activeTodo.lastUpdated = getCurrentSimulatedTime();
     updatePlantVisual(activeTodo);
+    if (effortBoost > 0) {
+        const sprayStrength = Math.min(1.2, Math.max(0.45, effortBoost / 40));
+        if (greenhouseWeather && activeTodo.mesh) {
+            _sprayPos.copy(activeTodo.mesh.position);
+            _sprayPos.y += 0.24;
+            greenhouseWeather.triggerWaterSpray(_sprayPos, sprayStrength);
+        }
+        greenhouseAudio.playWatering(sprayStrength);
+    }
     saveTodosToLocal();
     markTaskActivity();
     // Tending it is the whole point of the nagging, so stop nagging.
@@ -7202,7 +4303,7 @@ btnCheckin.addEventListener('click', function() {
 if (typeof window === 'undefined' || !window.__TEST_ENV__) {
     if (typeof process === 'undefined' || process.env.NODE_ENV !== 'test') {
         init();
-        animate();
+        requestAnimationFrame(animate);
     }
 }
 

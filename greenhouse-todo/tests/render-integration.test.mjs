@@ -258,3 +258,68 @@ test('material plant changes refresh cached shadows while tiny decay does not', 
     assert.equal(invalidations, 4, 'visible growth changes must refresh shadows');
     assert.equal(synced, 5);
 });
+
+test('daytime walking skips spotlight shadow renders until lamps turn on', () => {
+    const context = lightingFixture();
+    context.lampState.level = 0;
+    context.camera.position.z = -20;
+    context.assignLampLights(1000);
+    assert.deepEqual(
+        context.bulbLights.filter(l => l.castShadow).map(l => l.userData.slot).sort((a, b) => a - b),
+        [10, 11]
+    );
+    assert.ok(
+        context.bulbLights.every(l => !l.shadow.needsUpdate),
+        'dark daytime spotlights must not queue shadow passes while walking'
+    );
+
+    // Night transition in updateLamps wakes shadow maps once.
+    const lampCtx = vm.createContext({
+        THREE,
+        lampState: { on: false, level: 0 },
+        currentDayness: 0,
+        warmFill: new THREE.PointLight(),
+        LAMP_WARMUP: 2,
+        LAMP_COOLDOWN: 2,
+        LAMP_PEAK: 7.5,
+        _lampColor: new THREE.Color(),
+        _lampWarm: new THREE.Color(0xffd9a0),
+        bulbLights: context.bulbLights,
+        sharedAssets: {},
+        shaftMeshes: [],
+        lampMotes: null,
+        lampMoths: null,
+    });
+    vm.runInContext(appFunction('updateLamps'), lampCtx);
+    lampCtx.updateLamps(0, 0);
+    assert.ok(lampCtx.bulbLights.every(l => !l.shadow.needsUpdate));
+    lampCtx.lampState.on = true;
+    lampCtx.updateLamps(500, 0.5);
+    assert.ok(lampCtx.bulbLights.filter(l => l.castShadow).every(l => l.shadow.needsUpdate));
+    lampCtx.bulbLights.forEach(l => { l.shadow.needsUpdate = false; });
+    lampCtx.updateLamps(1000, 0.5);
+    assert.ok(lampCtx.bulbLights.every(l => !l.shadow.needsUpdate), 'steady lit frames must not re-dirty shadows');
+});
+
+test('invalidateShadows skips inactive zero-intensity lights unless forced', () => {
+    const context = lightingFixture();
+    const sunLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    const moonLight = new THREE.DirectionalLight(0xffffff, 0);
+    sunLight.shadow.needsUpdate = false;
+    moonLight.shadow.needsUpdate = false;
+    context.sunLight = sunLight;
+    context.moonLight = moonLight;
+    context.lampState.level = 0;
+    vm.runInContext(appFunction('invalidateShadows'), context);
+
+    context.invalidateShadows(false);
+    assert.equal(sunLight.shadow.needsUpdate, true);
+    assert.equal(moonLight.shadow.needsUpdate, false);
+    assert.ok(context.bulbLights.every(l => !l.shadow.needsUpdate));
+
+    sunLight.shadow.needsUpdate = false;
+    context.invalidateShadows(true);
+    assert.equal(sunLight.shadow.needsUpdate, true);
+    assert.equal(moonLight.shadow.needsUpdate, true);
+    assert.ok(context.bulbLights.filter(l => l.castShadow).every(l => l.shadow.needsUpdate));
+});

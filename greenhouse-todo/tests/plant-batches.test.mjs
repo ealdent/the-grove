@@ -583,3 +583,31 @@ test('120 mixed plants with all five cached flower prototypes stay within 130 ch
     assertBoundsContainVertices(batches);
     t.diagnostic(`120 mixed mock plants: ${JSON.stringify(stats)}`);
 });
+
+test('optional onBatchMaterial hook customizes cached batch materials without mutating sources', t => {
+    const scene = new THREE.Scene();
+    const calls = [];
+    const batches = new PlantBatches(scene, {
+        onBatchMaterial(batchMat, sourceMat) {
+            calls.push({ batchMat, sourceMat, role: sourceMat.userData.botanicalRole });
+            batchMat.userData.patchedRole = sourceMat.userData.botanicalRole;
+            batchMat.customProgramCacheKey = () => `batch:${sourceMat.userData.botanicalRole}`;
+        }
+    });
+    t.after(() => batches.dispose());
+    const matA = new THREE.MeshStandardMaterial({ color: 0x448844 });
+    matA.userData.botanicalRole = 'leaf';
+    const matB = matA.clone();
+    matB.color.setHex(0x88aa44);
+    matB.userData.botanicalRole = 'leaf';
+    const a = rootAt(scene, 0, new THREE.BoxGeometry(.1, .2, .1), matA);
+    const b = rootAt(scene, 1, a.mesh.geometry, matB);
+    batches.rebuild([a.root, b.root]);
+    assert.equal(calls.length, 1, 'hook runs once per cached batch material');
+    const [batch] = renderMeshes(batches);
+    assert.equal(batch.material.userData.patchedRole, 'leaf');
+    assert.equal(matA.customProgramCacheKey, THREE.Material.prototype.customProgramCacheKey);
+    assert.equal(matB.customProgramCacheKey, THREE.Material.prototype.customProgramCacheKey);
+    batches.rebuild([a.root, b.root]);
+    assert.equal(calls.length, 1, 'cached batch material is reused across rebuilds');
+});
