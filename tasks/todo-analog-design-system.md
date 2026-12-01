@@ -62,7 +62,8 @@ World and The Fantastic Four: First Steps.
 - [x] Removed every paper texture (tooth, clouding, pinholes, flecks) and the
       four finishes. Sheets are one flat color.
 - [x] The ink edge, as five choices for the whole board: Cut, Kiss, Soak
-      (default), Blot, Dry. Each is shown through an 8x loupe.
+      (default), Blot, Dry. Each is shown through an 8x loupe. (Blot and Dry
+      were dropped in round 2b; they are in commit 18b191c.)
 - [x] Three weights of the edge: full (solids), fine (rules, outlines, small
       marks, big type), clean (hairlines and words).
 - [x] Plates split into one layer per pass, so every ink has its own edge at
@@ -70,11 +71,29 @@ World and The Fantastic Four: First Steps.
       a layer behind the words.
 - [x] Checked at 728 px (dark and light) and 390 px, all five edges, hover on
       twelve controls, focus on all six fields, console clean.
-- [ ] Jason reacts: which edge, which sheets pull, what to mix
+- [x] Jason reacted to the edges (see round 2b)
+
+## Round 2b (2026-12-01): between Kiss and Soak
+
+Jason on the five edges: Kiss is "very very close" to what he wants; Soak
+goes too far, and Blot and Dry are too far too. He asked for one that sits
+between Kiss and Soak, to see whether Kiss is as far as he wants to go or
+whether it can push "just a little further".
+
+- [x] Two steps instead of one, so the answer does not hinge on a single
+      midpoint: Sip (a third of Soak's fibre) and Drink (two thirds). Kiss
+      and Soak are unchanged. The only number that moves is `a`, how hard the
+      fibres push the soft edge: 0, 0.3, 0.6, 0.9.
+- [x] Blot and Dry removed, with the long-fibre tile only Dry used.
+- [x] The page opens on Sip. The picker is now first, followed by a strip
+      that shows Kiss, Sip, Drink and Soak side by side at actual size and
+      does not change with the picker.
+- [x] Checked at 728 px and 390 px, all five edges switch, console clean.
+- [ ] Jason picks: Kiss, Sip or Drink
 - [ ] Round 3: narrow to one or two directions, real typefaces, name
 
-Open questions for Jason: which edge (or between which two); which sheets
-pull and which to drop; what the system is for; which book he is remembering.
+Open questions for Jason: which edge; which sheets pull and which to drop;
+what the system is for; which book he is remembering.
 
 ## Review
 

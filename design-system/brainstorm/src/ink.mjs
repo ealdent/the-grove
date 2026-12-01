@@ -113,7 +113,6 @@ function fibreTile({ W = 256, n = 2600, len = [5, 16], wid = 0.7, grain = 0.35, 
 const TILE = 128; // CSS pixels covered by one tile
 const tiles = {
   fib: { W: 256, seed: 11 },
-  long: { W: 256, seed: 5, n: 1600, len: [8, 26], wid: 0.6, grain: 0.2 },
 };
 
 // ---- the edges ------------------------------------------------------------
@@ -127,14 +126,16 @@ export const edges = [
   { id: 'cut', name: 'Cut', note: 'Vector sharp. No press.' },
   { id: 'kiss', name: 'Kiss', note: 'Ink sits on top. Corners relax.',
     base: { s: 0.7, a: 0, K: 1.5, t: 0.44 }, fine: { s: 0.42, a: 0, K: 2.2, t: 0.44 } },
+  // Two steps on the way from Kiss to Soak: the same soft edge, with the
+  // fibres let in a third and then two thirds as much.
+  { id: 'sip', name: 'Sip', note: 'Kiss, with a first trace of fibre.', tile: 'fib',
+    base: { s: 0.7, a: 0.3, K: 1.5, t: 0.44 }, fine: { s: 0.42, a: 0.2, K: 2.2, t: 0.44 } },
+  { id: 'drink', name: 'Drink', note: 'About halfway to Soak.', tile: 'fib',
+    base: { s: 0.7, a: 0.6, K: 1.5, t: 0.44 }, fine: { s: 0.41, a: 0.4, K: 2.2, t: 0.44 } },
   { id: 'soak', name: 'Soak', note: 'Ink sinks in and fuzzes where it stops.', tile: 'fib',
     base: { s: 0.7, a: 0.9, K: 1.5, t: 0.44 }, fine: { s: 0.4, a: 0.6, K: 2.2, t: 0.44 } },
-  { id: 'blot', name: 'Blot', note: 'Thirstier paper. A wider fuzz.', tile: 'fib',
-    base: { s: 1.05, a: 1.0, K: 1.2, t: 0.42 }, fine: { s: 0.5, a: 0.75, K: 1.8, t: 0.42 } },
-  { id: 'dry', name: 'Dry', note: 'Less ink on the roller. The edge scratches.', tile: 'long',
-    base: { s: 0.6, a: 1.0, K: 2.6, t: 0.47 }, fine: { s: 0.45, a: 1.0, K: 3, t: 0.47 } },
 ];
-export const defaultEdge = 'soak';
+export const defaultEdge = 'sip';
 
 const n4 = (v) => +v.toFixed(4);
 

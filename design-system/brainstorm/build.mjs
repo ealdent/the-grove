@@ -38,6 +38,14 @@ const edgePicker = () =>
     .map((e) => `<button class="stock edge edge-${e.id}" type="button" role="radio" aria-checked="${e.id === defaultEdge}" data-edge="${e.id}"><svg viewBox="0 0 136 96" aria-hidden="true"><use href="#lp"/></svg><b>${e.name}</b><span>${e.note}</span></button>`)
     .join('\n    ');
 
+// The same edges at actual size, side by side: every edge that presses at all
+// (so not Cut), each on a swatch that keeps its own edge whatever is picked.
+const ladder = () =>
+  edges
+    .filter((e) => e.base)
+    .map((e) => `<div class="stock rung edge-${e.id}"><div class="sp"><i class="sp-block"></i><i class="sp-disc"></i></div><div class="sp"><span class="sp-fill">Add</span><span class="sp-ring">Share</span></div><div class="sp"><span class="sp-big">Aa</span><i class="sp-rule"></i></div><b>${e.name}</b></div>`)
+    .join('\n    ');
+
 const css = [edgeCss(), read('base.css'), ...directions.map((d) => read(`dir-${d.id}.css`))].join('\n');
 
 const section = (id) => {
@@ -46,7 +54,8 @@ const section = (id) => {
   if (d) html = html.replace('{{PLAYER}}', player(d, sleeve));
   return html
     .replace(/\{\{PLATE (\w)\|([^}]*)\}\}/g, (_, p, label) => plate(p, label))
-    .replace('{{EDGES}}', edgePicker());
+    .replace('{{EDGES}}', edgePicker())
+    .replace('{{LADDER}}', ladder());
 };
 
 const page = `<!doctype html>
