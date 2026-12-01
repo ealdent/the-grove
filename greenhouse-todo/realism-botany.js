@@ -1005,6 +1005,30 @@ function forestAxisFlat(writer, pts, count, radii, sides, seed, t0, t1, t2) {
     };
 }
 
+// Work on the trunk's existing rings before normals/bounds are computed. The
+// butt swells into uneven flutes; damp bark stays darkest in their hollows.
+function finishTrunkBase(wood, part, centers, radius, seed, treeHeight) {
+    const { sides, rings, first } = part;
+    const { positions, colors } = wood;
+    for (let row = 0; row < rings; row++) {
+        const height = row * treeHeight / (rings - 1);
+        const flare = Math.exp(-height / (radius * 2.8));
+        if (flare < .005) break;
+        for (let side = 0; side <= sides; side++) {
+            const a = TAU * (side % sides) / sides;
+            const rib = .5 + .5 * Math.cos(a * 3 + seed + .6 * Math.sin(a * 2 + seed));
+            const i = 3 * (first + row * (sides + 1) + side);
+            const swell = flare * (.06 + .46 * rib * rib);
+            positions[i] += (positions[i] - centers[3 * row]) * swell;
+            positions[i + 2] += (positions[i + 2] - centers[3 * row + 2]) * swell;
+            const damp = flare * (.4 + .6 * (1 - rib));
+            colors[i] *= 1 - .48 * damp;
+            colors[i + 1] *= 1 - .20 * damp;
+            colors[i + 2] *= 1 - .53 * damp;
+        }
+    }
+}
+
 function forestDistance(x, z) {
     return Math.hypot(Math.max(0, Math.abs(x) - 8), Math.max(0, Math.abs(z + 20) - 25));
 }
@@ -1038,15 +1062,13 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
     const bark = ownMaterial(makeForestBarkMaterial());
     const foliage = ownMaterial(createBotanicalLeafMaterial());
     foliage.name = 'Forest foliage / shared opaque photographed cuticle';
-    foliage.color.setHex(0x889870);
+    foliage.color.setHex(0x9cad7c);
     const farFoliage = ownMaterial(foliage.clone());
     farFoliage.name = 'Far forest foliage / diffuse-only opaque PBR';
     farFoliage.normalMap = null;
     farFoliage.roughnessMap = null;
     farFoliage.roughness = .62;
-    // Crisp 8-tri closed blades across all three depth bands (1 center ridge ring),
-    // retaining full blade length/area, closed manifold volume, and canopy density
-    // while cutting total forest triangles from 8.92M to ~5.19M.
+    // One center ridge ring keeps each instanced blade a closed 8-triangle solid.
     const leafShapes = [
         ownGeometry(leafGeometry(.128, .23, 617, 1, false)),
         ownGeometry(leafGeometry(.132, .24, 811, 1, false)),
@@ -1067,6 +1089,9 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
             sr: sph.radius
         };
     });
+    // A second generation of trees grows in the light below the mature crowns.
+    // Share the middle band's wood sectors and leaf cells; no extra shadow pass.
+    const saplingCount = 72;
     const layers = [
         { name: 'near', count: 32, min: 3.4, max: 7.4, sectors: 8, shadow: true, cell: [12, 10, 12] },
         { name: 'middle', count: 88, min: 10, max: 27, sectors: 8, shadow: false, cell: [20, 12, 20] },
@@ -1088,19 +1113,22 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
             return ((n ^ (n >>> 14)) >>> 0) * 2.3283064365386963e-10;
         };
         const architecture = ordinal % architectures.length;
-        const snag = (ordinal + layer * 3) % 13 === 6;
+        const sapling = layer === 1 && ordinal >= layers[layer].count;
+        const snag = !sapling && (ordinal + layer * 3) % 13 === 6;
         const ground = getWoodlandGroundHeight(x, z);
         const bx = x, by = ground - .065, bz = z;
-        const height = (layer === 0 ? 21 : 18) + random() * (layer === 0 ? 8 : 15);
-        const radius = layer === 0 ? .48 + random() * .39 : layer === 1 ? .29 + random() * .34 : .18 + random() * .30;
-        let leanX = (random() - .5) * 5.8, leanZ = (random() - .5) * 5.8;
+        const height = sapling ? 3.2 + random() * 6.5 : (layer === 0 ? 21 : 18) + random() * (layer === 0 ? 8 : 15);
+        const radius = sapling ? height * (.015 + random() * .008)
+            : layer === 0 ? .48 + random() * .39 : layer === 1 ? .29 + random() * .34 : .18 + random() * .30;
+        const lean = sapling ? height * .32 : 5.8;
+        let leanX = (random() - .5) * lean, leanZ = (random() - .5) * lean;
         if (architecture === 3) { leanX *= 1.55; leanZ *= 1.55; }
-        const reach = (layer === 0 ? 9.5 : layer === 1 ? 6.6 : 5.7)
+        const reach = (sapling ? 1.2 + height * .28 : layer === 0 ? 9.5 : layer === 1 ? 6.6 : 5.7)
             * (.88 + random() * .28) * (architecture === 2 ? .80 : 1);
         const treeHeight = snag ? height * .65 : height;
         const tree = {
             id: trees.length, layer: layers[layer].name, architecture: architectures[architecture],
-            snag, root: [bx, by, bz], height: treeHeight, radius,
+            sapling, snag, root: [bx, by, bz], height: treeHeight, radius,
             lean: [leanX, 0, leanZ], crownRadius: reach, chunk: chunk.id,
             leafStart: chunk.leafCount, leafCount: 0, contacts: [], parts: []
         };
@@ -1128,9 +1156,10 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
         const tr1 = snag ? 1.01 : .96;
         const tr2 = snag ? .92 : .87;
         const trunkPart = axis(_trunkPts, trunkCount, _trunkRad, trunkSides, tr0, tr1, tr2);
+        if (layer < 2 && !sapling) finishTrunkBase(wood, trunkPart, _trunkPts, radius, seed, treeHeight);
         tree.contacts.push({ point: [bx, by, bz], vertex: trunkPart.centers[0], embed: .065 });
 
-        const rootCount = layer === 0 ? 5 + ordinal % 3 : layer === 1 ? 3 : 0;
+        const rootCount = layer === 0 ? 5 + ordinal % 3 : layer === 1 && !sapling ? 3 : 0;
         for (let root = 0; root < rootCount; root++) {
             const angle = root / rootCount * TAU + random() * .55;
             const ox = Math.cos(angle), oz = Math.sin(angle);
@@ -1190,13 +1219,21 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
             const limbCount = layer === 0 ? 10 + ordinal % 3 : layer === 1 ? 7 + ordinal % 3 : 4 + ordinal % 3;
             const branchSegs = layer === 0 ? 10 : layer === 1 ? 7 : 4;
             const branchSides = layer === 0 ? 8 : layer === 1 ? 6 : 4;
-            const forks = layer === 0 ? 8 : layer === 1 ? 5 : 3;
+            const forks = sapling ? 4 : layer === 0 ? 8 : layer === 1 ? 5 : 3;
             const forkSides = layer === 0 ? 5 : 3;
-            const forkR0 = layer === 0 ? .050 : .033;
-            const shoots = layer === 0 ? 6 : layer === 1 ? 4 : 3;
-            const nodes = layer === 0 ? 18 : layer === 1 ? 14 : 8;
+            const forkR0 = sapling ? .024 : layer === 0 ? .050 : .033;
+            const shoots = sapling ? 3 : layer === 0 ? 6 : layer === 1 ? 4 : 3;
+            const nodes = sapling ? 12 : layer === 0 ? 18 : layer === 1 ? 14 : 8;
+            if (layerState.count + limbCount * forks * shoots * nodes > MAX_LAYER_LEAVES) {
+                throw new RangeError(`Forest ${layers[layer].name} foliage exceeds its staging capacity`);
+            }
+            // Lower boughs survive on these young trees. Shorter forks and broader
+            // shade leaves produce overlapping sprays rather than a miniature pole.
+            const crownBase = sapling ? .13 + .035 * architecture : .42;
+            const forkScale = sapling ? .52 : 1;
+            const bladeWidth = sapling ? 1.35 : 1;
             const archSizeScale = architecture === 2 ? .88 : 1;
-            const archShade = .81 + architecture * .035;
+            const archShade = sapling ? .92 + .16 * sinSeed : .81 + architecture * .035;
             const phase = random() * TAU;
             const invCellX = 1 / cellSize[0], invCellY = 1 / cellSize[1], invCellZ = 1 / cellSize[2];
             const metaLenHalf = meta.length * .5;
@@ -1207,7 +1244,7 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
 
             for (let limb = 0; limb < limbCount; limb++) {
                 const fraction = limb / limbCount;
-                const t = .42 + fraction * .45 + (random() - .5) * .04;
+                const t = crownBase + fraction * (sapling ? .83 - crownBase : .45) + (random() - .5) * .04;
                 const seg = Math.min(segments - 1, Math.floor(t * segments));
                 const frac = t * segments - seg;
                 const s0 = seg * 3, s1 = s0 + 3;
@@ -1259,8 +1296,8 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
                     const fay = _branchPts[fo0 + 1] + (_branchPts[fo1 + 1] - _branchPts[fo0 + 1]) * fFrac;
                     const faz = _branchPts[fo0 + 2] + (_branchPts[fo1 + 2] - _branchPts[fo0 + 2]) * fFrac;
                     const sign = fork % 2 ? 1 : -1;
-                    const outDist = .70 + random() * 1.2;
-                    const latDist = sign * (.70 + random() * 2.15);
+                    const outDist = (.70 + random() * 1.2) * forkScale;
+                    const latDist = sign * (.70 + random() * 2.15) * forkScale;
                     const ftx = fax + outX * outDist + latX * latDist;
                     const ftz = faz + outZ * outDist + latZ * latDist;
                     const fty = clearRoofY(ftx, fay - .9 + random() * 3.1, ftz);
@@ -1358,7 +1395,7 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
                             const size = (.82 + r3 * .36) * archSizeScale;
                             const roll = (r4 - .5) * 1.25;
                             const cosR = Math.cos(roll), sinR = Math.sin(roll);
-                            const lsx = size * (.74 + r5 * .48);
+                            const lsx = size * (.74 + r5 * .48) * bladeWidth;
                             const m0 = (lacx * cosR - lnx * sinR) * lsx;
                             const m1 = (lacy * cosR - lny * sinR) * lsx;
                             const m2 = (lacz * cosR - lnz * sinR) * lsx;
@@ -1429,7 +1466,7 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
                         }
                     }
                 }
-                if (limb < 2 && layer < 2) {
+                if (!sapling && limb < 2 && layer < 2) {
                     const rt = .22 + limb * .09;
                     const rSeg = Math.min(segments - 1, Math.floor(rt * segments));
                     const rFrac = rt * segments - rSeg;
@@ -1437,13 +1474,14 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
                     const rx = _trunkPts[ro0] + (_trunkPts[ro1] - _trunkPts[ro0]) * rFrac;
                     const ry = _trunkPts[ro0 + 1] + (_trunkPts[ro1 + 1] - _trunkPts[ro0 + 1]) * rFrac;
                     const rz = _trunkPts[ro0 + 2] + (_trunkPts[ro1 + 2] - _trunkPts[ro0 + 2]) * rFrac;
-                    const d = 1.1 + random() * 1.2;
-                    const tx = rx + outX * d, ty = ry + .1, tz = rz + outZ * d;
+                    // A shaded-out limb leaves a short, blunt elbow, not a spike.
+                    const d = radius * (1.7 + random() * 1.45);
+                    const tx = rx + outX * d, ty = ry + d * (.16 + .27 * sinSeed), tz = rz + outZ * d;
                     if (Math.abs(tx) > 10 || tz < -47 || tz > 7) {
                         _snagPts[0] = rx; _snagPts[1] = ry; _snagPts[2] = rz;
-                        _snagPts[3] = rx + (tx - rx) * .6; _snagPts[4] = ry + (ty - ry) * .6; _snagPts[5] = rz + (tz - rz) * .6;
+                        _snagPts[3] = rx + (tx - rx) * .6; _snagPts[4] = ry + d * .33; _snagPts[5] = rz + (tz - rz) * .6;
                         _snagPts[6] = tx; _snagPts[7] = ty; _snagPts[8] = tz;
-                        _snagRad[0] = radius * .28; _snagRad[1] = radius * .15; _snagRad[2] = .028;
+                        _snagRad[0] = radius * .32; _snagRad[1] = radius * .20; _snagRad[2] = radius * .12;
                         axis(_snagPts, 3, _snagRad, 5, 1.08, 1.04, .95);
                     }
                 }
@@ -1470,12 +1508,16 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
             for (const end of [-1, 1]) for (let bay = 0; bay < 4; bay++) positions.push([
                 -8 + bay * 5.2 + (random() - .5) * 2, -20 + end * (29.5 + random() * 2.5)]);
         } else {
-            for (let attempt = 0; positions.length < settings.count && attempt < 20000; attempt++) {
-                const x = (random() - .5) * (16 + 2 * settings.max);
-                const z = -20 + (random() - .5) * (50 + 2 * settings.max);
+            const target = settings.count + (layer === 1 ? saplingCount : 0);
+            for (let attempt = 0; positions.length < target && attempt < 20000; attempt++) {
+                const sapling = positions.length >= settings.count;
+                const min = sapling ? 7.5 : settings.min, max = sapling ? 18 : settings.max;
+                const x = (random() - .5) * (16 + 2 * max);
+                const z = -20 + (random() - .5) * (50 + 2 * max);
                 const distance = forestDistance(x, z);
-                if (distance < settings.min || distance > settings.max || Math.abs(z) > 94) continue;
-                const minSep = layer === 1 ? 3.5 : 4.0;
+                if (distance < min || distance > max || Math.abs(z) > 94) continue;
+                if (sapling && trees.some(tree => Math.hypot(tree.root[0] - x, tree.root[2] - z) < 2)) continue;
+                const minSep = sapling ? 2.1 : layer === 1 ? 3.5 : 4.0;
                 const minSepSq = minSep * minSep;
                 let tooClose = false;
                 for (let k = 0; k < positions.length; k++) {
@@ -1485,7 +1527,7 @@ function buildForest({ ownGeometry, ownMaterial, solid, register, section }) {
                 if (tooClose) continue;
                 positions.push([x, z]);
             }
-            if (positions.length !== settings.count) throw new Error('Forest placement could not fill the depth band.');
+            if (positions.length !== target) throw new Error('Forest placement could not fill the depth band.');
         }
 
         const crownMap = new Map();

@@ -1,3 +1,11 @@
+# Greenhouse To-Do — denser woodland
+
+- [x] Inspect the existing west-wall view, geometry, batching and budgets.
+- [x] Fill the missing mid-height foliage with layered, seeded trees and vary the foreground tree forms without blocking the house.
+- [x] Compare matched views, measure side-wall foliage coverage, and run forest and app regressions.
+
+Review: the [daylight comparison](../greenhouse-todo/proof/forest-midstory-comparison.webp) shows distinct young crowns behind the mature trunks. Projected tree-leaf coverage at the west/east/entrance/rear test poses rose from 4.66/7.03/5.49/5.91% to 21.22/17.99/14.91/17.75%; the overhead pose remained at 56.36%. Forest triangles increased from 5.19M to 6.09M; shadow batches stayed at 81. Both fixed headless Chrome views (1024×576, no tasks) measured 16.7 ms median and 16.8 ms p95 before and after; this is not a full movement or GPU benchmark. All 114 greenhouse Node tests and the Jest storage test passed.
+
 # Save Me a Seat — a second interpretation
 
 Goal: create a complete, separate music video for the existing song and add it to the video shelf without replacing the hand-drawn version. No people or company names in the new work. Keep personal references playful and public-facing.
@@ -1393,3 +1401,32 @@ Review
 
 - Chrome opened the standalone file offline. Desktop mouse and emulated phone touch checks covered fitting, tuning, pause, retry, and a fresh chart. The victory and breach reports also passed, with zero page errors or external requests.
 - A 512-seed survey produced 494 distinct routes. Two simulated opening strategies cleared all 20 fronts in 23 of 24 runs. The other run reached the final front. All five instruments passed their four paid upgrade steps.
+
+## The Gauntlet — browser startup repair
+
+- [x] Reproduce the reported startup exception and confirm the initialization order.
+- [x] Start the renderer after the scene dependencies are initialized while retaining the missing-library error.
+- [x] Exercise the title, descent, pause, resume, restart, and startup error handling in a local test harness.
+
+Review. The harness reproduced the original glow texture exception. With the startup call moved, the title and descent advanced through the render loop. Pause held the depth at 119 m, resume advanced it to 129 m, and restart reset it to zero. The missing-library and unavailable-WebGL branches both displayed their error details. The harness stubs GPU rendering and browser automation could not access the file URL.
+
+GitHub Pages deployed `47f499c`. Chrome opened the published title, started a descent, paused at 62 m, and resumed at 63 m. The error overlay stayed hidden. Chrome logged two Three.js texture resizing warnings and no console errors.
+
+## The Gauntlet — blank gameplay scene
+
+- [x] Reproduce the blank scene in Chrome and trace the camera projection.
+- [x] Initialize camera state used by the title and gameplay loop.
+- [x] Verify visible motion in Chrome and publish the repair.
+
+Review. The published game originally showed a HUD over a blank scene at 95 m. The frame harness detected a non-finite field of view on the first frame. Initializing `state.fovKick` restored finite projection matrices through title, descent, surge, pause, and restart. GitHub Pages deployed `c14d455`. Chrome screenshots showed the ship and scenery at 7 m and the ship steering and firing at 102 m. The console showed no errors. The direct local file URL was outside browser automation access.
+
+## Vesper Press rail shooter
+
+- [x] Invent the drowned letterpress, its courier, and three sections before opening the gallery.
+- [x] Build the offline game as one HTML file with procedural artwork and audio.
+- [x] Add its model tile and verify the full route, collision rules, and restart.
+- [x] Commit the game and gallery tile and verify the push to main.
+
+Review. A deterministic replay cleared the three stages with 19,080 points and exercised all 11 boss tell-to-attack sequences. Targeted checks covered near misses, indestructible brass, breakable proofs, loss, retry, and score persistence. The HTML contains no external asset references.
+
+GitHub Pages deployed `e29d5b4`. Chrome opened the game from its gallery tile and verified flight, firing, pause, mute, restart, the first boss and its volley tell. The Web Audio context ran and the 1920 × 929 in-flight sample averaged 120 animation callbacks per second. There were no console errors or failed requests during play. The browser check used HTTPS because the browser automation policy blocks file URLs.

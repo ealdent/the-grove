@@ -66,9 +66,12 @@ function assertClosed(geometry, { weld = false, start = 0, count = geometry.inde
 
 test('three populated depth bands enclose the greenhouse from every viewing direction', () => {
     const { trees, stats } = inventory;
-    assert.equal(trees.length, 280);
+    assert.equal(trees.length, 352);
     assert.equal(stats.snags, 22);
-    assert.equal(stats.livingTrees, 258);
+    assert.equal(stats.livingTrees, 330);
+    const saplings = trees.filter(tree => tree.sapling);
+    assert.equal(saplings.length, 72);
+    assert.ok(saplings.every(tree => tree.layer === 'middle' && tree.height < 10 && tree.leafCount > 0));
     assert.equal(new Set(trees.map(tree => tree.architecture)).size, 4);
     for (const layer of ['near', 'middle', 'far']) {
         const subset = trees.filter(tree => tree.layer === layer);
@@ -264,16 +267,17 @@ test('rebuild is deterministic and environment disposal preserves task-leaf mate
     task.dispose(); clone.dispose(); shape.dispose();
 });
 
-test('projected solid foliage covers most of the canopy view rather than sparse terminal clusters', t => {
-    // CPU silhouette raster, no WebGL, lighting, bark or greenhouse beams. The
-    // earlier sparse generator covered 20.3% of this view despite passing a
-    // leaf-centres-per-cell test. Actual triangle coverage is the useful guard.
+// CPU silhouette raster of the rendered blades; excludes lighting, bark, ground
+// cover and greenhouse beams so a dense fern bed cannot stand in for trees.
+function foliageCoverage(at, target) {
     const width = 320, height = 180, mask = new Uint8Array(width * height);
     const camera = new THREE.PerspectiveCamera(65, width / height, .1, 160);
-    camera.position.set(0, 1.6, -20); camera.lookAt(0, 30, -20); camera.updateMatrixWorld(true);
+    camera.position.fromArray(at); camera.lookAt(...target); camera.updateMatrixWorld(true);
     const clip = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(clip);
     const combined = new THREE.Matrix4();
     for (const mesh of leaves) {
+        if (!frustum.intersectsObject(mesh)) continue;
         const p = mesh.geometry.attributes.position, ids = mesh.geometry.index.array;
         const xy = new Float64Array(p.count * 3);
         for (let instance = 0; instance < mesh.count; instance++) {
@@ -301,9 +305,22 @@ test('projected solid foliage covers most of the canopy view rather than sparse 
             }
         }
     }
-    const coverage = mask.reduce((sum, n) => sum + n, 0) / mask.length;
-    assert.ok(coverage >= .55, `living canopy coverage ${coverage}; winterlike sparse crowns regressed`);
-    t.diagnostic(`CPU leaf-only canopy coverage: ${(100 * coverage).toFixed(2)}%; no hardware/lighting claim.`);
+    return mask.reduce((sum, n) => sum + n, 0) / mask.length;
+}
+
+test('projected solid foliage fills the roof and the view between the ferns and high canopy', t => {
+    const canopy = foliageCoverage([0, 1.6, -20], [0, 30, -20]);
+    assert.ok(canopy >= .55, `living canopy coverage ${canopy}`);
+    for (const [name, at, target] of [
+        ['west', [-6, 1.6, -12], [-26, 4.0, -12]], ['east', [6, 1.6, -24], [26, 4.0, -24]],
+        ['entrance', [0, 1.6, 2], [0, 4.0, 22]], ['rear', [0, 1.6, -42], [0, 4.0, -62]]
+    ]) {
+        const coverage = foliageCoverage(at, target);
+        // Mature trees alone reached only 4.7–7.0% in these wall views.
+        assert.ok(coverage >= .14, `${name} foliage falls short of the mid-height enclosure: ${coverage}`);
+        t.diagnostic(`${name}: ${(coverage * 100).toFixed(2)}% projected tree foliage`);
+    }
+    t.diagnostic(`canopy: ${(canopy * 100).toFixed(2)}% projected tree foliage`);
 });
 
 test('forest bark publishes all maps atomically into clone-stable textures and has a 90s fallback', async t => {
@@ -378,8 +395,8 @@ test('forest bark publishes all maps atomically into clone-stable textures and h
 });
 
 test('3D rebatching preserves the frozen leaf geometry and every instance transform/color', () => {
-    // 8-tri closed leaf LODs for near/middle/far; instance transforms and colors
-    // remain bit-for-bit frozen across all 519,480 leaves from e0bdaf5e3eca5bcd.
+    // Near and far retain their original frozen layouts. The middle band also
+    // includes the 82,944 shade leaves attached to the 72 young trees.
     // Sum each word of per-instance SHA-256 digests: insensitive to batch order,
     // sensitive to matrix/color changes, removals and duplicates. Sums stay below
     // Number.MAX_SAFE_INTEGER. Geometry includes positions, normals, UVs/indices.
@@ -387,9 +404,9 @@ test('3D rebatching preserves the frozen leaf geometry and every instance transf
         near: { count: 285120, shape: '81fd6b1032a23d6093d7af89652347a878ade17e613ebaaf7602cd0d3d257e41',
             sums: [612024390231150, 612171333466267, 612020234259248, 611638870185094,
                 612960894935586, 610826438119489, 611693715404718, 611257327517497] },
-        middle: { count: 181440, shape: '28a75f8240cf1cee7376b279208296bcc2a98fdd5f07382c4624321c434b2bb9',
-            sums: [389749743537580, 389375069743673, 389592830505833, 390787221722732,
-                389707708294971, 389302646091185, 389350690464888, 389046822162408] },
+        middle: { count: 264384, shape: '28a75f8240cf1cee7376b279208296bcc2a98fdd5f07382c4624321c434b2bb9',
+            sums: [567837304512701, 567563819064083, 568418750699460, 568695118206502,
+                568369278505368, 567837530786160, 567050104591132, 567651372330973] },
         far: { count: 52920, shape: '35ae2064af6e2c694047f5c88662ad60e98be95271e180e925d753d15a25f7f4',
             sums: [113870730584735, 113965921408924, 113756556284850, 113914959933437,
                 114148192932455, 113530582773042, 113768716990549, 113467072681484] }
@@ -467,7 +484,7 @@ test('middle/far cells reduce exact benchmark-pose and sampled aisle triangle su
     assert.ok(p99Triangles < before.p99Triangles * .96, 'at least 4% fewer p99 aisle triangles');
     assert.ok(triangles.at(-1) < before.maxTriangles * .92, 'at least 8% fewer worst-sample aisle triangles');
     assert.ok(draws.at(-1) <= 128, 'bound the added draw submission cost');
-    assert.equal(inventory.stats.triangles, 5187984);
+    assert.equal(inventory.stats.triangles, 6085680);
     assert.equal(inventory.stats.shadowDrawCalls, 81);
     t.diagnostic(JSON.stringify({ poses: comparisons, aisle150Samples: { before, after: {
         meanTriangles, p99Triangles, maxTriangles: triangles.at(-1),
