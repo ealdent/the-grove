@@ -8,11 +8,14 @@ const transport = () => `
       <label class="tp play"><input type="checkbox" aria-label="Play">${icon('play', 'i-play')}${icon('pause', 'i-pause')}</label>
       <button class="tp next" type="button" aria-label="Next track">${icon('next')}</button>`;
 
-// Primer gives each shape a job, so its transport is the three shapes themselves.
-const shapeTransport = () => `
-      <button class="tp shape" type="button" aria-label="Play"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="i2" d="M7 4L36 20L7 36Z"/></svg></button>
-      <button class="tp shape" type="button" aria-label="Stop"><svg viewBox="0 0 40 40" aria-hidden="true"><rect class="i1" x="6" y="6" width="28" height="28"/></svg></button>
-      <button class="tp shape" type="button" aria-label="Record"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="i3" cx="20" cy="20" r="15"/></svg></button>`;
+// Primer gives each shape a job, so its transport is the three shapes
+// themselves. Each is drawn twice: once in ink, once as the pen line round it.
+const shape = (label, cls, el) => `
+      <button class="tp shape" type="button" aria-label="${label}"><svg viewBox="0 0 40 40" aria-hidden="true">${el(`class="fl ${cls}"`)}${el('class="pen"')}</svg></button>`;
+const shapeTransport = () =>
+  shape('Play', 'i2', (a) => `<path ${a} d="M7 4L36 20L7 36Z"/>`) +
+  shape('Stop', 'i1', (a) => `<rect ${a} x="6" y="6" width="28" height="28"/>`) +
+  shape('Record', 'i3', (a) => `<circle ${a} cx="20" cy="20" r="15"/>`);
 
 const base = {
   album: 'Plates 1–12',
@@ -24,6 +27,7 @@ const base = {
   sides: ['Side A', 'Side B'],
   shuffle: 'Shuffle',
   add: 'Add to shelf',
+  addMark: '',
   share: 'Share',
   num: (n) => String(n),
   tagHtml: (tags) => tags.map((t) => `<span>${t}</span>`).join(''),
@@ -48,17 +52,18 @@ export const directions = [
   { ...base, id: 'b', sleeve: 'Sixteen dots shrinking row by row, one of them red', num: (n) => `0${n}` },
   { ...base, id: 'c', sleeve: 'Sixteen square tiles, each holding one shape' },
   { ...base, id: 'd', sleeve: 'Four nested arches in earth colors' },
-  { ...lower(base), id: 'e', sleeve: 'A triangle inside a circle inside a square', transport: shapeTransport },
+  { ...lower(base), id: 'e', sleeve: 'A triangle inside a circle inside a square', transport: shapeTransport, addMark: '<i class="go"></i>' },
   { ...base, id: 'f', sleeve: 'Blue and red bars crossing over a yellow disc' },
 ];
 
-export function player(d) {
+// `sleeve(id, label)` comes from the build: it stacks the sleeve's ink passes.
+export function player(d, sleeve) {
   const rows = d.tracks
     .map((t, i) => `        <li${i === 0 ? ' class="on"' : ''}><span class="n">${d.num(i + 1)}</span><span class="t">${t}</span><span class="d">${['4:12', '3:48', '5:05'][i]}</span></li>`)
     .join('\n');
   return `<div class="use">
     <article class="rec" aria-label="Now playing">
-      <div class="sleeve"><svg viewBox="0 0 200 200" role="img" aria-label="${d.sleeve}"><use href="#s${d.id}"/></svg></div>
+      ${sleeve(d.id, d.sleeve)}
       <div class="rec-meta">
         <h4 class="rec-title">${d.album}</h4>
         <p class="rec-by">${d.artist}</p>
@@ -70,7 +75,7 @@ export function player(d) {
       </div>
     </article>
     <div class="shelf">
-      <label class="field"><span>${d.find}</span><input type="text" value="${d.query}" spellcheck="false" autocomplete="off"></label>
+      <label class="field"><span>${d.find}</span><span class="well"><input type="text" value="${d.query}" spellcheck="false" autocomplete="off"></span></label>
       <div class="barrow">
         <div class="seg" role="radiogroup" aria-label="Side">
           <label><input type="radio" name="side-${d.id}" checked><span>${d.sides[0]}</span></label>
@@ -81,7 +86,7 @@ export function player(d) {
       <ol class="tracks">
 ${rows}
       </ol>
-      <div class="acts"><button class="btn primary" type="button">${d.add}</button><button class="btn quiet" type="button">${d.share}</button></div>
+      <div class="acts"><button class="btn primary" type="button">${d.add}${d.addMark}</button><button class="btn quiet" type="button">${d.share}</button></div>
     </div>
   </div>`;
 }

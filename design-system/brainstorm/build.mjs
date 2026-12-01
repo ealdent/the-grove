@@ -1,39 +1,52 @@
 // Assembles the brainstorm board into one self-contained HTML file.
 //
-//   node design-system/brainstorm/build.mjs            -> round-1.html (everything)
+//   node design-system/brainstorm/build.mjs            -> round-2.html (everything)
 //   node design-system/brainstorm/build.mjs a c        -> tmp/preview-a-c.html (just those sections)
 //
 // Section ids: intro, a, b, c, d, e, f, shared.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tooth, cloud, speck, fleck, dataUri } from './src/tex.mjs';
+import { inkDefs, edgeCss, edges, defaultEdge } from './src/ink.mjs';
 import { directions, player } from './src/player.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(join(here, 'src', f), 'utf8');
 
-const textures = {
-  '--tx-tooth': tooth({ freq: 0.6, oct: 4, relief: 0.5, k: 1.0 }),
-  '--tx-tooth-coarse': tooth({ freq: 0.4, oct: 4, relief: 0.7, k: 1.0, seed: 3 }),
-  '--tx-cloud': cloud({ k: 0.08, freq: 0.009 }),
-  '--tx-speck': speck({ freq: 1.1, gain: 10, cut: 6.95 }),
-  '--tx-speck-heavy': speck({ freq: 0.9, gain: 9, cut: 6.1 }),
-  '--tx-fleck': fleck(),
-};
-const textureCss = `.board{${Object.entries(textures).map(([k, v]) => `${k}:${dataUri(v)}`).join(';')}}`;
-
 const order = ['intro', 'a', 'b', 'c', 'd', 'e', 'f', 'shared'];
 const only = process.argv.slice(2).filter((a) => order.includes(a));
 const ids = only.length ? only : order;
 
-const css = [textureCss, read('base.css'), ...directions.map((d) => read(`dir-${d.id}.css`))].join('\n');
+const defs = read('defs.svg').replace('{{INK}}', inkDefs());
+
+// A plate or sleeve is a stack of layers, one per pass through the press. Each
+// layer is its own <svg>, so its edge filter works in screen pixels whatever
+// size the artwork is shown at.
+const passes = (prefix) =>
+  [...defs.matchAll(new RegExp(`<g id="(${prefix}-\\d+)" data-ps="([^"]+)"`, 'g'))].map((m) => ({ id: m[1], kinds: m[2].split(' ') }));
+const stack = (prefix, box) =>
+  passes(prefix)
+    .map(({ id, kinds }) => `<svg class="ps ${kinds.map((k) => (k === 'ov' ? 'ov' : `ps-${k}`)).join(' ')}" viewBox="0 0 ${box}" aria-hidden="true"><use href="#${id}"/></svg>`)
+    .join('');
+const plate = (id, label) => `<div class="plate" role="img" aria-label="${label}">${stack(`p${id}`, '400 500')}</div>`;
+const sleeve = (id, label) => `<div class="sleeve" role="img" aria-label="${label}">${stack(`s${id}`, '200 200')}</div>`;
+
+// The edge picker: one swatch per edge, each looking at the same corner
+// through the loupe.
+const edgePicker = () =>
+  edges
+    .map((e) => `<button class="stock edge edge-${e.id}" type="button" role="radio" aria-checked="${e.id === defaultEdge}" data-edge="${e.id}"><svg viewBox="0 0 136 96" aria-hidden="true"><use href="#lp"/></svg><b>${e.name}</b><span>${e.note}</span></button>`)
+    .join('\n    ');
+
+const css = [edgeCss(), read('base.css'), ...directions.map((d) => read(`dir-${d.id}.css`))].join('\n');
 
 const section = (id) => {
   let html = read(`${id}.html`);
   const d = directions.find((x) => x.id === id);
-  if (d) html = html.replace('{{PLAYER}}', player(d));
-  return html;
+  if (d) html = html.replace('{{PLAYER}}', player(d, sleeve));
+  return html
+    .replace(/\{\{PLATE (\w)\|([^}]*)\}\}/g, (_, p, label) => plate(p, label))
+    .replace('{{EDGES}}', edgePicker());
 };
 
 const page = `<!doctype html>
@@ -41,14 +54,14 @@ const page = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Paper and ink: six directions</title>
+<title>Where the ink stops</title>
 <style>
 ${css}
 </style>
 </head>
 <body>
-<div class="board" data-finish="press">
-${read('defs.svg')}
+<div class="board" data-edge="${defaultEdge}">
+${defs}
 ${ids.map(section).join('\n')}
 </div>
 <script>
@@ -60,7 +73,7 @@ ${read('board.js')}
 
 const out = only.length
   ? join(here, '..', '..', 'tmp', `preview-${ids.join('-')}.html`)
-  : join(here, 'round-1.html');
+  : join(here, 'round-2.html');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, page);
 console.log(`${out}  ${(page.length / 1024).toFixed(1)} KB`);

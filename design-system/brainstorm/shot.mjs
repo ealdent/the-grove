@@ -5,9 +5,11 @@
 //
 //   node design-system/brainstorm/shot.mjs <file.html> <outPrefix> [width=728] [dark|light] [dpr=2] [slice=1300] [fromY=0] [toY=end]
 //
-// Environment: EVAL=<js> runs after load (e.g. click a finish button);
+// Environment: EVAL=<js> runs after load (e.g. click an edge swatch);
 // SEL=<css selector> captures one slice at the top of each match instead;
-// FMT=png for PNG (slow, sometimes hangs); GPU=1 to use the real GPU.
+// HOVER=<css selector> or FOCUS=<css selector> puts the pointer over (or the
+// focus on) the first match and captures just that element with a margin;
+// FMT=png for PNG; GPU=1 to use the real GPU.
 import { spawn } from 'node:child_process';
 import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -88,6 +90,18 @@ try {
   const m = await ev('JSON.stringify({h:document.documentElement.scrollHeight,w:document.documentElement.scrollWidth,iw:innerWidth})');
   const { h, w, iw } = JSON.parse(m);
   console.log(`contentHeight=${h} scrollWidth=${w} innerWidth=${iw}`);
+  const state = process.env.HOVER || process.env.FOCUS;
+  if (state) {
+    const b = JSON.parse(await ev(`(()=>{const e=document.querySelector(${JSON.stringify(state)});e.scrollIntoView({block:'center'});${process.env.FOCUS ? 'e.focus();' : ''}const r=e.getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,sy:scrollY})})()`));
+    if (process.env.HOVER) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x + b.w / 2, y: b.y + b.h / 2 });
+    await sleep(350);
+    const m = 28;
+    const r = await send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true, clip: { x: Math.max(0, b.x - m), y: b.y + b.sy - m, width: b.w + 2 * m, height: b.h + 2 * m, scale: 1 } });
+    writeFileSync(`${outPrefix}.png`, Buffer.from(r.data, 'base64'));
+    console.log('wrote', `${outPrefix}.png`, state);
+    if (logs.length) console.log('CONSOLE:\n' + logs.join('\n')); else console.log('console clean');
+    throw Object.assign(new Error('done'), { done: true });
+  }
   const from = +fromArg, to = toArg ? Math.min(+toArg, h) : h;
   let n = 0;
   const tops = process.env.SEL
@@ -99,7 +113,7 @@ try {
     await ev(`window.scrollTo(0,${y})`);
     await sleep(350);
     const t0 = Date.now();
-    const r = await send('Page.captureScreenshot', FMT === 'png' ? { format: 'png' } : { format: 'jpeg', quality: 95 });
+    const r = await send('Page.captureScreenshot', FMT === 'png' ? { format: 'png', optimizeForSpeed: true } : { format: 'jpeg', quality: 95 });
     console.log('capture ms', Date.now() - t0);
     const out = `${outPrefix}-${String(n++).padStart(2, '0')}.${FMT === 'png' ? 'png' : 'jpg'}`;
     writeFileSync(out, Buffer.from(r.data, 'base64'));
@@ -107,7 +121,7 @@ try {
   }
   if (logs.length) console.log('CONSOLE:\n' + logs.join('\n')); else console.log('console clean');
 } catch (e) {
-  console.error('FAILED', e.message); code = 1;
+  if (!e.done) { console.error('FAILED', e.message); code = 1; }
 } finally {
   chrome.kill('SIGKILL');
   try { rmSync(prof, { recursive: true, force: true }); } catch {}
