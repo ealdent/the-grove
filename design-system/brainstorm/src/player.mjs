@@ -21,9 +21,9 @@ const base = {
   album: 'Plates 1–12',
   artist: 'The Offset Quartet',
   tags: ['Jazz', '1974', 'Stereo'],
-  tracks: ['Blue curve', 'Red field', 'Yellow edge'],
+  tracks: ['Slow curve', 'Open field', 'Hard edge'],
   find: 'Find a record',
-  query: 'blue',
+  query: 'offset',
   sides: ['Side A', 'Side B'],
   shuffle: 'Shuffle',
   add: 'Add to shelf',
@@ -48,12 +48,12 @@ const lower = (o) => ({
 });
 
 export const directions = [
-  { ...base, id: 'a', sleeve: 'A red field with one curved edge', tagHtml: (t) => `<span>${t[0]}, ${t[1]}, ${t[2].toLowerCase()}</span>` },
-  { ...base, id: 'b', sleeve: 'Sixteen dots shrinking row by row, one of them red', num: (n) => `0${n}` },
+  { ...base, id: 'a', sleeve: 'A field of one ink with one curved edge', tagHtml: (t) => `<span>${t[0]}, ${t[1]}, ${t[2].toLowerCase()}</span>` },
+  { ...base, id: 'b', sleeve: 'Sixteen dots shrinking row by row, one of them in the signal ink', num: (n) => `0${n}` },
   { ...base, id: 'c', sleeve: 'Sixteen square tiles, each holding one shape' },
-  { ...base, id: 'd', sleeve: 'Four nested arches in earth colors' },
+  { ...base, id: 'd', sleeve: 'Four nested arches' },
   { ...lower(base), id: 'e', sleeve: 'A triangle inside a circle inside a square', transport: shapeTransport, addMark: '<i class="go"></i>' },
-  { ...base, id: 'f', sleeve: 'Blue and red bars crossing over a yellow disc' },
+  { ...base, id: 'f', sleeve: 'Two sets of bars crossing over a disc' },
 ];
 
 // `sleeve(id, label)` comes from the build: it stacks the sleeve's ink passes.

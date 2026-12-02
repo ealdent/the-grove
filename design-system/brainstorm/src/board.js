@@ -1,27 +1,31 @@
-// The edge: one choice for the whole board. Works without this script too
-// (the board simply stays on the edge it was built with).
+// Two choices for the whole board: the palette and the edge. Each is a row of
+// radio buttons that sets one attribute on the board. Works without this
+// script too (the board simply stays on what it was built with).
 (() => {
   const board = document.querySelector('.board');
-  const options = board ? [...board.querySelectorAll('.edge')] : [];
-  if (!options.length) return;
-  const set = (edge) => {
-    board.dataset.edge = edge;
-    for (const o of options) {
-      const on = o.dataset.edge === edge;
-      o.setAttribute('aria-checked', String(on));
-      o.tabIndex = on ? 0 : -1;
-    }
-  };
-  options.forEach((o, i) => {
-    o.addEventListener('click', () => set(o.dataset.edge));
-    o.addEventListener('keydown', (e) => {
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-      if (!step) return;
-      e.preventDefault();
-      const next = options[(i + step + options.length) % options.length];
-      set(next.dataset.edge);
-      next.focus();
+  if (!board) return;
+  for (const [key, selector] of [['pal', '.pal'], ['edge', '.edge']]) {
+    const options = [...board.querySelectorAll(selector)];
+    if (!options.length) continue;
+    const set = (value) => {
+      board.dataset[key] = value;
+      for (const o of options) {
+        const on = o.dataset[key] === value;
+        o.setAttribute('aria-checked', String(on));
+        o.tabIndex = on ? 0 : -1;
+      }
+    };
+    options.forEach((o, i) => {
+      o.addEventListener('click', () => set(o.dataset[key]));
+      o.addEventListener('keydown', (e) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const next = options[(i + step + options.length) % options.length];
+        set(next.dataset[key]);
+        next.focus();
+      });
     });
-  });
-  set(board.dataset.edge);
+    set(board.dataset[key]);
+  }
 })();
