@@ -203,7 +203,16 @@ What the move turned up:
 - The site's gutters make the column 8 px narrower on a phone than the chat
   frame did. Counting lines per element at both widths showed only prose
   taking an extra line.
-- Not covered: Safari and Firefox, as before (see Review).
+- Live, after the push (commit c631934, Pages build 88 s): the same checks
+  run against the published site, 55 of 56. The index, the page and the
+  sources fetched with Node are byte-identical to the build. The one check
+  that differs is "the page makes a single request": in Chrome on this Mac
+  a local web filter rewrites every https page and adds a script of its own
+  (the certificate Chrome sees for the site is issued by the filter, not by
+  a public authority). Over local http the page makes exactly one request.
+- Not covered: Safari and Firefox, as before (see Review). The repo's jest
+  suite was not run: this worktree has no `node_modules`, and no test reads
+  the files this change touches.
 
 Open questions for Jason: which edge; which sheets pull and which to drop;
 what the system is for; which book he is remembering.
