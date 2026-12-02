@@ -32,8 +32,8 @@ export const thinned = [
 const md = Object.fromEntries([...moondog, ...thinned].map((i) => [i.id, i]));
 
 export const palettes = [
-  { id: 'moondog', name: 'Moondog', note: 'One family of oranges, with Midnight for the words.', paper: '#FAEEE5', ink: '#16263F', chips: ['moon', 'dune', 'corgi', 'ember', 'dusk', 'midnight'].map((i) => '#' + md[i].hex) },
-  { id: 'house', name: 'House inks', note: 'Each direction in the inks it was drawn with.', paper: '#F2EDE0', ink: '#1C1B19', chips: ['#F2B21B', '#EC9AA6', '#D93A26', '#1F7F58', '#27409A', '#1C1B19'] },
+  { id: 'moondog', name: 'Moondog', note: 'Warm terracotta scale with Midnight type.', paper: '#FAEEE5', ink: '#16263F', chips: ['moon', 'dune', 'corgi', 'ember', 'dusk', 'midnight'].map((i) => '#' + md[i].hex) },
+  { id: 'house', name: 'House inks', note: 'Each lineage in its period palette.', paper: '#F2EDE0', ink: '#1C1B19', chips: ['#F2B21B', '#EC9AA6', '#D93A26', '#1F7F58', '#27409A', '#1C1B19'] },
 ];
 export const defaultPalette = 'moondog';
 
@@ -229,9 +229,9 @@ export const thin = () =>
 // build: it stacks the passes) in four of the inks, then a dot for every ink
 // that can still be told from the sheet (1.4 to 1 or better against it).
 const sheets = [
-  { id: 'halo', name: 'Halo', note: 'The day sheet. Words in Midnight.', ink: 'midnight', poster: ['ember', 'corgi', 'dusk', 'midnight'] },
-  { id: 'midnight', name: 'Midnight', note: 'The night sheet. Dusk is lost, and Corgi does Ember’s job.', ink: 'halo', poster: ['moon', 'ember', 'corgi', 'halo'] },
-  { id: 'ember', name: 'Ember', note: 'The poster sheet. Words in Halo only. Corgi and Dune go quiet.', ink: 'halo', poster: ['moon', 'corgi', 'dusk', 'halo'] },
+  { id: 'halo', name: 'Halo', note: 'Day stock. Words in Midnight.', ink: 'midnight', poster: ['ember', 'corgi', 'dusk', 'midnight'] },
+  { id: 'midnight', name: 'Midnight', note: 'Night stock. Corgi takes over as signal.', ink: 'halo', poster: ['moon', 'ember', 'corgi', 'halo'] },
+  { id: 'ember', name: 'Ember', note: 'Flooded poster stock. Words in Halo only.', ink: 'halo', poster: ['moon', 'corgi', 'dusk', 'halo'] },
 ];
 export const sheetCards = (poster) =>
   sheets

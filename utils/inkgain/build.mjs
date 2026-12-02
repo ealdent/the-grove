@@ -1,8 +1,8 @@
 // Assembles the board into one self-contained HTML file.
 //
-//   node utils/analog-design-system/build.mjs          -> utils/analog-design-system.html (the page on the site)
-//   node utils/analog-design-system/build.mjs --frame  -> tmp/analog-design-system-frame.html (the board alone)
-//   node utils/analog-design-system/build.mjs a c      -> tmp/preview-a-c.html (just those sections, also alone)
+//   node utils/inkgain/build.mjs          -> utils/inkgain.html (the page on the site)
+//   node utils/inkgain/build.mjs --frame  -> tmp/inkgain-frame.html (the board alone)
+//   node utils/inkgain/build.mjs a c      -> tmp/preview-a-c.html (just those sections, also alone)
 //
 // Section ids: moondog, intro, a, b, c, d, e, f, shared.
 //
@@ -90,7 +90,7 @@ const page = alone
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Analog design system: the board alone</title>
+<title>Inkgain: the board alone</title>
 <style>
 ${css}
 </style>
@@ -112,8 +112,8 @@ const tmp = join(here, '..', '..', 'tmp');
 const out = only.length
   ? join(tmp, `preview-${ids.join('-')}.html`)
   : alone
-    ? join(tmp, 'analog-design-system-frame.html')
-    : join(here, '..', 'analog-design-system.html');
+    ? join(tmp, 'inkgain-frame.html')
+    : join(here, '..', 'inkgain.html');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, page);
 console.log(`${out}  ${(page.length / 1024).toFixed(1)} KB`);

@@ -3,7 +3,7 @@
 // check the page when T3's own html_preview is unavailable. Run from the repo
 // root, outside the command sandbox (it launches Chrome):
 //
-//   node utils/analog-design-system/shot.mjs <file.html|http url> <outPrefix> [width=728] [dark|light] [dpr=2] [slice=1300] [fromY=0] [toY=end]
+//   node utils/inkgain/shot.mjs <file.html|http url> <outPrefix> [width=728] [dark|light] [dpr=2] [slice=1300] [fromY=0] [toY=end]
 //
 // Environment: PLAIN=1 captures the page as it is served, with no stand-in
 // frame (dark|light then sets the color scheme the page is told to prefer);

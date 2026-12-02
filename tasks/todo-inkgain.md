@@ -1,4 +1,4 @@
-# Analog design system (no name yet): brainstorm
+# Inkgain: tactile neo-modernist design system
 
 Goal: a new design system Jason wants to develop. His brief: old coffee-table
 design books from the 70s or 80s on rich textured paper; large geometric
@@ -8,15 +8,15 @@ Project: Moon Dog Atlas personal. Lives in the-grove for now, on branch
 `t3/analog-geometric-design`. What the system is for (the grove itself, a
 product, a general kit) is still an open question.
 
-Files: `utils/analog-design-system/` (until 2026-12-02 this was
-`design-system/brainstorm/`), and the page it builds,
-`utils/analog-design-system.html`, which has a tile in `utils/index.html`.
+Files: `utils/inkgain/` (earlier `design-system/brainstorm/` and briefly
+`utils/analog-design-system/`), and the page it builds, `utils/inkgain.html`,
+which has a tile in `utils/index.html`.
 
 - `build.mjs`: assembles one self-contained page. No arguments writes the
-  page on the site, `utils/analog-design-system.html`. `--frame` writes the
-  board alone (no page around it) into gitignored `tmp/`, for showing a round
-  inside a chat frame. Section ids (`moondog intro a b c d e f shared`) write
-  a partial, also bare, into `tmp/`.
+  page on the site, `utils/inkgain.html`. `--frame` writes the board alone (no
+  page around it) into gitignored `tmp/`, for showing a round inside a chat
+  frame. Section ids (`moondog intro a b c d e f shared`) write a partial, also
+  bare, into `tmp/`.
 - `src/page.html` + `src/page.css`: the page around the board when it is
   served on its own (back link, title, lede, background, column width). The
   board takes its type and colors from its host, and this is the host.
@@ -220,6 +220,44 @@ What the move turned up:
 
 Open questions for Jason: which edge; which sheets pull and which to drop;
 what the system is for; which book he is remembering.
+
+## Style identification & minimalist copy pass (2026-12-02)
+
+Jason asked to analyze the actual styles on the board (rather than trusting the
+1970s/80s coffee-table book framing), then replace the top introduction with
+the overarching system description, give each individual tile a concise
+minimalist description identifying the style and what we bring to it, and cut
+extra prose so all text strictly grounds and names the design and style.
+
+- [x] Replace top header lede and meta description in `src/page.html` (plus the
+      matching summary in `utils/index.html` and `README.md`) with the
+      overarching Tactile Neo-Modernism / serigraph & Risograph print-revival UI
+      description
+- [x] Trim process chatter and identify styles across `src/moondog.html`,
+      `src/intro.html`, `src/shared.html`, `src/palettes.mjs` and `src/ink.mjs`
+- [x] Add concise style tags to the six `.contact` tiles and update the six
+      direction descriptions (`src/a.html`–`src/f.html`, `src/base.css`,
+      `src/dir-f.css`) to name each movement and what the interface brings to it
+- [x] Rebuild `utils/analog-design-system.html` and verify layout, contrast,
+      pickers and wrapping across desktop and mobile widths (`verify.mjs` +
+      visual inspection of rendered screenshots)
+
+Result: cut host prose across the page by ~45%, removed working-draft backstory,
+added movement/era tags directly onto the six `.contact` tiles (switching
+middle-dot separators to commas after visual inspection at 390 px and 320 px so
+all six tiles stay single-line on 390 px phones and wrap without orphaned dots
+at 320 px), and verified 112/112 checks passing in headless Chrome.
+
+## Named `Inkgain` (2026-12-02)
+
+- [x] Rename `utils/analog-design-system/` -> `utils/inkgain/`,
+      `utils/analog-design-system.html` -> `utils/inkgain.html`, and
+      `tasks/todo-analog-design-system.md` -> `tasks/todo-inkgain.md` with
+      `git mv`
+- [x] Update page `<title>` and `<h1>`, `build.mjs`, `shot.mjs`, `utils/index.html`
+      tile and `.card-inkgain` rules, and `README.md`
+- [x] Rebuild `utils/inkgain.html`, verify all 112 headless Chrome checks,
+      commit signed and push to `origin/main`
 
 ## Review
 

@@ -124,15 +124,15 @@ const tiles = {
 // and big type, which the full edge would eat.
 export const edges = [
   { id: 'cut', name: 'Cut', note: 'Vector sharp. No press.' },
-  { id: 'kiss', name: 'Kiss', note: 'Ink sits on top. Corners relax.',
+  { id: 'kiss', name: 'Kiss', note: 'Ink gain only. Corners soften.',
     base: { s: 0.7, a: 0, K: 1.5, t: 0.44 }, fine: { s: 0.42, a: 0, K: 2.2, t: 0.44 } },
   // Two steps on the way from Kiss to Soak: the same soft edge, with the
   // fibres let in a third and then two thirds as much.
-  { id: 'sip', name: 'Sip', note: 'Kiss, with a first trace of fibre.', tile: 'fib',
+  { id: 'sip', name: 'Sip', note: 'First trace of paper fibre.', tile: 'fib',
     base: { s: 0.7, a: 0.3, K: 1.5, t: 0.44 }, fine: { s: 0.42, a: 0.2, K: 2.2, t: 0.44 } },
-  { id: 'drink', name: 'Drink', note: 'About halfway to Soak.', tile: 'fib',
+  { id: 'drink', name: 'Drink', note: 'Moderate uncoated bleed.', tile: 'fib',
     base: { s: 0.7, a: 0.6, K: 1.5, t: 0.44 }, fine: { s: 0.41, a: 0.4, K: 2.2, t: 0.44 } },
-  { id: 'soak', name: 'Soak', note: 'Ink sinks in and fuzzes where it stops.', tile: 'fib',
+  { id: 'soak', name: 'Soak', note: 'Heavy wick on toothy pulp.', tile: 'fib',
     base: { s: 0.7, a: 0.9, K: 1.5, t: 0.44 }, fine: { s: 0.4, a: 0.6, K: 2.2, t: 0.44 } },
 ];
 export const defaultEdge = 'sip';
