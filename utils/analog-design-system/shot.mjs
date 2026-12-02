@@ -3,9 +3,11 @@
 // check the page when T3's own html_preview is unavailable. Run from the repo
 // root, outside the command sandbox (it launches Chrome):
 //
-//   node design-system/brainstorm/shot.mjs <file.html> <outPrefix> [width=728] [dark|light] [dpr=2] [slice=1300] [fromY=0] [toY=end]
+//   node utils/analog-design-system/shot.mjs <file.html|http url> <outPrefix> [width=728] [dark|light] [dpr=2] [slice=1300] [fromY=0] [toY=end]
 //
-// Environment: EVAL=<js> runs after load (e.g. click an edge swatch);
+// Environment: PLAIN=1 captures the page as it is served, with no stand-in
+// frame (dark|light then sets the color scheme the page is told to prefer);
+// EVAL=<js> runs after load (e.g. click an edge swatch);
 // SEL=<css selector> captures one slice at the top of each match instead;
 // HOVER=<css selector> or FOCUS=<css selector> puts the pointer over (or the
 // focus on) the first match and captures just that element with a margin;
@@ -19,6 +21,8 @@ const [, , file, outPrefix, widthArg = '728', mode = 'dark', dprArg = '2', slice
 const width = +widthArg, dpr = +dprArg, slice = +sliceArg;
 const FMT = process.env.FMT || 'jpeg';
 const GPU = process.env.GPU === '1';
+const PLAIN = process.env.PLAIN === '1';
+const url = /^https?:/.test(file) ? file : pathToFileURL(resolve(file)).href;
 const port = 9400 + Math.floor(Math.random() * 400);
 mkdirSync(resolve('tmp'), { recursive: true });
 const prof = resolve('tmp/.chrome-' + port);
@@ -81,9 +85,10 @@ try {
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await send('Page.bringToFront');
   await send('Emulation.setDeviceMetricsOverride', { width, height: slice, deviceScaleFactor: dpr, mobile: width < 500 });
-  await send('Page.navigate', { url: pathToFileURL(resolve(file)).href });
+  if (PLAIN) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode === 'light' ? 'light' : 'dark' }] });
+  await send('Page.navigate', { url });
   for (let i = 0; i < 100; i++) { if ((await ev('document.readyState')) === 'complete') break; await sleep(100); }
-  await ev(`(()=>{const s=document.createElement('style');s.textContent=':root{--background:${th.bg};--foreground:${th.fg};--muted-foreground:${th.muted};--border:${th.border};--radius:10px;--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}html{background:${th.bg};color:${th.fg};font-family:var(--font-sans);padding:8px}body{margin:0}';document.head.prepend(s)})()`);
+  if (!PLAIN) await ev(`(()=>{const s=document.createElement('style');s.textContent=':root{--background:${th.bg};--foreground:${th.fg};--muted-foreground:${th.muted};--border:${th.border};--radius:10px;--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}html{background:${th.bg};color:${th.fg};font-family:var(--font-sans);padding:8px}body{margin:0}';document.head.prepend(s)})()`);
   await ev('document.fonts.ready.then(()=>1)');
   if (process.env.EVAL) console.log('eval ->', await ev(process.env.EVAL));
   await sleep(500);

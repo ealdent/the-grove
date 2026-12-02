@@ -1,9 +1,14 @@
-// Assembles the brainstorm board into one self-contained HTML file.
+// Assembles the board into one self-contained HTML file.
 //
-//   node design-system/brainstorm/build.mjs            -> round-3.html (everything)
-//   node design-system/brainstorm/build.mjs a c        -> tmp/preview-a-c.html (just those sections)
+//   node utils/analog-design-system/build.mjs          -> utils/analog-design-system.html (the page on the site)
+//   node utils/analog-design-system/build.mjs --frame  -> tmp/analog-design-system-frame.html (the board alone)
+//   node utils/analog-design-system/build.mjs a c      -> tmp/preview-a-c.html (just those sections, also alone)
 //
 // Section ids: moondog, intro, a, b, c, d, e, f, shared.
+//
+// The board alone has no background, no width of its own and no title, so it
+// can sit inside a host that brings those (a chat frame, another page). On
+// the site it is wrapped in src/page.html and src/page.css.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,8 +20,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(join(here, 'src', f), 'utf8');
 
 const order = ['moondog', 'intro', 'a', 'b', 'c', 'd', 'e', 'f', 'shared'];
-const only = process.argv.slice(2).filter((a) => order.includes(a));
+const args = process.argv.slice(2);
+const only = args.filter((a) => order.includes(a));
 const ids = only.length ? only : order;
+const alone = only.length > 0 || args.includes('--frame');
 
 const defs = read('defs.svg').replace('{{INK}}', inkDefs());
 
@@ -49,7 +56,7 @@ const ladder = () =>
     .map((e) => `<div class="stock rung edge-${e.id}"><div class="sp"><i class="sp-block"></i><i class="sp-disc"></i></div><div class="sp"><span class="sp-fill">Add</span><span class="sp-ring">Share</span></div><div class="sp"><span class="sp-big">Aa</span><i class="sp-rule"></i></div><b>${e.name}</b></div>`)
     .join('\n    ');
 
-const css = [edgeCss(), read('base.css'), ...directions.map((d) => read(`dir-${d.id}.css`)), paletteCss()].join('\n');
+const css = [...(alone ? [] : [read('page.css')]), edgeCss(), read('base.css'), ...directions.map((d) => read(`dir-${d.id}.css`)), paletteCss()].join('\n');
 
 const section = (id) => {
   let html = read(`${id}.html`);
@@ -69,31 +76,44 @@ const section = (id) => {
     .replace('{{SHEETS}}', sheetCards(poster));
 };
 
-const page = `<!doctype html>
+const board = `<div class="board" data-edge="${defaultEdge}" data-pal="${defaultPalette}">
+${defs}
+${ids.map(section).join('\n')}
+</div>`;
+const script = read('board.js');
+
+// Slots are filled through functions, so a "$" in the board is never read as
+// a replacement pattern.
+const page = alone
+  ? `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Moondog</title>
+<title>Analog design system: the board alone</title>
 <style>
 ${css}
 </style>
 </head>
 <body>
-<div class="board" data-edge="${defaultEdge}" data-pal="${defaultPalette}">
-${defs}
-${ids.map(section).join('\n')}
-</div>
+${board}
 <script>
-${read('board.js')}
+${script}
 </script>
 </body>
 </html>
-`;
+`
+  : read('page.html')
+      .replace('{{CSS}}', () => css)
+      .replace('{{BOARD}}', () => board)
+      .replace('{{SCRIPT}}', () => script);
 
+const tmp = join(here, '..', '..', 'tmp');
 const out = only.length
-  ? join(here, '..', '..', 'tmp', `preview-${ids.join('-')}.html`)
-  : join(here, 'round-3.html');
+  ? join(tmp, `preview-${ids.join('-')}.html`)
+  : alone
+    ? join(tmp, 'analog-design-system-frame.html')
+    : join(here, '..', 'analog-design-system.html');
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, page);
 console.log(`${out}  ${(page.length / 1024).toFixed(1)} KB`);

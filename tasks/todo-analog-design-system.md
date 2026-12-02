@@ -8,11 +8,18 @@ Project: Moon Dog Atlas personal. Lives in the-grove for now, on branch
 `t3/analog-geometric-design`. What the system is for (the grove itself, a
 product, a general kit) is still an open question.
 
-Files: `design-system/brainstorm/`
+Files: `utils/analog-design-system/` (until 2026-12-02 this was
+`design-system/brainstorm/`), and the page it builds,
+`utils/analog-design-system.html`, which has a tile in `utils/index.html`.
 
-- `build.mjs`: assembles one self-contained page. No arguments writes
-  `round-3.html`; section ids (`moondog intro a b c d e f shared`) write a
-  partial preview into gitignored `tmp/`.
+- `build.mjs`: assembles one self-contained page. No arguments writes the
+  page on the site, `utils/analog-design-system.html`. `--frame` writes the
+  board alone (no page around it) into gitignored `tmp/`, for showing a round
+  inside a chat frame. Section ids (`moondog intro a b c d e f shared`) write
+  a partial, also bare, into `tmp/`.
+- `src/page.html` + `src/page.css`: the page around the board when it is
+  served on its own (back link, title, lede, background, column width). The
+  board takes its type and colors from its host, and this is the host.
 - `src/palettes.mjs`: the palettes. Moondog's inks, which ink each
   direction's slots take, and the text of every ink list, caption and night
   row for both palettes.
@@ -26,9 +33,13 @@ Files: `design-system/brainstorm/`
   times.
 - `shot.mjs`: headless-Chrome capture inside a stand-in for the T3 reply
   frame. Needs the sandbox off. `HOVER=` and `FOCUS=` capture one state.
+  `PLAIN=1` captures a page as served instead (no stand-in frame; the
+  `dark|light` argument sets the color scheme).
 - `round-1.html`: the first board, kept as built. Its sources were replaced
   in round 2, so it can only be rebuilt from commit f074bda.
 - `round-2.html`: the edge round, kept as built (rebuild from 48563cd).
+- `round-3.html`: the palette round, kept as built for the chat frame
+  (rebuild from 0325429). None of the three is linked from the site.
 
 ## Round 1 (2026-11-30): six directions
 
@@ -155,6 +166,44 @@ Things the palette turned up:
 - On an Ember sheet only Halo can be words (4.8).
 - Mist is 2.7 on Halo: fine for hairlines, too faint for words. The site
   uses it for its footer line and placeholder.
+
+## Onto the site (2026-12-02): a tile in Utils
+
+Jason: "i want to add this to the utils/ directory as a new tile in the
+index. move it accordingly, commit all changes, and push to origin/main".
+
+- [x] Move `design-system/brainstorm/` to `utils/analog-design-system/`
+      with `git mv`, so history follows
+- [x] The board was built for a chat frame: no background, no width limit,
+      no title. Give it a page of its own (`src/page.html`, `src/page.css`):
+      back link, title, a short lede, a 712 px column, light and dark
+- [x] Build writes `utils/analog-design-system.html`; `--frame` still makes
+      the bare board (byte-identical to `round-3.html` apart from the title,
+      checked before any wording changed)
+- [x] Notes that only made sense mid-conversation ("the site's", "as
+      before", "the four in question") reworded to stand alone
+- [x] Tile first in `utils/index.html` (newest first), README line by hand
+- [x] Checked as served over http (`tmp/analog-site/verify.mjs`, 96
+      checks): a real click on the tile opens the page, both back links
+      return to the index, the page makes one request, eight widths from
+      1440 to 320 px in light and dark with nothing past the edge, both
+      pickers by pointer and the palette by arrow key, console clean
+- [x] Rebase onto `origin/main` with signing forced, push to `origin/main`,
+      check the live page
+
+Working title only: "Analog design system" is the label these notes have
+used all along, not a name Jason chose. It appears in the tile, the README
+line, `src/page.html` and the file names.
+
+What the move turned up:
+
+- Small phones (360 px wide, the commonest Android width) left no room for
+  "Aa" beside its contrast figure with four swatches across, so sheets under
+  350 px go three across.
+- The site's gutters make the column 8 px narrower on a phone than the chat
+  frame did. Counting lines per element at both widths showed only prose
+  taking an extra line.
+- Not covered: Safari and Firefox, as before (see Review).
 
 Open questions for Jason: which edge; which sheets pull and which to drop;
 what the system is for; which book he is remembering.
