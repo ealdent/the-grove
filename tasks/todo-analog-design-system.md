@@ -198,8 +198,12 @@ line, `src/page.html` and the file names.
 What the move turned up:
 
 - Small phones (360 px wide, the commonest Android width) left no room for
-  "Aa" beside its contrast figure with four swatches across, so sheets under
-  350 px go three across.
+  "Aa" beside its contrast figure with four swatches across, so phones
+  narrower than 390 px show the swatches three across. My first threshold
+  was wrong and went live for a few minutes: a container query measures the
+  inside of the sheet, after its padding, so `max-width:349px` also caught
+  390 px phones. It is `max-width:325px` now, and the check script asserts
+  the number of columns and the gap beside "Aa" at every width.
 - The site's gutters make the column 8 px narrower on a phone than the chat
   frame did. Counting lines per element at both widths showed only prose
   taking an extra line.
