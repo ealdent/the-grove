@@ -11,8 +11,11 @@ product, a general kit) is still an open question.
 Files: `design-system/brainstorm/`
 
 - `build.mjs`: assembles one self-contained page. No arguments writes
-  `round-2.html`; section ids (`intro a b c d e f shared`) write a partial
-  preview into gitignored `tmp/`.
+  `round-3.html`; section ids (`moondog intro a b c d e f shared`) write a
+  partial preview into gitignored `tmp/`.
+- `src/palettes.mjs`: the palettes. Moondog's inks, which ink each
+  direction's slots take, and the text of every ink list, caption and night
+  row for both palettes.
 - `src/ink.mjs`: the ink edge. Draws a small tile of paper fibres, embeds it
   once, and writes one SVG filter per edge and weight. `edges` at the top of
   the file is the list to tune.
@@ -25,6 +28,7 @@ Files: `design-system/brainstorm/`
   frame. Needs the sandbox off. `HOVER=` and `FOCUS=` capture one state.
 - `round-1.html`: the first board, kept as built. Its sources were replaced
   in round 2, so it can only be rebuilt from commit f074bda.
+- `round-2.html`: the edge round, kept as built (rebuild from 48563cd).
 
 ## Round 1 (2026-11-30): six directions
 
@@ -90,7 +94,67 @@ whether it can push "just a little further".
       does not change with the picker.
 - [x] Checked at 728 px and 390 px, all five edges switch, console clean.
 - [ ] Jason picks: Kiss, Sip or Drink
-- [ ] Round 3: narrow to one or two directions, real typefaces, name
+
+## Round 3 (2026-12-02): the Moondog palette
+
+Jason: "can we get a color palette inspired from https://moondogatlas.ai/
+call it Moondog".
+
+What the site is (looked at in headless Chrome, 2026-12-02): an intro film of
+an art-deco city on dunes under a full moon, drawn in flat oranges from
+oxblood to apricot with cream line work; then a cream page with the corgi
+logo in vermilion, a navy headline and a navy button. Its stylesheet declares
+paper `#faeee5`, ink `#16263f` (soft `#46546b`, faint `#8b94a3`) and gold
+`#d98a32`. The oranges are only in the artwork, so they were sampled from the
+logo and the film frames (k-means in OKLab, `tmp/moondog/colors.mjs`).
+
+The palette, light to dark:
+
+| Ink | Hex | From | Job |
+|---|---|---|---|
+| Halo | FAEEE5 | stylesheet `--paper` | the sheet |
+| Moon | F9BA8C | the moon's face in the logo | quiet fills behind words |
+| Dune | D98A32 | stylesheet `--gold` | second accent |
+| Corgi | E6671D | the coat in the logo (measured E5641C) | warm accent |
+| Ember | C53006 | the logo's disc and wordmark | the mark |
+| Dusk | 631501 | top of the film's sky | deep fields |
+| Midnight | 16263F | stylesheet `--ink` | words and rules |
+
+Plus the key ink thinned twice, also from the stylesheet: Slate 46546B
+(`--ink-soft`) and Mist 8B94A3 (`--ink-faint`).
+
+- [x] `src/palettes.mjs`: Moondog as named inks, and which ink each
+      direction's slots (`--i1` to `--i5`) take
+- [x] A palette switch for the whole board (Moondog, House inks), above the
+      edge picker. Ink lists, captions, night rows and Programme's plate
+      lettering come from data, once per palette, so they follow the switch
+- [x] A Moondog section: the inks as swatches, each with the words that print
+      best on it and the contrast; which inks can be words on Halo; the
+      thinned key ink; three sheets (Halo day, Midnight night, Ember poster)
+- [x] Contrast checked in the page for every text and background pair
+      (`tmp/moondog/audit.js`): 72 pairs in Moondog, none under 4.5 to 1
+      (3 to 1 for large type). Getting there took four changes: Corgi two
+      steps lighter than measured so Midnight words on it reach 4.6; words on
+      an ink read a variable (`--on2`, `--on3`, `--on4`, `--onp`) so a
+      palette can say which ink reads on it; Monograph's hover color is its
+      own variable; Proof's track numbers print where Corgi crosses Dune
+- [x] Built as `round-3.html`; `round-2.html` stays as built
+- [x] Checked at 728 px (dark and light) and 390 px, both palettes, arrow
+      keys on the palette switch, hover on eight controls, focus on three
+      fields, console clean
+- [ ] Jason reacts: the colors, the names, and whether Moondog is the
+      system's palette or one of several
+- [ ] Round 4: narrow to one or two directions, real typefaces, name
+
+Things the palette turned up:
+
+- Dune printed over Corgi (multiply) gives C43806, which is Ember to within
+  what the eye can tell. Proof needs only three inks to show four.
+- Ember on Midnight is 2.7 to 1, so on the night sheet Corgi (4.6) takes over
+  as the signal. Dusk and Midnight are too close to sit on each other (1.2).
+- On an Ember sheet only Halo can be words (4.8).
+- Mist is 2.7 on Halo: fine for hairlines, too faint for words. The site
+  uses it for its footer line and placeholder.
 
 Open questions for Jason: which edge; which sheets pull and which to drop;
 what the system is for; which book he is remembering.
@@ -118,6 +182,15 @@ what the system is for; which book he is remembering.
   `feImage` with an element reference, which Firefox does not support; there
   it should fall back to a soft clean edge), and screens with one pixel per
   CSS pixel, where Soak is too fine to see and reads as slightly soft.
+- A custom property set on a child (`.demo{--da:…}`) beats the value a
+  palette sets on its parent. Defaults that a palette may replace go on the
+  same element the palette targets.
+- The house palettes have three small-text pairs under 4.5 to 1 that were
+  there from round 1 (Proof's track numbers 2.9, Festival's third track
+  number 3.4, Programme's playing-track number 3.9). Left alone for now.
+- The contrast audit cannot see a fill drawn as a gradient layer, so it
+  reports Festival's two-tile button as a failure. It is Halo on Dusk, 11.2.
 - Type is macOS system faces standing in for categories. Choosing real
   faces (open source, licensed, or drawn) is still to do.
-- The built page names no designers, studios, films or books.
+- The built pages name no designers, studios, films, books, sites or
+  companies. Round 3 says "the site", "the logo" and "the film".
