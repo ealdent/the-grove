@@ -83,3 +83,50 @@ Request: improve the physics and how materials interact, lava and water especial
 - interact.mjs 21/21 (the fling check is timing-sensitive and once read nf=5; repeat runs
   read 19-35, baseline 18-45). Phone 390x844 and 844x390: no overflow, HEAT fits, touch paint.
 - Not checked: Safari/iOS and Firefox; sound.
+
+## Endless world, zoom and pan; move to the arcade (2026-12-05)
+Request: vines blocked water (unrealistic); make the world fully procedural with panning and
+zooming, on the way to microscopic-to-pangalactic with edits kept at every scale ("change my
+backyard, zoom out to the Milky Way, come back and it is still there; erase the Earth from up
+there and it is gone"); start with zoom 5x in and 5x out plus panning; move from utils/ to
+arcade/ as a simulation.
+
+- [x] Water, oil and acid run through soft plants (leaves, flowers, grass, stems, vines, kelp)
+      instead of pooling on them; trunks and cactus still hold water.
+- [x] Scales: three levels, each 5x apart (close-up 5x, ground 1x, landscape 1/5x). Each level is
+      its own simulation; only the level on screen runs.
+- [x] Procedural world: every cell generated on its own from the seed and its world position;
+      endless sideways, 1000 ground cells deep (sea level at 600, molten bottom). The old
+      scenarios became biomes alternating along it (Verdant Vale, Ember Isle, Frostbound, Hollow
+      Deep, Glass Dunes, Tar Flats, Sky Isles), blended at their borders. Climate by biome and
+      altitude (snow caps, frozen ponds), level of detail so the landscape scale is not speckled.
+- [x] Storage: 40x40 chunks per level; chunks never changed are not stored (regenerated), only
+      changed ones are. A window of chunks around the camera simulates and slides as you pan.
+- [x] Cross-scale consistency: leaving for a coarser level folds changed chunks up (5x5 majority,
+      generators win); each chunk keeps a signature of the coarse cells it last agreed with
+      (material + hand-edit count) and redraws only blocks whose coarse cell changed. Fine
+      structures survive coarse weather; a coarse cell that turns solid, stops being solid or is
+      edited by hand (erasing empty sky included) wins.
+- [x] Window edges: falling motes continue into the stored chunk below; vapour leaving the top and
+      cloud water blowing out downwind are banked and come back as cloud or rain.
+- [x] Controls: zoom buttons, - and + keys, Ctrl+wheel / trackpad pinch, two-finger pinch on touch
+      (one step per pinch); pan with the PAN tool (P), middle-drag, wheel, arrows, two fingers.
+      Zooming straight back returns to the same spot. Biome picker travels to the nearest region.
+- [x] Moved to arcade/moteworld.html (git mv), arcade card, README line moved, utils card removed,
+      utils/moteworld.html now redirects (keeps the hash, so old links open the same world).
+
+### Review
+- persist.mjs, every biome, 5/5: a ground-level wall ring survives zoom out (600 landscape
+  ticks) and back, and panning 6000 cells away and back; close-up glass survives two levels up
+  and back; erasing at landscape scale leaves 0 cells in the ground-level area below.
+- physics.mjs: vine shelf passes all water (219 below, 0 above); a wall shelf holds it (225
+  above); heat experiments unchanged in kind.
+- explore.mjs: every biome at three scales, console clean; a zoom step ~15 ms (first ~190 ms
+  while the JIT warms), a 10-cell pan ~1.2 ms, tick 0.6-1.3 ms on the 320x280 window.
+- soak (18k ticks per biome): bounded after two fixes found by a water ledger (the generated cloud
+  band held 7x the old water; clouds now per biome, banked water re-enters at similar wetness).
+- interact.mjs 21/21; zoomui.mjs 12/12 real input (buttons, keys, Ctrl+wheel, wheel pan, arrows,
+  PAN drag, picker); touchzoom.mjs: two-finger pan, pinch in/out one level each, one-finger paint;
+  phone 390x844 and 844x390: no overflow, header two rows.
+- Not done yet: more scales (planet, solar system, galaxy, microscopic) with their own materials
+  and generators; persistence across page reloads; Safari/Firefox untested.

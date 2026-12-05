@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Moteworld · 8-bit particle world</title>
-<meta name="description" content="An 8-bit falling-mote sandbox: sand, water, fire, lava, weather and living plants that grow, burn and reseed, with heat that boils, melts, freezes and ignites. Seeded random worlds, generators that pour particles, and structures you build to steer the growth.">
+<title>Moteworld · endless 8-bit particle world</title>
+<meta name="description" content="An endless 8-bit falling-mote world: sand, water, fire, lava, weather and living plants, with heat that boils, melts, freezes and ignites. Pan through procedural biomes, zoom 5x in or out, and your changes hold at every scale.">
 <meta name="theme-color" content="#0b0d16">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2334a0e8' d='M0 0h8v5H0z'/%3E%3Cpath fill='%23f5cf5b' d='M5 1h2v2H5z'/%3E%3Cpath fill='%23e9c46a' d='M3 3h2v1h1v1h1v1h1v2H0V6h1V5h1V4h1z'/%3E%3Cpath fill='%235cc23a' d='M1 4h1v1H1z'/%3E%3C/svg%3E">
 <style>
-@font-face { font-family: Wake; src: url('phosphor-wake/PhosphorWake-Regular.woff2?v=1.100') format('woff2'); font-display: swap; }
+@font-face { font-family: Wake; src: url('../utils/phosphor-wake/PhosphorWake-Regular.woff2?v=1.100') format('woff2'); font-display: swap; }
 :root {
   --bg:#0b0d16; --panel:#161a2b; --panel2:#20263f; --hi:#3b4570; --lo:#07080f;
   --ink:#ece6cf; --dim:#8a8fab; --gold:#f5cf5b; --sky:#7fd0ff; --green:#7cd66c; --red:#ef6656;
@@ -78,6 +78,9 @@ kbd { font:inherit; color:var(--dim); }
 #screen canvas { position:absolute; inset:0; width:100%; height:100%; image-rendering:crisp-edges; image-rendering:pixelated; }
 #glow { mix-blend-mode:screen; pointer-events:none; opacity:.8; }
 #ui { pointer-events:none; }
+#zfx { pointer-events:none; opacity:0; will-change:transform, opacity; }
+#screen.panning { cursor:grab; }
+#screen.panning:active { cursor:grabbing; }
 #crt { position:absolute; inset:0; pointer-events:none; display:none;
   background: repeating-linear-gradient(to bottom, rgba(0,0,0,.22) 0 1px, transparent 1px var(--cell)),
               radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.35) 100%); }
@@ -145,7 +148,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
   header { padding:6px 8px 10px; gap:6px; }
   .logo { font-size:12px; line-height:12px; margin-right:2px; }
   .worldname { display:none; }
-  .back { display:none; }
+  .back, #btnCrt { display:none; }
   #side { overflow:visible; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); gap:6px;
     box-shadow: inset 0 2px 0 #000, inset 0 4px 0 var(--hi); padding-top:12px; }
   #side h2 { display:none; }
@@ -172,7 +175,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
 <div id="app">
   <header>
     <h1 class="logo"><a href="#" id="logoLink" title="New random world">MOTE<span>WORLD</span></a></h1>
-    <select id="scn" class="btn" aria-label="Scenario"></select>
+    <select id="scn" class="btn" aria-label="Biome: pick one to travel there" title="Where you are. Pick a biome to travel there."></select>
     <button id="btnNew" class="btn" title="Roll a new world (N)">NEW WORLD</button>
     <div class="worldname" id="worldName"></div>
     <div class="grow"></div>
@@ -181,18 +184,21 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
     <button id="btnSpeed" class="btn" title="Simulation speed">1x</button>
     <button id="btnCycle" class="btn icon on" title="Day and night cycle (D)" aria-label="Day and night cycle" aria-pressed="true"></button>
     <button id="btnSound" class="btn icon" title="Sound (M)" aria-label="Sound"></button>
+    <button id="btnZoomOut" class="btn icon" title="Zoom out 5x (-)" aria-label="Zoom out"></button>
+    <button id="btnZoomIn" class="btn icon" title="Zoom in 5x (+)" aria-label="Zoom in"></button>
     <button id="btnHeat" class="btn" title="Heat view (V)" aria-pressed="false">HEAT</button>
     <button id="btnCrt" class="btn" title="Scanlines">CRT</button>
     <button id="btnClear" class="btn" title="Empty the world">CLEAR</button>
     <button id="btnHelp" class="btn icon" title="How it works (H)" aria-label="Help">?</button>
-    <a class="back" href="./">&larr; UTILS</a>
+    <a class="back" href="./">&larr; ARCADE</a>
   </header>
 
   <main id="stage">
     <div id="screen">
-      <canvas id="cv" aria-label="Moteworld simulation. Click and drag to paint the selected element." role="img"></canvas>
+      <canvas id="cv" aria-label="Moteworld simulation. Drag to paint the selected element; pan and zoom to explore." role="img"></canvas>
       <canvas id="glow" aria-hidden="true"></canvas>
       <canvas id="ui" aria-hidden="true"></canvas>
+      <canvas id="zfx" aria-hidden="true"></canvas>
       <div id="crt"></div>
       <div id="banner" aria-hidden="true"><b id="bannerT"></b><span id="bannerS"></span></div>
       <div id="hud" aria-live="off"><div class="l"><div id="hudB"></div><div id="hudA"></div></div><div id="fps"></div></div>
@@ -222,8 +228,8 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
     <h2 id="helpTitle">MOTEWORLD</h2>
     <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
     <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone. Flowers seed, bees pollinate. Fire turns a forest to ash, and ash in water becomes soil again.</p>
-    <p>Each world is rolled from a seed and kept in the address bar, so a link brings the same world back. Build walls, funnels and glasshouses to steer the water, and with it the growth.</p>
-    <p class="touch">Drag on the world to use the selected tool. Swipe the tool and element rows to see them all.</p>
+    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x for a close-up or out 5x for the landscape. What you change at one scale is still there at the others. Each world is rolled from a seed kept in the address bar.</p>
+    <p class="touch">Drag on the world to use the selected tool. Two fingers pan, a pinch zooms. Swipe the tool and element rows to see them all.</p>
     <div class="cols">
       <div><kbd>DRAG</kbd>paint</div>
       <div><kbd>RIGHT-DRAG</kbd>erase</div>
@@ -236,6 +242,8 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
       <div><kbd>N</kbd>new world</div>
       <div><kbd>D M H</kbd>daylight, sound, help</div>
       <div><kbd>V</kbd>heat view</div>
+      <div><kbd>WHEEL ARROWS</kbd>pan (or P, middle-drag)</div>
+      <div><kbd>- +</kbd>zoom out, in (or pinch)</div>
     </div>
     <p style="color:var(--dim);margin:0">GEN blocks pour the selected element forever. Drop one on a ledge for a waterfall, in a cave for a drip, in a hive for bees. DRAIN swallows anything loose.</p>
   </div>
@@ -254,15 +262,6 @@ const $ = s => document.querySelector(s);
 let rs = ((Math.random() * 0xffffffff) | 0) || 0x2545f491;
 function rnd() { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return (rs >>> 0) / 4294967296; }
 function ri(n) { return (rnd() * n) | 0; }
-function mkR(seed) {
-  let a = seed >>> 0;
-  return function () {
-    a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
@@ -375,8 +374,8 @@ const NONE = -1e9;
 const AIR_RELAX = 0.02, GROUND_RELAX = 0.0004, CONVECT = 0.12;
 // rock (and lava inside a hot zone) drifts toward the ground's warmth at its spot: gref[]
 const GEO = new Uint8Array(NT); [ROCK, BASALT, CINDER].forEach(t => GEO[t] = 1);
-let ambT = 20, airT = 20, groundT = 14;
-function t0(t) { const f = TFIX[t]; return f === f ? f : t === 0 ? airT : t === WATER ? (ambT < 4 ? 4 : ambT) : ambT; }
+let dayVar = 0; // the day's swing on top of each place's own climate (see airAt)
+function t0(t, i) { const f = TFIX[t]; if (f === f) return f; const a = airAt(i); return t === WATER && a < 4 ? 4 : a; }
 // how readily a falling grain sinks through each fluid (viscosity, roughly)
 const SINK = new Float32Array(NT).fill(0.6);
 SINK[OIL] = 0.4; SINK[LAVA] = 0.12; [STEAM, SMOKE, CLOUD, FIRE, BEE].forEach(t => SINK[t] = 0.85);
@@ -385,17 +384,16 @@ SINK[OIL] = 0.4; SINK[LAVA] = 0.12; [STEAM, SMOKE, CLOUD, FIRE, BEE].forEach(t =
    GRID
    ===================================================================== */
 let W = 0, H = 0, N = 0;
-let type, life, aux, shade, vel, stamp, bg, bgv, stars, temp, gref;
+let type, life, aux, shade, vel, stamp, bg, bgv, stars, temp, gref, edit;
 let tick = 0, tk = 1;
 const counts = new Uint32Array(NT), lastCounts = new Uint32Array(NT);
-let world = { id: 'blank', seed: 0, name: 'BLANK SLATE', cold: false };
+let world = { id: 'meadow', seed: 0, start: 0, blank: false };
 
 function alloc(w, h) {
   W = w; H = h; N = w * h;
   type = new Uint8Array(N); life = new Uint8Array(N); aux = new Uint8Array(N); shade = new Uint8Array(N);
   vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N); stars = new Uint8Array(N);
-  bgv = new Uint8Array(N); temp = new Float32Array(N).fill(ambT); gref = new Float32Array(N).fill(NaN);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) bgv[y * w + x] = BGPAT[(hash2(x >> 1, y >> 1) >>> 5) % 9];
+  bgv = new Uint8Array(N); temp = new Float32Array(N).fill(20); gref = new Float32Array(N).fill(20); edit = new Uint8Array(N);
 }
 function inb(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
 function hash2(a, b) { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
@@ -403,7 +401,7 @@ const BGPAT = [0, 0, 0, 1, 1, 1, 0, 2, 3];
 
 function spawn(i, t, tt) {
   type[i] = t; life[i] = 0; aux[i] = 0; vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
-  temp[i] = tt === undefined ? t0(t) : tt;
+  temp[i] = tt === undefined ? t0(t, i) : tt;
   switch (t) {
     case WATER: case OIL: case ACID: case LAVA: aux[i] = ri(2); break;
     case FIRE: life[i] = 8 + ri(16); break;
@@ -440,7 +438,7 @@ function rn(x, y) {
    ===================================================================== */
 const DAY_TICKS = 7200;
 let dayT = 0.3, dayN = 1, sunAlt = 1, sun = 1, light = 1, nightK = 0, wind = 0, windBase = 0, windPh = 0;
-let cycleOn = true, growBoost = 1, cloudLine = 12;
+let cycleOn = true, growBoost = 1;
 function env() {
   if (cycleOn) { dayT += 1 / DAY_TICKS; if (dayT >= 1) { dayT -= 1; dayN++; } }
   weather();
@@ -451,7 +449,7 @@ function weather() {
   light = 0.2 + 0.8 * sun;
   nightK = 1 - sstep(-0.3, 0.06, sunAlt);
   wind = clamp(windBase + 0.5 * Math.sin(tick / 1900 + windPh) + 0.22 * Math.sin(tick / 430 + windPh * 3), -1, 1);
-  airT = ambT + (sun - 0.5) * 5;
+  dayVar = (sun - 0.5) * 5;
 }
 
 /* =====================================================================
@@ -470,7 +468,7 @@ function freeFall(i, j) {
   swap(i, k);
 }
 function powder(x, y, i, d, slip) {
-  if (y + 1 >= H) { vel[i] = 0; return; }
+  if (y + 1 >= H) { vel[i] = 0; exportCell(i, x, 1); return; }
   const j = i + W, f = canFall(j, d);
   if (f === 2) { freeFall(i, j); return; }
   if (f === 1) { if (rnd() < SINK[type[j]]) { vel[i] = 0; swap(i, j); } return; }
@@ -483,10 +481,19 @@ function powder(x, y, i, d, slip) {
     if (canFall(j + dx, d) && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
   }
 }
+// leaves, flowers, grass, stems, vines and kelp: liquids run through them rather than pool on them
+const SOFT_SP = (1 << SP_GRASS) | (1 << SP_FLOWER) | (1 << SP_VINE) | (1 << SP_KELP);
+function soft(k) { const t = type[k]; return t === LEAF || t === FLOWER || (t === PLANT && ((SOFT_SP >> (aux[k] & 7)) & 1) === 1); }
 function liquid(x, y, i, d, disp) {
   if (y + 1 < H) {
     const j = i + W, f = canFall(j, d);
     if (f === 2) { freeFall(i, j); return; }
+    if (f === 0 && soft(j) && rnd() < 0.6) {
+      for (let k = j + W, n = 0; k < N && n < 8; k += W, n++) {
+        if (type[k] === 0) { swap(i, k); return; }
+        if (!soft(k)) break;
+      }
+    }
     if (vel[i] > 7 && d < 40 && splash(x, y, i)) return;
     if (f === 1 && rnd() < SINK[type[j]] * 0.6) { vel[i] = 0; swap(i, j); return; }
     vel[i] = 0;
@@ -496,7 +503,7 @@ function liquid(x, y, i, d, disp) {
       if (nx < 0 || nx >= W) continue;
       if (canFall(j + dx, d) === 2 && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
     }
-  } else vel[i] = 0;
+  } else { vel[i] = 0; if (exportCell(i, x, 1)) return; }
   const dx = (aux[i] & 1) ? 1 : -1;
   // a heavier liquid slides under a lighter one beside it, so layers sort sideways too
   if (x + dx >= 0 && x + dx < W) {
@@ -504,12 +511,12 @@ function liquid(x, y, i, d, disp) {
     if (CAT[s] === C_LIQUID && DENS[s] < d && rnd() < 0.3) { swap(i, i + dx); return; }
   }
   let k = i, nx = x;
-  for (let s = 0; s < disp; s++) {
+  for (let s = 0, steps = 0; s < disp && steps < disp + 8; steps++) {
     nx += dx;
     if (nx < 0 || nx >= W) break;
-    const kk = k + dx, t = type[kk];
-    if (t === 0 || CAT[t] === C_GAS) { k = kk; if (y + 1 < H && type[kk + W] === 0) break; }
-    else break;
+    const kk = i + nx - x, t = type[kk];
+    if (t === 0 || CAT[t] === C_GAS) { k = kk; s++; if (y + 1 < H && type[kk + W] === 0) break; }
+    else if (!soft(kk)) break;
   }
   if (k !== i) swap(i, k); else aux[i] ^= 1;
 }
@@ -522,6 +529,8 @@ function splash(x, y, i) {
   return true;
 }
 function gas(x, y, i) {
+  // rising out of the top of the window (not the world): vapour joins the clouds above, smoke thins away
+  if (y === 0 && woy > 0) { if (type[i] === STEAM) cloudBank++; spawn(i, 0); return; }
   if (y > 0) {
     const j = i - W, t = type[j];
     if (t === 0) {
@@ -754,9 +763,8 @@ function growTip(x, y, i, a, sp) {
   else if (sp === SP_KELP && rnd() < 0.15) leafNear(nx, ny, 0, true);
   if (e - 1 <= 0) finishTip(nx, ny, j, a, sp);
 }
-// growth slows in the cold and stops near freezing (worldgen prewarm stands in for past summers)
+// growth slows in the cold and all but stops below freezing
 function warmth(i) {
-  if (prewarm > 0) return 1;
   const T = temp[i];
   return T >= 12 ? 1 : T <= -6 ? 0.03 : 0.03 + 0.97 * (T + 6) / 18;
 }
@@ -920,13 +928,6 @@ function waterUpd(x, y, i) {
     const T = temp[i], hot = T > 60 ? (T - 60) * 0.00006 : 0;
     if (rnd() < (bg[i] ? 0 : EVAP * sun) + hot) { spawn(i, STEAM, T + 15 > 115 ? T + 15 : 115); return; }
   }
-  if (y + 2 < H && (type[i + W] === LEAF || type[i + W] === FLOWER) && rnd() < 0.25) {
-    for (let k = i + 2 * W, n = 0; k < N && n < 5; k += W, n++) {
-      const t = type[k];
-      if (t === 0) { swap(i, k); return; }
-      if (t !== LEAF && t !== FLOWER && t !== PLANT) break;
-    }
-  }
   liquid(x, y, i, 30, 5);
 }
 function acidUpd(x, y, i) {
@@ -955,7 +956,7 @@ function lavaUpd(x, y, i) {
 }
 function steamUpd(x, y, i) {
   if (--life[i] === 0) { spawn(i, rnd() < 0.5 ? WATER : 0); return; }
-  if (y < cloudLine && rnd() < 0.06) { spawn(i, CLOUD); life[i] = 1; return; }
+  if (cloudRow[y] && rnd() < 0.06) { spawn(i, CLOUD); life[i] = 1; return; }
   if (y > 0) {
     const u = type[i - W];
     if (u === CLOUD) { if (life[i - W] < 250) life[i - W]++; spawn(i, 0); return; }
@@ -969,7 +970,7 @@ function cloudUpd(x, y, i) {
   if (l <= 2 && rnd() < 0.01 && !(x > 0 && type[i - 1] === CLOUD) && !(x + 1 < W && type[i + 1] === CLOUD) && !(y > 0 && type[i - W] === CLOUD) && !(y + 1 < H && type[i + W] === CLOUD)) { spawn(i, 0); return; }
   if (l > 5) {
     if (rnd() < 0.003 + l * 0.00006 && y + 1 < H && type[i + W] === 0) {
-      spawn(i + W, airT < 1 ? SNOW : WATER);
+      spawn(i + W, airAt(i + W) < 1 ? SNOW : WATER);
       life[i] = l - 1;
     }
   } else if (rnd() < (l === 0 ? 0.0015 : 0.0002)) spawn(i, 0);
@@ -1106,10 +1107,10 @@ function thermal(i, t, x, y) {
 // empty sky already at the air's temperature are skipped, with a full refresh every 8 ticks.
 let quiet = new Uint8Array(0);
 function heatPass() {
-  const T = temp, ty = type, aT = airT;
+  const T = temp, ty = type;
   if (quiet.length !== H) quiet = new Uint8Array(H);
   for (let y = 0; y < H; y++) {
-    const row = y * W, down = y + 1 < H;
+    const row = y * W, down = y + 1 < H, rT = dayVar - rowLapse[y];
     if (quiet[y] && (!down || quiet[y + 1]) && ((tick + y) & 7) !== 0) {
       let x = 0;
       while (x < W && ty[row + x] === 0) x++;
@@ -1117,7 +1118,7 @@ function heatPass() {
     }
     let calm = 1;
     for (let x = 0; x < W; x++) {
-      const i = row + x, a = ty[i];
+      const i = row + x, a = ty[i], aT = colAmb[x] + rT;
       let ti = T[i];
       if (a === 0) { const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
       else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
@@ -1190,26 +1191,44 @@ function upd(t, x, y, i) {
   }
 }
 
+// Wind carries whole cloud runs; a run that reaches the edge of the window drifts out of it.
+// The water it carried away is banked and arrives again from upwind as a new cloud, so the
+// window's water neither leaks away nor piles up.
+let cloudBank = 0;
+function seedCloud(d) {
+  for (let tries = 0; tries < 6; tries++) {
+    const y = 1 + ri(H - 2);
+    if (!cloudRow[y] || !cloudRow[y - 1]) continue;
+    const x0 = d > 0 ? 0 : W - 1, len = 4 + ri(6);
+    for (let dy = -1; dy <= 1 && cloudBank > 0; dy++) for (let k = 0; k < len - Math.abs(dy) * 2 && cloudBank > 0; k++) {
+      const x = x0 + d * (k + Math.abs(dy)), j = (y + dy) * W + x;
+      if (x < 0 || x >= W || type[j] !== 0) continue;
+      spawn(j, CLOUD); life[j] = Math.min(cloudBank, dy ? 3 + ri(4) : 7 + ri(5)); cloudBank -= life[j];
+    }
+    return;
+  }
+}
+// banked water comes back: as a cloud from upwind when the window reaches the cloud band,
+// otherwise as rain (or snow) falling in from above
+function releaseBank() {
+  if (cloudBank <= 0) return;
+  if (cloudRow[2]) { if (cloudBank > 40 && rnd() < 0.05) seedCloud(wind >= 0 ? 1 : -1); }
+  else if (rnd() < Math.min(0.5, cloudBank / 300)) { const x = ri(W); if (type[x] === 0) { spawn(x, airAt(x) < 1 ? SNOW : WATER); cloudBank--; } }
+}
 function driftClouds() {
   const d = wind > 0.12 ? 1 : wind < -0.12 ? -1 : 0;
   if (!d) return;
   for (let y = 0; y < H; y++) {
     const row = y * W;
-    let z = -1;
-    for (let x = 0; x < W; x++) if (type[row + x] !== CLOUD) { z = x; break; }
-    if (z < 0) continue;
-    let k = 1;
-    while (k < W) {
-      if (type[row + (z + k) % W] !== CLOUD) { k++; continue; }
-      let len = 0;
-      while (len < W && type[row + (z + k + len) % W] === CLOUD) len++;
-      const s0 = z + k, e0 = s0 + len - 1;
-      const ahead = d > 0 ? (e0 + 1) % W : (s0 - 1) % W;
-      if (type[row + ahead] === 0) {
-        if (d > 0) for (let p = e0; p >= s0; p--) swap(row + p % W, row + (p + 1) % W);
-        else for (let p = s0; p <= e0; p++) swap(row + p % W, row + (p - 1) % W);
-      }
-      k += len + 1;
+    let x = d > 0 ? W - 1 : 0;
+    while (x >= 0 && x < W) {
+      if (type[row + x] !== CLOUD) { x -= d; continue; }
+      const lead = x;
+      while (x >= 0 && x < W && type[row + x] === CLOUD) x -= d;
+      const tail = x + d, ahead = lead + d;
+      if (ahead < 0 || ahead >= W) { cloudBank += life[row + lead]; spawn(row + lead, 0); }
+      else if (type[row + ahead] !== 0) continue;
+      for (let p = ahead < 0 || ahead >= W ? lead - d : lead; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
     }
   }
 }
@@ -1228,6 +1247,7 @@ function step() {
     }
   }
   heatPass();
+  releaseBank();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
@@ -1327,8 +1347,8 @@ function computeLighting() {
   const sc = skyAt(sunAlt), top = sc[0], bot = sc[1];
   const bands = 9, band = [];
   for (let b = 0; b < bands; b++) { const t = b / (bands - 1); band.push(pk(top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t)); }
-  const hh = Math.max(1, H * 0.88);
-  for (let y = 0; y < H; y++) {
+  const hh = Math.max(1, VH * 0.88);
+  for (let y = 0; y < VH; y++) {
     const g = Math.min(1, y / hh) * (bands - 1), b0 = Math.floor(g), fr = g - b0, b1 = Math.min(bands - 1, b0 + 1);
     for (let xx = 0; xx < 4; xx++) SKY[y * 4 + xx] = fr * 16 > BAYER[(y & 3) * 4 + xx] + 0.5 ? band[b1] : band[b0];
   }
@@ -1337,21 +1357,25 @@ function computeLighting() {
   const EARTH = [[50, 35, 25], [44, 31, 22], [60, 43, 30], [38, 26, 19]], STONE = [[38, 42, 54], [33, 37, 48], [46, 50, 63], [27, 30, 40]];
   for (let v = 0; v < 4; v++) { BGL[4 + v] = lit(EARTH[v], kk, kbb); BGL[8 + v] = lit(STONE[v], kk, kbb); }
 }
-function behind(i, x, y) {
+// The canvas shows the camera's view (VW x VH) of the simulation window (W x H). Grid cell
+// i sits at view pixel p; patterns use world positions (x, y) so they hold still as the
+// window slides; the sky gradient follows the view's rows (curVY).
+let curVY = 0;
+function behind(i, x) {
   const b = bg[i];
-  return b ? BGL[b * 4 + bgv[i]] : SKY[y * 4 + (x & 3)];
+  return b ? BGL[b * 4 + bgv[i]] : SKY[curVY * 4 + (x & 3)];
 }
-function special(t, i, x, y) {
+function special(t, i, x, y, p) {
   switch (t) {
     case WATER: {
       if (vel[i] > 1) return WL[(shade[i] & 1) * 2];
-      if (y > 0) { const u = type[i - W]; if (u === 0 || CAT[u] === C_GAS) return WSURF; }
+      if (i >= W) { const u = type[i - W]; if (u === 0 || CAT[u] === C_GAS) return WSURF; }
       if (temp[i] > 88 && rnd() < (temp[i] - 88) * 0.03) return WSURF; // bubbles in water near the boil
-      const deep = (y > 3 && type[i - 3 * W] === WATER) ? ((y > 7 && type[i - 7 * W] === WATER) ? 2 : 1) : 0;
+      const deep = (i >= 3 * W && type[i - 3 * W] === WATER) ? ((i >= 7 * W && type[i - 7 * W] === WATER) ? 2 : 1) : 0;
       return WL[deep * 4 + ((shade[i] + ((tick + x * 3) >> 5)) & 3)];
     }
     case FIRE: {
-      gl32[i] = GLOW_FIRE;
+      gl32[p] = GLOW_FIRE;
       const l = life[i];
       if (aux[i] & ANCH) return FIREL[1 + ri(3)];
       let k = l > 18 ? 0 : l > 12 ? 1 : l > 7 ? 2 : l > 3 ? 3 : 4;
@@ -1362,29 +1386,29 @@ function special(t, i, x, y) {
       const f = (temp[i] - 720) / 460, pat = ((x * 3 + y * 5 + (tick >> 2) + shade[i]) >> 3) & 1;
       let k = (f <= 0 ? 0 : f >= 1 ? 4 : (f * 4.2) | 0) + pat;
       if (k > 5) k = 5;
-      gl32[i] = LAVAG[k];
+      gl32[p] = LAVAG[k];
       return LAVAC[k];
     }
     case SAND: return aux[i] ? WETSAND[shade[i] & 3] : LIT[SAND * 4 + (shade[i] & 3)];
-    case EMBER: gl32[i] = GLOW_EMBER; return LIT[EMBER * 4 + ri(4)];
+    case EMBER: gl32[p] = GLOW_EMBER; return LIT[EMBER * 4 + ri(4)];
     case PLANT: {
       const sp = aux[i] & 7;
       return SPL[sp * 4 + (life[i] > 0 ? 2 : (shade[i] & 3))];
     }
     case LEAF: {
-      if (y > 0 && type[i - W] === 0 && (shade[i] & 1)) return LEAFTOP;
-      return (aux[i] & 1) ? LIT[LEAF * 4 + (shade[i] & 3)] : (bg[i] === 0 && type[i + (y + 1 < H ? W : 0)] === WATER ? KELPLEAF : LIT[LEAF * 4 + ((shade[i] & 1) * 2)]);
+      if (i >= W && type[i - W] === 0 && (shade[i] & 1)) return LEAFTOP;
+      return (aux[i] & 1) ? LIT[LEAF * 4 + (shade[i] & 3)] : (bg[i] === 0 && i + W < N && type[i + W] === WATER ? KELPLEAF : LIT[LEAF * 4 + ((shade[i] & 1) * 2)]);
     }
     case FLOWER: return FLL[aux[i] % 6];
     case CLOUD: {
       const l = life[i], s = shade[i] & 1;
       return CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + s];
     }
-    case STEAM: return mix(behind(i, x, y), 223, 233, 243, 0.26 + (shade[i] & 3) * 0.05);
-    case SMOKE: return mix(behind(i, x, y), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
+    case STEAM: return mix(behind(i, x), 223, 233, 243, 0.26 + (shade[i] & 3) * 0.05);
+    case SMOKE: return mix(behind(i, x), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
     case GLASS: {
       const g = ((x + y + (shade[i] & 1)) % 7) === 0;
-      return mix(behind(i, x, y), 210, 244, 255, g ? 0.75 : 0.36);
+      return mix(behind(i, x), 210, 244, 255, g ? 0.75 : 0.36);
     }
     case GEN: {
       const e = aux[i];
@@ -1399,24 +1423,30 @@ function special(t, i, x, y) {
     }
     case WOOD: return LIT[WOOD * 4 + ((y % 3) === 0 ? 3 : (shade[i] & 1) + ((x & 7) === 0 ? 2 : 0))];
     case ICE: return (((x * 7 + y * 13 + shade[i]) & 31) === 0) ? pk(250, 254, 255) : LIT[ICE * 4 + (shade[i] & 3)];
-    case FISH: if (fishN < 4096) fishSeen[fishN++] = i; return LIT[FISH * 4 + (shade[i] & 3)];
-    case BEE: if (beeN < 4096) beeSeen[beeN++] = i; return (((tick >> 2) + i) & 1) ? LIT[BEE * 4 + (shade[i] & 1)] : BEEDARK;
+    case FISH: if (fishN < 4096) { fishSeen[fishN] = i; fishPix[fishN++] = p; } return LIT[FISH * 4 + (shade[i] & 3)];
+    case BEE: if (beeN < 4096) { beeSeen[beeN] = i; beePix[beeN++] = p; } return (((tick >> 2) + i) & 1) ? LIT[BEE * 4 + (shade[i] & 1)] : BEEDARK;
     case ACID: return LIT[ACID * 4 + ((shade[i] + (tick >> 3)) & 3)];
   }
   return LIT[t * 4 + (shade[i] & 3)];
 }
-const fishSeen = new Int32Array(4096), beeSeen = new Int32Array(4096);
+const fishSeen = new Int32Array(4096), beeSeen = new Int32Array(4096), fishPix = new Int32Array(4096), beePix = new Int32Array(4096);
 let fishN = 0, beeN = 0, glowOp = '';
+const BEYOND = pk(12, 10, 14);
 function renderHeat() {
   const P = px32;
   gl32.fill(0);
-  for (let i = 0; i < N; i++) {
-    const t = type[i], k = hvIndex(temp[i]);
-    P[i] = t ? ((shade[i] & 3) === 0 ? mix(HVM[k], 0, 0, 0, 0.12) : HVM[k]) : HVA[k];
+  for (let vy = 0; vy < VH; vy++) {
+    const gy = vy + offY, prow = vy * VW;
+    if (gy < 0 || gy >= H) { P.fill(gy < 0 ? HVA[hvIndex(20)] : BEYOND, prow, prow + VW); continue; }
+    const row = gy * W + offX;
+    for (let vx = 0; vx < VW; vx++) {
+      const i = row + vx, t = type[i], k = hvIndex(temp[i]);
+      P[prow + vx] = t ? ((shade[i] & 3) === 0 ? mix(HVM[k], 0, 0, 0, 0.12) : HVM[k]) : HVA[k];
+    }
   }
   for (let k = 0; k < nf; k++) {
-    const x = fx[k] | 0, y = fy[k] | 0;
-    if (x >= 0 && y >= 0 && x < W && y < H) P[y * W + x] = HVM[hvIndex(TFIX[ft[k]] === TFIX[ft[k]] ? TFIX[ft[k]] : ambT)];
+    const x = (fx[k] | 0) - offX, y = (fy[k] | 0) - offY;
+    if (x >= 0 && y >= 0 && x < VW && y < VH) P[y * VW + x] = HVM[hvIndex(TFIX[ft[k]] === TFIX[ft[k]] ? TFIX[ft[k]] : 20)];
   }
   ctx.putImageData(img, 0, 0);
   gctx.putImageData(gimg, 0, 0);
@@ -1428,57 +1458,63 @@ function render() {
   gl32.fill(0);
   fishN = 0; beeN = 0;
   const nk = nightK;
-  for (let y = 0; y < H; y++) {
-    const row = y * W, s4 = y * 4;
-    for (let x = 0; x < W; x++) {
-      const i = row + x, t = type[i];
+  for (let vy = 0; vy < VH; vy++) {
+    const gy = vy + offY, prow = vy * VW, s4 = vy * 4;
+    curVY = vy;
+    if (gy < 0 || gy >= H) { // beyond the top or bottom of the world
+      for (let vx = 0; vx < VW; vx++) P[prow + vx] = gy < 0 ? SKY[s4 + (vx & 3)] : BEYOND;
+      continue;
+    }
+    const row = gy * W, wy = gy + woy;
+    for (let vx = 0; vx < VW; vx++) {
+      const gx = vx + offX, i = row + gx, p = prow + vx, t = type[i];
       if (t === 0) {
         const b = bg[i];
-        if (b) P[i] = BGL[b * 4 + bgv[i]];
+        if (b) P[p] = BGL[b * 4 + bgv[i]];
         else {
           const st = stars[i];
           if (st && nk > 0.04) {
             const tw = ((tick >> 3) + i * 7) % 13 === 0 ? 0.35 : 1;
-            P[i] = mix(SKY[s4 + (x & 3)], 255, 250, 235, nk * tw * (0.3 + st * 0.2));
-          } else P[i] = SKY[s4 + (x & 3)];
+            P[p] = mix(SKY[s4 + (vx & 3)], 255, 250, 235, nk * tw * (0.3 + st * 0.2));
+          } else P[p] = SKY[s4 + (vx & 3)];
         }
         continue;
       }
-      P[i] = SPECIAL[t] ? special(t, i, x, y) : LIT[t * 4 + (shade[i] & 3)];
+      P[p] = SPECIAL[t] ? special(t, i, gx + wox, wy, p) : LIT[t * 4 + (shade[i] & 3)];
       const T = temp[i];
       if (T > 420 && !EMIS[t]) { // hot solids glow
         const h = T >= 1300 ? HEAT_N - 1 : ((T - 420) * (HEAT_N / 880)) | 0;
-        P[i] = mix(P[i], HEATR[h], HEATG[h], HEATB[h], HEATK[h]);
-        gl32[i] = HEATGL[h];
+        P[p] = mix(P[p], HEATR[h], HEATG[h], HEATB[h], HEATK[h]);
+        gl32[p] = HEATGL[h];
       }
     }
   }
   drawSunMoon();
   // free particles
   for (let k = 0; k < nf; k++) {
-    const x = fx[k] | 0, y = fy[k] | 0;
-    if (x < 0 || y < 0 || x >= W || y >= H) continue;
-    const i = y * W + x, t = ft[k];
-    if (t === FIRE) { P[i] = FIREL[fl[k] > 16 ? 1 : fl[k] > 8 ? 2 : 3]; gl32[i] = GLOW_FIRE; }
-    else if (t === LAVA) { P[i] = LIT[LAVA * 4 + (fs[k] & 3)]; gl32[i] = GLOW_LAVA; }
-    else if (t === EMBER) { P[i] = LIT[EMBER * 4 + (fs[k] & 3)]; gl32[i] = GLOW_EMBER; }
-    else if (t === WATER) P[i] = WL[4 + (fs[k] & 3)];
-    else P[i] = LIT[t * 4 + (fs[k] & 3)];
+    const x = (fx[k] | 0) - offX, y = (fy[k] | 0) - offY;
+    if (x < 0 || y < 0 || x >= VW || y >= VH) continue;
+    const p = y * VW + x, t = ft[k];
+    if (t === FIRE) { P[p] = FIREL[fl[k] > 16 ? 1 : fl[k] > 8 ? 2 : 3]; gl32[p] = GLOW_FIRE; }
+    else if (t === LAVA) { P[p] = LIT[LAVA * 4 + (fs[k] & 3)]; gl32[p] = GLOW_LAVA; }
+    else if (t === EMBER) { P[p] = LIT[EMBER * 4 + (fs[k] & 3)]; gl32[p] = GLOW_EMBER; }
+    else if (t === WATER) P[p] = WL[4 + (fs[k] & 3)];
+    else P[p] = LIT[t * 4 + (fs[k] & 3)];
   }
   // fish tails and bee wings
   for (let k = 0; k < fishN; k++) {
-    const i = fishSeen[k], x = i % W, d = (aux[i] & 1) ? 1 : -1, tx = x - d;
-    if (tx >= 0 && tx < W && type[i - d] === WATER) P[i - d] = FISHTAIL;
+    const i = fishSeen[k], p = fishPix[k], d = (aux[i] & 1) ? 1 : -1, vx = p % VW - d;
+    if (vx >= 0 && vx < VW && type[i - d] === WATER) P[p - d] = FISHTAIL;
   }
-  if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) { const i = beeSeen[k]; if (i >= W && type[i - W] === 0) P[i - W] = mix(P[i - W], 232, 244, 255, 0.6); }
+  if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) { const i = beeSeen[k], p = beePix[k]; if (p >= VW && i >= W && type[i - W] === 0) P[p - VW] = mix(P[p - VW], 232, 244, 255, 0.6); }
   ctx.putImageData(img, 0, 0);
   gctx.putImageData(gimg, 0, 0);
   const go = (0.5 + 0.45 * (1 - sun)).toFixed(2);
   if (go !== glowOp) { glowOp = go; glowCv.style.opacity = go; }
 }
 function drawSunMoon() {
-  const r = Math.max(3, Math.round(Math.min(W, H) * 0.035));
-  const path = (u) => [W * (0.06 + 0.88 * u), H * 0.78 - Math.sin(u * Math.PI) * H * 0.66];
+  const r = Math.max(3, Math.round(Math.min(VW, VH) * 0.035));
+  const path = (u) => [VW * (0.06 + 0.88 * u), VH * 0.78 - Math.sin(u * Math.PI) * VH * 0.66];
   if (dayT > 0.22 && dayT < 0.78) {
     const [sx, sy] = path((dayT - 0.22) / 0.56);
     const red = 1 - sstep(0.05, 0.4, sunAlt);
@@ -1500,15 +1536,15 @@ function drawSunMoon() {
 function disc(cx, cy, r, colFn, glow) {
   const x0 = Math.floor(cx - r), x1 = Math.ceil(cx + r), y0 = Math.floor(cy - r), y1 = Math.ceil(cy + r);
   for (let y = y0; y <= y1; y++) {
-    if (y < 0 || y >= H) continue;
+    if (y < 0 || y >= VH) continue;
+    const gy = y + offY;
     for (let x = x0; x <= x1; x++) {
-      if (x < 0 || x >= W) continue;
+      if (x < 0 || x >= VW) continue;
       const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
       if (dx * dx + dy * dy > r * r) continue;
-      const i = y * W + x;
-      if (type[i] || bg[i]) continue;
-      px32[i] = colFn(Math.round(dx), Math.round(dy));
-      if (glow) gl32[i] = GLOW_SUN;
+      if (gy >= 0 && gy < H) { const i = gy * W + x + offX; if (type[i] || bg[i]) continue; } else if (gy >= H) continue;
+      px32[y * VW + x] = colFn(Math.round(dx), Math.round(dy));
+      if (glow) gl32[y * VW + x] = GLOW_SUN;
     }
   }
 }
@@ -1554,504 +1590,6 @@ const Sfx = {
 };
 
 /* =====================================================================
-   WORLD GENERATION
-   ===================================================================== */
-function put(x, y, t) { if (!inb(x, y)) return -1; const i = y * W + x; spawn(i, t); return i; }
-function ellipse(cx, cy, rx, ry, fn) {
-  for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
-    if (!inb(x, y)) continue;
-    const dx = (x - cx) / rx, dy = (y - cy) / ry;
-    if (dx * dx + dy * dy <= 1) fn(x, y, y * W + x);
-  }
-}
-function noise1(R, len, wl, oct) {
-  const out = new Float32Array(len); let amp = 1, tot = 0;
-  for (let o = 0; o < oct; o++) {
-    const step = Math.max(2, wl >> o), pts = Math.ceil(len / step) + 2, v = [];
-    for (let k = 0; k < pts; k++) v.push(R() * 2 - 1);
-    for (let x = 0; x < len; x++) { const f = x / step, k = f | 0, t = f - k, s = t * t * (3 - 2 * t); out[x] += amp * (v[k] * (1 - s) + v[k + 1] * s); }
-    tot += amp; amp *= 0.5;
-  }
-  for (let x = 0; x < len; x++) out[x] /= tot;
-  return out;
-}
-function noise2(R, w, h, cell) {
-  const gw = Math.ceil(w / cell) + 2, gh = Math.ceil(h / cell) + 2, g = new Float32Array(gw * gh);
-  for (let k = 0; k < g.length; k++) g[k] = R();
-  return (x, y) => {
-    const fx0 = x / cell, fy0 = y / cell, ix = fx0 | 0, iy = fy0 | 0;
-    let tx = fx0 - ix, ty = fy0 - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
-    const a = g[iy * gw + ix], b = g[iy * gw + ix + 1], c = g[(iy + 1) * gw + ix], d = g[(iy + 1) * gw + ix + 1];
-    return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
-  };
-}
-function heights(R, base, amp, wl, oct) {
-  const n = noise1(R, W, Math.max(4, wl | 0), oct), s = new Int16Array(W);
-  for (let x = 0; x < W; x++) s[x] = Math.round(base + n[x] * amp);
-  return s;
-}
-// deep heat: the ground in this ellipse is held near magma temperature (keeps magma molten)
-function hotZone(cx, cy, rx, ry, T) { ellipse(cx, cy, rx, ry, (x, y, i) => { gref[i] = T; }); }
-function addGen(x, y, e, rate, size, pulse) {
-  for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
-    const i = put(x + dx, y + dy, GEN);
-    if (i >= 0) { aux[i] = e; life[i] = rate || 0; shade[i] = pulse || 0; }
-  }
-}
-function cloudBlob(R, cx, cy, rx, ry, water) {
-  const parts = [[0, 0, 1, 1], [-0.45, -0.55, 0.55, 0.8], [0.35, -0.5, 0.5, 0.75], [0.72, 0.1, 0.45, 0.7], [-0.75, 0.15, 0.4, 0.65]];
-  for (const p of parts) ellipse(cx + p[0] * rx, cy + p[1] * ry, Math.max(1, rx * p[2]), Math.max(1, ry * p[3]), (x, y, i) => {
-    if (type[i] === 0) { spawn(i, CLOUD); life[i] = Math.max(1, water + ((R() * 7) | 0) - 3); }
-  });
-}
-function groundY(x, y0) {
-  let y = Math.max(0, y0);
-  while (y < H && (type[y * W + x] === 0 || type[y * W + x] === CLOUD)) y++;
-  return y;
-}
-function vegetate(R, x0, x1, y0, p) {
-  let lastTree = -99;
-  for (let x = Math.max(1, x0); x < Math.min(W - 1, x1); x++) {
-    if (p.skip && p.skip(x)) continue;
-    const y = groundY(x, y0);
-    if (y >= H || y < 3) continue;
-    const g = type[y * W + x], i = (y - 1) * W + x;
-    if (type[i] !== 0) continue;
-    if (g === SOIL || g === MUD) {
-      const r = R();
-      if (x - lastTree > p.gap && r < p.tree) { sapling(i, SP_TREE, 1); lastTree = x; }
-      else if (r < p.tree + p.flower) sapling(i, SP_FLOWER, 1);
-      else if (r < p.tree + p.flower + p.grass) sapling(i, SP_GRASS, 0.8);
-    } else if (g === SAND && p.cactus && R() < p.cactus) sapling(i, SP_CACTUS, 1);
-  }
-}
-function scatter(R, n, tries, fn) {
-  let made = 0;
-  for (let k = 0; k < tries && made < n; k++) {
-    const x = (R() * W) | 0, y = (R() * H) | 0;
-    if (fn(x, y, y * W + x)) made++;
-  }
-}
-function fishIn(R, n) { scatter(R, n, n * 400, (x, y, i) => { if (type[i] === WATER && y > 0 && type[i - W] === WATER) { spawn(i, FISH); return true; } return false; }); }
-function basin(surf, cx, rw, depth) {
-  for (let x = cx - rw; x <= cx + rw; x++) {
-    if (x < 0 || x >= W) continue;
-    const f = 1 - ((x - cx) / rw) ** 2;
-    surf[x] += Math.round(depth * Math.sqrt(Math.max(0, f)));
-  }
-  const l = Math.max(0, cx - rw - 1), r = Math.min(W - 1, cx + rw + 1);
-  const lvl = Math.min(surf[l], surf[r]) + 1;
-  for (let k = 0; k < 5; k++) {
-    if (l - k >= 0) surf[l - k] = Math.min(surf[l - k], lvl - 1 + k);
-    if (r + k < W) surf[r + k] = Math.min(surf[r + k], lvl - 1 + k);
-  }
-  return lvl;
-}
-function flatValley(surf, a, b) {
-  let m = 0;
-  for (let x = a; x < b; x++) m = Math.max(m, surf[x]);
-  let best = [a, 0], run = -1;
-  for (let x = a; x <= b; x++) {
-    if (x < b && surf[x] >= m - 3) { if (run < 0) run = x; }
-    else if (run >= 0) { if (x - run > best[1] * 2) best = [(run + x - 1) >> 1, (x - run) >> 1]; run = -1; }
-  }
-  return best;
-}
-function fillWater(x0, x1, level, surf) {
-  for (let x = Math.max(0, x0); x <= Math.min(W - 1, x1); x++)
-    for (let y = level; y < surf[x]; y++) if (inb(x, y) && type[y * W + x] === 0) spawn(y * W + x, WATER);
-}
-function lowestIn(surf, a, b) {
-  let best = a;
-  for (let x = a; x < b; x++) if (surf[x] > surf[best]) best = x;
-  return best;
-}
-function layers(surf, soilD, cave, opts) {
-  for (let x = 0; x < W; x++) {
-    const sd = soilD ? soilD(x) : 0;
-    for (let y = Math.max(0, surf[x]); y < H; y++) {
-      const d = y - surf[x], i = y * W + x;
-      if (d < sd) { spawn(i, opts.top || SOIL); bg[i] = d > 0 ? 1 : 0; }
-      else {
-        bg[i] = 2;
-        if (cave && d > sd + 9 && cave(x, y)) continue;
-        spawn(i, opts.deep || ROCK);
-      }
-    }
-  }
-}
-
-function genMeadow(R) {
-  const surf = heights(R, H * 0.57, H * 0.13, W / 3, 3);
-  const ponds = [], np = 1 + (R() < 0.6 ? 1 : 0);
-  for (let p = 0; p < np; p++) {
-    const cx = (W * (0.15 + 0.7 * R())) | 0, rw = (8 + R() * W * 0.07) | 0;
-    ponds.push([cx, rw, basin(surf, cx, rw, (6 + R() * 7) | 0)]);
-  }
-  const sd = noise1(R, W, 20, 2), cn = noise2(R, W, H, 11), cn2 = noise2(R, W, H, 5);
-  layers(surf, x => 6 + Math.round(sd[x] * 3), (x, y) => cn(x, y) * 0.8 + cn2(x, y) * 0.2 > 0.66, {});
-  const sandLens = noise2(R, W, H, 9);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (type[i] === ROCK && y > surf[x] + 16 && sandLens(x, y) > 0.8) spawn(i, SAND); }
-  for (const [cx, rw, lev] of ponds) {
-    for (let x = cx - rw; x <= cx + rw; x++) {
-      if (x < 0 || x >= W || surf[x] <= lev) continue;
-      for (let y = surf[x]; y < surf[x] + 5 && y < H; y++) spawn(y * W + x, y < surf[x] + 3 ? SAND : ROCK);
-    }
-    fillWater(cx - rw, cx + rw, lev, surf);
-  }
-  vegetate(R, 0, W, 0, { tree: 0.09, flower: 0.16, grass: 0.55, gap: 10 });
-  const nc = 2 + ((R() * 2) | 0);
-  for (let c = 0; c < nc; c++) cloudBlob(R, (W * R()) | 0, (H * (0.08 + R() * 0.07)) | 0, (8 + R() * W * 0.05) | 0, (3 + R() * 2) | 0, 10 + ((R() * 6) | 0));
-  if (R() < 0.8) {
-    let hx = (W * (0.1 + R() * 0.8)) | 0;
-    for (let tries = 0; tries < 20 && ponds.some(p => Math.abs(p[0] - hx) < p[1] + 8); tries++) hx = (W * (0.1 + R() * 0.8)) | 0;
-    stampAt('HIVE', hx, groundY(hx, 0) - 1, 1, true);
-  }
-  fishIn(R, 3 + ((R() * 4) | 0));
-}
-
-function genVolcano(R) {
-  const sea = (H * 0.66) | 0;
-  const fn = noise1(R, W, 30, 2), n = noise1(R, W, 14, 3);
-  const cx = (W * (0.38 + R() * 0.24)) | 0, peak = (H * (0.19 + R() * 0.06)) | 0, rad = W * (0.26 + R() * 0.08);
-  const surf = new Int16Array(W);
-  for (let x = 0; x < W; x++) {
-    const fl = Math.round(H * 0.88 + fn[x] * H * 0.05);
-    const d = Math.abs(x - cx) / rad;
-    const s = d < 1.3 ? Math.round(peak + (sea + 10 - peak) * Math.pow(d, 1.35) + n[x] * 3) : 9999;
-    surf[x] = Math.min(fl, s);
-  }
-  const cw = 4 + ((R() * 3) | 0), cd = 5 + ((R() * 3) | 0);
-  for (let x = cx - cw; x <= cx + cw; x++) if (x >= 0 && x < W) surf[x] = Math.max(surf[x], peak + Math.round(cd * (1 - ((x - cx) / cw) ** 2)));
-  for (let x = 0; x < W; x++) for (let y = Math.max(0, surf[x]); y < H; y++) { const i = y * W + x; spawn(i, ROCK); bg[i] = y > surf[x] + 1 ? 2 : 0; }
-  for (let x = 1; x < W - 1; x++) {
-    const s = surf[x], slope = Math.abs(surf[x + 1] - surf[x - 1]);
-    if (s >= sea - 5 && s <= sea + 6) for (let y = s; y < s + 3; y++) spawn(y * W + x, SAND);
-    else if (s < sea - 5 && slope <= 3 && Math.abs(x - cx) > cw + 2) for (let y = s; y < s + 3; y++) { spawn(y * W + x, SOIL); bg[y * W + x] = y > s ? 1 : 0; }
-    else if (s > sea + 6) for (let y = s; y < s + 2 && y < H; y++) spawn(y * W + x, SAND);
-  }
-  for (let x = 0; x < W; x++) for (let y = sea; y < surf[x]; y++) spawn(y * W + x, WATER);
-  const chY = (peak + (sea - peak) * 0.7) | 0, chRx = rad * 0.2, chRy = Math.max(4, H * 0.05);
-  ellipse(cx, chY, chRx, chRy, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
-  for (let y = surf[cx] + 2; y < chY; y++) for (let x = cx - 1; x <= cx + 1; x++) if (inb(x, y)) { spawn(y * W + x, LAVA); bg[y * W + x] = 2; }
-  hotZone(cx, chY, chRx + 3, chRy + 3, 1200);
-  for (let y = 0; y < chY; y++) for (let x = cx - 2; x <= cx + 2; x++) if (inb(x, y)) gref[y * W + x] = y > surf[cx] || Math.abs(x - cx) < 2 ? 1200 : gref[y * W + x];
-  addGen(cx - 1, surf[cx], LAVA, 90, 2, 1);
-  vegetate(R, 0, W, 0, { tree: 0.1, flower: 0.18, grass: 0.5, gap: 8 });
-  for (let x = 2; x < W - 2; x++) if (surf[x] > sea + 6 && R() < 0.07 && type[(surf[x] - 1) * W + x] === WATER) sapling((surf[x] - 1) * W + x, SP_KELP, 1);
-  fishIn(R, 10 + ((R() * 6) | 0));
-  cloudBlob(R, (W * R()) | 0, (H * 0.08) | 0, (8 + R() * W * 0.05) | 0, 3, 11);
-}
-
-function genGlacier(R) {
-  world.cold = true;
-  const n = noise1(R, W, Math.max(20, (W / 3.2) | 0), 3), n2 = noise1(R, W, 9, 2);
-  const surf = new Int16Array(W);
-  for (let x = 0; x < W; x++) {
-    const r = clamp(1 - Math.abs(n[x] * 2.3), 0, 1);
-    surf[x] = Math.round(H * 0.74 - Math.pow(r, 1.5) * H * 0.5 + n2[x] * 2);
-  }
-  const fv = flatValley(surf, (W * 0.08) | 0, (W * 0.92) | 0);
-  const lx = fv[0], lw = clamp(fv[1] - 2, 8, (W * 0.13) | 0);
-  const lev = basin(surf, lx, lw, (9 + R() * 6) | 0);
-  const inLake = x => x >= lx - lw && x <= lx + lw;
-  const treeLine = H * 0.6;
-  for (let x = 0; x < W; x++) for (let y = Math.max(0, surf[x]); y < H; y++) {
-    const i = y * W + x, d = y - surf[x];
-    if (surf[x] > treeLine && d < 3 && !inLake(x)) { spawn(i, SOIL); bg[i] = d > 0 ? 1 : 0; }
-    else { spawn(i, ROCK); bg[i] = d > 1 ? 2 : 0; }
-  }
-  fillWater(lx - lw, lx + lw, lev, surf);
-  for (let x = lx - lw; x <= lx + lw; x++) for (let y = lev; y < lev + 3; y++) if (inb(x, y) && type[y * W + x] === WATER) spawn(y * W + x, ICE);
-  for (let x = 1; x < W - 1; x++) {
-    if (surf[x] >= treeLine || inLake(x)) continue;
-    const steep = Math.abs(surf[x + 1] - surf[x - 1]) > 3;
-    const depth = steep ? 1 : Math.round(2 + (treeLine - surf[x]) / H * 12);
-    for (let y = surf[x] - depth; y < surf[x]; y++) if (inb(x, y) && type[y * W + x] === 0) spawn(y * W + x, SNOW);
-  }
-  const mx = lowestIn(surf.map(v => -v), (W * 0.1) | 0, (W * 0.9) | 0);
-  const mrx = 7 + R() * 6, mry = 3 + R() * 2;
-  ellipse(mx, surf[mx] + H * 0.22, mrx, mry, (x, y, i) => { if (y > surf[x] + 8) { spawn(i, LAVA); bg[i] = 2; } });
-  hotZone(mx, surf[mx] + H * 0.22, mrx + 2, mry + 2, 1150);
-  for (let t = 0; t < 40; t++) {
-    const gx = (W * (0.05 + R() * 0.9)) | 0;
-    if (surf[gx] <= treeLine + 2 || Math.abs(gx - lx) < lw + 8) continue;
-    addGen(gx, surf[gx], STEAM, 9, 1, 0);
-    break;
-  }
-  vegetate(R, 0, W, 0, { tree: 0.16, flower: 0.05, grass: 0.35, gap: 5 });
-  fishIn(R, 3 + ((R() * 3) | 0));
-  const nc = 2 + ((R() * 2) | 0);
-  for (let c = 0; c < nc; c++) cloudBlob(R, (W * R()) | 0, (H * (0.06 + R() * 0.05)) | 0, (9 + R() * W * 0.04) | 0, 3, 9 + ((R() * 5) | 0));
-}
-
-function genCavern(R) {
-  const surf = heights(R, H * 0.13, H * 0.03, 30, 2);
-  layers(surf, () => 4, null, {});
-  const c1 = noise2(R, W, H, 13), c2 = noise2(R, W, H, 6);
-  for (let x = 0; x < W; x++) for (let y = surf[x] + 9; y < H - 2; y++) {
-    if (c1(x, y) * 0.75 + c2(x, y) * 0.25 > 0.57) spawn(y * W + x, 0);
-  }
-  for (let k = 0; k < 3; k++) {
-    let x = W * (0.15 + R() * 0.7), y = surf[x | 0] + 5, ang = Math.PI / 2 + (R() - 0.5);
-    for (let s = 0; s < H * 1.6 && y < H - 4; s++) {
-      x += Math.cos(ang); y += Math.sin(ang) * 0.8; ang += (R() - 0.5) * 0.5;
-      ang = clamp(ang, 0.25, Math.PI - 0.25);
-      if (x < 3 || x > W - 4) ang = Math.PI - ang;
-      const rr = 2 + R() * 1.5;
-      ellipse(x, y, rr, rr, (cx, cy, i) => { if (type[i] === ROCK || type[i] === SOIL) { spawn(i, 0); bg[i] = cy > surf[cx] + 3 ? 2 : 1; } });
-    }
-  }
-  const wl = (H * 0.7) | 0, ll = (H * 0.9) | 0;
-  for (let y = wl; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (type[i] === 0 && bg[i]) spawn(i, y >= ll ? LAVA : WATER); }
-  for (let y = ll - 2; y < H; y++) for (let x = 0; x < W; x++) gref[y * W + x] = y < ll + 2 ? 900 : 1180;
-  const drips = [];
-  scatter(R, 9, 4000, (x, y, i) => {
-    if (y < surf[x] + 10 || y > H * 0.62 || type[i] !== 0 || type[i - W] !== ROCK) return false;
-    addGen(x, y - 1, WATER, 4, 1, 0); drips.push([x, y]); return true;
-  });
-  for (const [dx0, dy0] of drips) scatter(R, 14, 160, (x, y, i) => {
-    x = dx0 + ((R() * 13) | 0) - 6; y = dy0 + ((R() * 13) | 0) - 6;
-    if (!inb(x, y)) return false; i = y * W + x;
-    if (type[i] !== 0) return false;
-    if (!(type[i + 1] === ROCK || type[i - 1] === ROCK || type[i + W] === ROCK || type[i - W] === ROCK)) return false;
-    spawn(i, MOSS); life[i] = 70; return true;
-  });
-  scatter(R, 9, 3000, (x, y, i) => {
-    if (y < surf[x] + 10 || y > H - 6 || type[i] !== 0 || type[i + W] !== ROCK) return false;
-    const h = 2 + ((R() * 4) | 0);
-    for (let k = 0; k < h; k++) { put(x, y - k, GLASS); if (k < h - 1 && R() < 0.6) put(x + (R() < 0.5 ? -1 : 1), y - k, GLASS); }
-    return true;
-  });
-  for (let k = 0; k < 2; k++) {
-    const x = W * (0.1 + R() * 0.8), y = H * (0.3 + R() * 0.3);
-    ellipse(x, y, 4 + R() * 3, 2 + R() * 1.5, (cx, cy, i) => { if (type[i] === ROCK) spawn(i, POWDER); });
-  }
-  ellipse(W * (0.15 + R() * 0.7), H * (0.45 + R() * 0.15), 7 + R() * 5, 3 + R() * 2, (cx, cy, i) => { if (type[i] === ROCK) spawn(i, OIL); });
-  scatter(R, 7, 4000, (x, y, i) => {
-    if (y < surf[x] + 10 || y > H * 0.6 || type[i] !== 0 || type[i - W] !== ROCK) return false;
-    sapling(i, SP_VINE, 1); return true;
-  });
-  scatter(R, 2, 4000, (x, y, i) => {
-    if (y < H * 0.25 || y > H * 0.65 || type[i] !== 0 || type[i + W] !== ROCK || type[i - W] !== 0) return false;
-    addGen(x, y + 1, FIRE, 40, 1, 0); return true;
-  });
-  vegetate(R, 0, W, 0, { tree: 0.08, flower: 0.15, grass: 0.6, gap: 9 });
-  fishIn(R, 5 + ((R() * 4) | 0));
-}
-
-function genDunes(R) {
-  windBase = (R() < 0.5 ? -1 : 1) * (0.3 + R() * 0.3);
-  const base = heights(R, H * 0.82, H * 0.04, 40, 2), dn = noise1(R, W, W / 4, 2), ph = R() * 6;
-  const surf = new Int16Array(W);
-  for (let x = 0; x < W; x++) surf[x] = Math.round(H * 0.58 + dn[x] * H * 0.12 + Math.sin(x * 0.09 + ph) * 2);
-  const ox = lowestIn(surf, (W * 0.15) | 0, (W * 0.85) | 0), ow = (9 + R() * 8) | 0;
-  const lev = basin(surf, ox, ow, (5 + R() * 4) | 0);
-  for (let x = 0; x < W; x++) for (let y = Math.max(0, surf[x]); y < H; y++) {
-    const i = y * W + x;
-    if (y < base[x]) { spawn(i, SAND); bg[i] = y > surf[x] ? 1 : 0; } else { spawn(i, ROCK); bg[i] = 2; }
-  }
-  for (let x = ox - ow - 3; x <= ox + ow + 3; x++) {
-    if (x < 0 || x >= W) continue;
-    for (let y = surf[x]; y < surf[x] + 2; y++) if (inb(x, y) && type[y * W + x] === SAND) spawn(y * W + x, SOIL);
-  }
-  fillWater(ox - ow, ox + ow, lev, surf);
-  for (let x = ox - ow - 3; x <= ox + ow + 3; x++) {
-    if (x < 1 || x >= W - 1 || surf[x] > lev) continue;
-    const i = (surf[x] - 1) * W + x;
-    if (type[i] === 0) { if (x === ox - ow - 2 || x === ox + ow + 2) sapling(i, SP_TREE, 1); else if (R() < 0.6) sapling(i, R() < 0.3 ? SP_FLOWER : SP_GRASS, 1); }
-  }
-  let last = -99;
-  for (let x = 3; x < W - 3; x++) {
-    if (Math.abs(x - ox) < ow + 6) continue;
-    if (x - last > 14 && R() < 0.06) { const i = (surf[x] - 1) * W + x; if (type[i] === 0) { sapling(i, SP_CACTUS, 1); last = x; } }
-  }
-  let lx = (W * (0.1 + R() * 0.8)) | 0;
-  if (Math.abs(lx - ox) < ow + 10) lx = (lx + (W >> 1)) % W;
-  const ly = base[lx] + 6;
-  const lrx = 9 + R() * 4, lry = 3 + R() * 1.5;
-  ellipse(lx, ly, lrx, lry, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
-  hotZone(lx, ly, lrx + 2, lry + 2, 1150);
-  for (let y = base[lx] - 1; y < ly; y++) for (let x = lx - 1; x <= lx + 1; x++) if (inb(x, y) && type[y * W + x] === ROCK) spawn(y * W + x, 0);
-  let hx = (W * (0.1 + R() * 0.8)) | 0;
-  for (let tries = 0; tries < 20 && (Math.abs(hx - ox) < ow + 14 || Math.abs(hx - lx) < 16); tries++) hx = (W * (0.1 + R() * 0.8)) | 0;
-  ruins(R, hx);
-  fishIn(R, 2);
-  if (R() < 0.5) cloudBlob(R, (W * R()) | 0, (H * 0.07) | 0, 7, 2, 8);
-}
-function ruins(R, cx) {
-  const n = 3 + ((R() * 2) | 0), x0 = cx - n * 3;
-  let prevTop = -1;
-  for (let k = 0; k < n; k++) {
-    const px = x0 + k * 6, base = Math.max(groundY(px, 0), groundY(px + 1, 0));
-    if (px < 1 || px + 2 >= W || base >= H) { prevTop = -1; continue; }
-    const top = base - (5 + ((R() * 11) | 0));
-    for (let y = top; y < Math.min(H, base + 3); y++) { put(px, y, WALL); put(px + 1, y, WALL); }
-    if (prevTop >= 0 && R() < 0.6) { const ly = Math.max(top, prevTop); for (let x = px - 6; x <= px + 1; x++) put(x, ly, WALL); }
-    prevTop = top;
-  }
-}
-
-function genOil(R) {
-  const surf = heights(R, H * 0.6, H * 0.05, W / 3, 2);
-  layers(surf, () => 4, null, {});
-  ellipse(W * (0.3 + R() * 0.4), H * 0.83, W * 0.25, H * 0.07, (x, y, i) => { spawn(i, OIL); bg[i] = 2; });
-  const used = [];
-  const spot = (w) => {
-    for (let t = 0; t < 60; t++) {
-      const x = (4 + R() * (W - w - 8)) | 0;
-      if (used.every(([a, b]) => x + w + 10 < a || x > b + 10)) { used.push([x, x + w]); return x; }
-    }
-    return -1;
-  };
-  // level a pad of ground: rock fill below, air above
-  const pad = (x0, x1, gy) => {
-    for (let x = x0; x <= x1; x++) {
-      if (x < 0 || x >= W) continue;
-      for (let y = gy + 1; y < surf[x]; y++) put(x, y, ROCK);
-      for (let y = surf[x]; y <= gy; y++) if (inb(x, y)) { spawn(y * W + x, 0); bg[y * W + x] = 0; }
-      surf[x] = gy + 1;
-    }
-  };
-  // pump jack: derrick over a glass storage tank
-  const tx = spot(26);
-  if (tx >= 0) {
-    let gy = 0; for (let x = tx; x <= tx + 25; x++) gy = Math.max(gy, surf[x] - 1);
-    pad(tx, tx + 25, gy);
-    for (let y = gy - 10; y <= gy; y++) { put(tx, y, GLASS); put(tx + 13, y, GLASS); }
-    for (let x = tx; x <= tx + 13; x++) put(x, gy, GLASS);
-    const dl = tx + 16, dr = tx + 25, top = gy - 20;
-    for (let y = top; y <= gy; y++) {
-      const k = (y - top) / (gy - top);
-      put(Math.round(dl + 3 - 3 * k), y, WOOD); put(Math.round(dr - 3 + 3 * k), y, WOOD);
-      if ((gy - y) % 6 === 0) for (let x = Math.round(dl + 3 - 3 * k); x <= Math.round(dr - 3 + 3 * k); x++) put(x, y, WOOD);
-    }
-    for (let x = tx + 6; x <= dr - 3; x++) put(x, top, WOOD);
-    addGen(tx + 6, top + 1, OIL, 30, 2, 0);
-  }
-  // gas flare on a brick stack
-  const fxp = spot(3);
-  if (fxp >= 0) {
-    const gy = Math.max(surf[fxp], surf[fxp + 1]) - 1;
-    pad(fxp, fxp + 1, gy);
-    for (let y = gy - 22; y <= gy; y++) { put(fxp, y, WALL); put(fxp + 1, y, WALL); }
-    addGen(fxp, gy - 23, FIRE, 70, 1, 0); addGen(fxp + 1, gy - 23, FIRE, 70, 1, 0);
-  }
-  // powder shed
-  const sx = spot(11);
-  if (sx >= 0) {
-    let gy = 0; for (let x = sx; x <= sx + 10; x++) gy = Math.max(gy, surf[x] - 1);
-    pad(sx, sx + 10, gy);
-    stampAt('SHED', sx + 5, gy, 1, true);
-  }
-  // tar pits
-  for (let k = 0; k < 2; k++) {
-    const pw = (4 + R() * 6) | 0, px = spot(pw * 2 + 1);
-    if (px < 0) continue;
-    const cx = px + pw, old = surf.slice(), lev = basin(surf, cx, pw, 3 + ((R() * 2) | 0));
-    for (let x = cx - pw; x <= cx + pw; x++) {
-      if (x < 0 || x >= W) continue;
-      for (let y = Math.min(lev, old[x]); y < surf[x]; y++) {
-        if (!inb(x, y)) continue;
-        const i = y * W + x;
-        if (y >= lev) { spawn(i, OIL); bg[i] = 0; } else if (y >= old[x]) { spawn(i, 0); bg[i] = 0; }
-      }
-    }
-  }
-  vegetate(R, 0, W, 0, { tree: 0.06, flower: 0.08, grass: 0.5, gap: 12, skip: x => fxp >= 0 && x > fxp - 10 && x < fxp + 12 });
-  cloudBlob(R, (W * R()) | 0, (H * 0.08) | 0, (8 + R() * 10) | 0, 3, 11);
-}
-
-function genIsles(R) {
-  const sea = (H * 0.86) | 0, bed = heights(R, H * 0.95, H * 0.02, 30, 2);
-  for (let x = 0; x < W; x++) for (let y = sea; y < H; y++) spawn(y * W + x, y >= bed[x] ? (y < bed[x] + 2 ? SAND : ROCK) : WATER);
-  const isles = [], n = 3 + ((R() * 3) | 0);
-  for (let t = 0; t < 60 && isles.length < n; t++) {
-    const rx = W * (0.07 + R() * 0.07), cx = rx + 2 + R() * (W - rx * 2 - 4), cy = H * (0.24 + R() * 0.36);
-    if (isles.some(s => Math.abs(s[0] - cx) < s[2] + rx + 6 && Math.abs(s[1] - cy) < H * 0.22)) continue;
-    isles.push([cx, cy, rx]);
-  }
-  for (const [cx, cy, rx] of isles) {
-    const depth = rx * (0.8 + R() * 0.5), nn = noise1(R, W, 8, 2);
-    for (let x = Math.ceil(cx - rx); x <= Math.floor(cx + rx); x++) {
-      if (x < 0 || x >= W) continue;
-      const f = 1 - ((x - cx) / rx) ** 2; if (f <= 0) continue;
-      const top = Math.round(cy - f * 3 + nn[x] * 1.5), bot = Math.round(cy + Math.pow(f, 0.7) * depth);
-      for (let y = top; y <= bot; y++) if (inb(x, y)) spawn(y * W + x, y < top + 3 ? SOIL : ROCK);
-    }
-    vegetate(R, Math.ceil(cx - rx), Math.floor(cx + rx), (cy - 12) | 0, { tree: 0.12, flower: 0.18, grass: 0.55, gap: 8 });
-    for (let v = 0; v < 3; v++) {
-      const x = Math.round(cx + (R() - 0.5) * rx * 1.2);
-      if (x < 0 || x >= W) continue;
-      let y = (cy | 0) + 1; while (y < H - 1 && type[y * W + x] !== 0) y++;
-      if (y < sea - 4 && type[(y - 1) * W + x] === ROCK) sapling(y * W + x, SP_VINE, 1);
-    }
-  }
-  const falls = Math.min(isles.length, 1 + ((R() * 2) | 0));
-  for (let k = 0; k < falls; k++) {
-    const [cx, cy, rx] = isles[k], x = Math.round(cx + (R() < 0.5 ? -1 : 1) * rx * 0.55);
-    if (x >= 0 && x < W) addGen(x, groundY(x, (cy - 12) | 0) - 1, WATER, 6, 1, 0);
-  }
-  if (isles.length) { const [cx, cy] = isles[isles.length - 1]; const x = Math.round(cx); stampAt('HIVE', x, groundY(x, (cy - 12) | 0) - 1, 1, true); }
-  for (let x = 2; x < W - 2; x++) if (R() < 0.06) { const i = (bed[x] - 1) * W + x; if (type[i] === WATER) sapling(i, SP_KELP, 1); }
-  fishIn(R, 8 + ((R() * 5) | 0));
-  for (let c = 0; c < 3; c++) cloudBlob(R, (W * R()) | 0, (H * (0.07 + R() * 0.08)) | 0, (7 + R() * W * 0.04) | 0, 3, 10 + ((R() * 6) | 0));
-}
-
-function genGlasshouse(R) {
-  const gy = (H * 0.8) | 0;
-  const surf = new Int16Array(W).fill(gy);
-  layers(surf, () => 3, null, {});
-  const nb = W < 230 ? 3 : 4, gap = Math.max(6, (W * 0.04) | 0);
-  const bw = Math.floor((W - gap * (nb + 1)) / nb), bh = Math.max(20, (H * 0.44) | 0);
-  const kinds = ['forest', 'desert', 'aquarium', 'grotto'].sort(() => R() - 0.5).slice(0, nb);
-  for (let b = 0; b < nb; b++) {
-    const x0 = gap + b * (bw + gap), x1 = x0 + bw - 1, y1 = gy - 1, y0 = y1 - bh;
-    const kind = kinds[b], mid = (x0 + x1) >> 1;
-    for (let y = y0; y <= y1; y++) { put(x0, y, GLASS); put(x1, y, GLASS); }
-    for (let x = x0; x <= x1; x++) { put(x, y1, GLASS); if (Math.abs(x - mid) > 1) put(x, y0, GLASS); }
-    const fill = (rows, t) => { for (let y = y1 - rows; y < y1; y++) for (let x = x0 + 1; x < x1; x++) put(x, y, t); };
-    if (kind === 'forest') {
-      fill(5, SOIL);
-      for (let x = x0 + 2; x < x1 - 1; x++) { const r = R(); const i = (y1 - 6) * W + x; if (x === mid) sapling(i, SP_TREE, 0.8); else if (r < 0.25) sapling(i, SP_FLOWER, 1); else if (r < 0.75) sapling(i, SP_GRASS, 1); }
-      addGen(mid, y0 + 1, WATER, 8, 1, 0);
-      addGen(x0 + 2, y0 + 1, BEE, 0, 1, 0);
-    } else if (kind === 'desert') {
-      fill(6, SAND);
-      for (let k = 0; k < 3; k++) { const x = x0 + 3 + Math.round((k + 0.5) * (bw - 6) / 3); sapling((y1 - 7) * W + x, SP_CACTUS, 1); }
-    } else if (kind === 'aquarium') {
-      fill(3, SAND);
-      const wl = y0 + Math.round(bh * 0.3);
-      for (let y = wl; y < y1 - 3; y++) for (let x = x0 + 1; x < x1; x++) put(x, y, WATER);
-      for (let x = x0 + 2; x < x1 - 1; x += 3 + ((R() * 3) | 0)) sapling((y1 - 4) * W + x, SP_KELP, 1);
-      let f = 0; for (let t = 0; t < 400 && f < 5; t++) { const x = x0 + 1 + ((R() * (bw - 2)) | 0), y = wl + 2 + ((R() * (y1 - wl - 6)) | 0); if (type[y * W + x] === WATER) { spawn(y * W + x, FISH); f++; } }
-    } else {
-      fill(3, ROCK);
-      const sh = y1 - 3 - Math.round(bh * 0.4);
-      for (let x = x0 + 1; x < x0 + Math.round(bw * 0.55); x++) put(x, sh, ROCK);
-      for (let x = x0 + 1; x < x1; x++) { if (R() < 0.5) { const i = (y1 - 4) * W + x; spawn(i, MOSS); life[i] = 80; } }
-      for (let x = x0 + 1; x < x0 + Math.round(bw * 0.55); x++) if (R() < 0.4) { const i = (sh - 1) * W + x; spawn(i, MOSS); life[i] = 60; }
-      addGen(mid, y0 + 1, WATER, 6, 1, 0);
-      for (let k = 0; k < 3; k++) { const x = x0 + 2 + ((R() * (bw - 4)) | 0); sapling((y0 + 1) * W + x, SP_VINE, 0.8); }
-    }
-  }
-  vegetate(R, 0, W, 0, { tree: 0, flower: 0.2, grass: 0.7, gap: 99 });
-  cloudBlob(R, (W * R()) | 0, (H * 0.08) | 0, (8 + R() * 8) | 0, 3, 13);
-}
-
-const SCN = [
-  { id: 'meadow', name: 'VERDANT VALE', gen: genMeadow },
-  { id: 'volcano', name: 'EMBER ISLE', gen: genVolcano },
-  { id: 'glacier', name: 'FROSTBOUND', gen: genGlacier },
-  { id: 'cavern', name: 'HOLLOW DEEP', gen: genCavern },
-  { id: 'dunes', name: 'GLASS DUNES', gen: genDunes },
-  { id: 'oil', name: 'TAR FLATS', gen: genOil },
-  { id: 'isles', name: 'SKY ISLES', gen: genIsles },
-  { id: 'glass', name: 'GLASSHOUSE', gen: genGlasshouse },
-  { id: 'blank', name: 'BLANK SLATE', gen: () => {} },
-];
-
-/* =====================================================================
    STAMPS
    ===================================================================== */
 const STAMPS = {
@@ -2085,16 +1623,645 @@ function stampAt(name, cx, by, sc, force) {
     if (t === undefined) return;
     const cur = type[i];
     if (!force && CAT[t] !== C_STATIC && cur !== 0 && CAT[cur] !== C_GAS) return;
-    spawn(i, t);
+    spawn(i, t); touch(i);
     if (ch === 'r') { aux[i] = WATER; life[i] = 8; shade[i] = 0; }
     else if (ch === 'b') { aux[i] = BEE; life[i] = 0; shade[i] = 0; }
   });
 }
 
 /* =====================================================================
-   WORLD LIFECYCLE
+   THE WORLD: SCALES, CHUNKS AND PROCEDURAL GENERATION
+   The world runs endlessly sideways and LH0 cells deep at ground scale, and
+   it exists at several scales at once. Each level is 5x coarser than the one
+   below it: level 0 is ground scale, -1 a close-up, +1 the landscape. Every
+   cell can be generated on its own from the seed and its world position, so
+   a chunk nobody has changed is never stored; it is regenerated when needed.
+   Only the level on screen runs, and only in a window of chunks around the
+   camera. Levels stay in step through two rules:
+   - leaving a level for a coarser one folds its changed chunks up: each 5x5
+     block becomes one coarse cell by majority (generators and drains win);
+   - every chunk remembers the coarse cells it last agreed with (sig: the
+     material plus a count of hand edits). When one of those has changed since,
+     its 5x5 block is redrawn from it. Fine walls and buildings survive coarse
+     weather, but not a coarse cell that turned solid, stopped being solid, or
+     was edited by hand (erasing empty sky above your backyard included).
    ===================================================================== */
-const stage = $('#stage'), screenEl = $('#screen');
+const S = 40, CB = S / 5, LV_MIN = -1, LV_MAX = 1, LH0 = 1000, SEA = 600, REGION = 1100, BLEND = 0.1;
+const VPEAK = SEA - 330, LAPSE = 0.06, CLOUD_BASE = SEA - 140, MARGIN = 10;
+const HZT = [0, 900, 1180, 1200];
+const LEVEL_NAME = { '-1': 'CLOSE-UP 5x', 0: 'GROUND 1x', 1: 'LANDSCAPE 1/5x' };
+const scaleOf = L => Math.pow(5, L);
+const rowsOf = L => Math.round(LH0 / scaleOf(L));
+
+// hashing and value noise on world coordinates
+function h3(a, b, c) {
+  let h = Math.imul((a | 0) ^ world.seed, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 16) ^ (b | 0), 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 13) ^ (c | 0), 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 16), 0x27d4eb2d);
+  return (h ^ (h >>> 15)) >>> 0;
+}
+const hf = (a, b, c) => h3(a, b, c) / 4294967296;
+function vn1(ch, x) { const i = Math.floor(x), t = x - i, s = t * t * (3 - 2 * t), a = hf(ch, i, 7); return a + (hf(ch, i + 1, 7) - a) * s; }
+function fb1(ch, x, oct) { let a = 1, sum = 0, tot = 0; for (let o = 0; o < oct; o++) { sum += a * vn1(ch + o * 101, x); tot += a; a *= 0.5; x *= 2.03; } return sum / tot; }
+function vn2(ch, x, y) {
+  const ix = Math.floor(x), iy = Math.floor(y), tx = x - ix, ty = y - iy, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+  const a = hf(ch, ix, iy), b = hf(ch, ix + 1, iy), c = hf(ch, ix, iy + 1), d = hf(ch, ix + 1, iy + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+/* ---------- biomes: the old one-screen worlds, now regions along an endless land ---------- */
+const B_MEADOW = 0, B_VOLCANO = 1, B_GLACIER = 2, B_CAVERN = 3, B_DUNES = 4, B_OIL = 5, B_ISLES = 6, B_BLANK = 7, NBIO = 7;
+const BIOMES = [
+  // clouds: how readily clouds form (lower is cloudier)
+  { id: 'meadow', name: 'VERDANT VALE', temp: 18, trees: 0.42, grass: 0.62, flowers: 0.13, clouds: 0.69 },
+  { id: 'volcano', name: 'EMBER ISLE', temp: 24, trees: 0.38, grass: 0.5, flowers: 0.1, clouds: 0.72 },
+  { id: 'glacier', name: 'FROSTBOUND', temp: -8, trees: 0.5, grass: 0.3, flowers: 0.02, clouds: 0.7 },
+  { id: 'cavern', name: 'HOLLOW DEEP', temp: 16, trees: 0.3, grass: 0.6, flowers: 0.1, clouds: 0.71 },
+  { id: 'dunes', name: 'GLASS DUNES', temp: 30, trees: 0, grass: 0, flowers: 0, clouds: 0.8 },
+  { id: 'oil', name: 'TAR FLATS', temp: 22, trees: 0.16, grass: 0.45, flowers: 0.06, clouds: 0.74 },
+  { id: 'isles', name: 'SKY ISLES', temp: 20, trees: 0.45, grass: 0.62, flowers: 0.15, clouds: 0.68 },
+  { id: 'blank', name: 'BLANK SLATE', temp: 20, trees: 0, grass: 0, flowers: 0, clouds: 9 },
+];
+function rawBiome(r) { return r === 0 ? world.start : h3(r, 11, 3) % NBIO; }
+function biomeOf(r) {
+  if (world.blank) return B_BLANK;
+  if (r === 0) return world.start;
+  const b = rawBiome(r);
+  return b === rawBiome(r - 1) || (r === -1 && b === world.start) ? (b + 1) % NBIO : b;
+}
+function biomeBase(b, X, r) {
+  switch (b) {
+    case B_MEADOW: return SEA - 72 + (fb1(21, X / 300, 3) - 0.5) * 120 + (vn1(22, X / 37) - 0.5) * 7;
+    case B_VOLCANO: {
+      const c = (r + 0.5) * REGION, d = Math.abs(X - c) / (0.34 * REGION);
+      let h = SEA + 55 + (fb1(41, X / 200, 2) - 0.5) * 24;
+      if (d < 1.3) h = Math.min(h, VPEAK + (SEA + 40 - VPEAK) * Math.pow(d, 1.35) + (vn1(42, X / 23) - 0.5) * 8);
+      const q = (X - c) / 10;
+      if (q > -1 && q < 1) h = Math.max(h, VPEAK + 13 * (1 - q * q));
+      return h;
+    }
+    case B_GLACIER: { const n = fb1(51, X / 340, 3) * 2 - 1, ridge = clamp(1 - Math.abs(n) * 2.3, 0, 1); return SEA - 95 - Math.pow(ridge, 1.5) * 320 + (vn1(52, X / 21) - 0.5) * 6; }
+    case B_CAVERN: return SEA - 110 + (fb1(61, X / 260, 2) - 0.5) * 60;
+    case B_DUNES: return SEA - 62 + (fb1(71, X / 420, 2) - 0.5) * 80 + Math.sin(X * 0.021 + hf(r, 72, 0) * 6.283) * 9;
+    case B_OIL: return SEA - 52 + (fb1(81, X / 320, 2) - 0.5) * 34;
+    case B_ISLES: return SEA + 75 + (fb1(91, X / 220, 2) - 0.5) * 36;
+  }
+  return SEA - 40;
+}
+// per-region features, worked out once: ponds, floating islands, vents, pockets, structures
+const regionCache = new Map();
+function regionInfo(r) {
+  let R = regionCache.get(r);
+  if (R) return R;
+  const b = biomeOf(r), x0 = r * REGION, c = x0 + REGION / 2, f = k => hf(r, 300 + k, b);
+  R = { b, c, ponds: [], islands: [], falls: [], trees: [] };
+  regionCache.set(r, R);
+  if (b === B_MEADOW || b === B_GLACIER || b === B_CAVERN || b === B_DUNES || b === B_OIL) {
+    const np = b === B_DUNES ? 1 : b === B_OIL ? 2 : 1 + (f(1) < 0.6 ? 1 : 0);
+    for (let k = 0; k < np; k++) {
+      const px = x0 + REGION * (b === B_DUNES ? 0.35 + 0.3 * f(10 + k) : 0.18 + 0.64 * f(10 + k));
+      const pw = b === B_OIL ? 9 + f(20 + k) * 12 : 14 + f(20 + k) * 28, pd = b === B_OIL ? 5 + f(30 + k) * 3 : 8 + f(30 + k) * 9;
+      if (R.ponds.some(p => Math.abs(p.x - px) < p.w + pw + 30)) continue;
+      // water stands up to the lower rim
+      R.ponds.push({ x: px, w: pw, d: pd, fluid: b === B_OIL ? OIL : WATER, lvl: Math.max(biomeBase(b, px - pw - 1, r), biomeBase(b, px + pw + 1, r)) });
+    }
+  }
+  if (b === B_ISLES) {
+    for (let k = 0; k < 7 && R.islands.length < 4; k++) {
+      const rx = 45 + f(40 + k) * 45, x = x0 + REGION * 0.1 + rx + f(50 + k) * (REGION * 0.8 - rx * 2), y = SEA - 150 - f(60 + k) * 230;
+      if (R.islands.some(s => Math.abs(s.x - x) < s.rx + rx + 25 && Math.abs(s.y - y) < 120)) continue;
+      R.islands.push({ x, y, rx, depth: rx * (0.75 + 0.4 * f(70 + k)) });
+    }
+    R.islands.forEach((s, k) => {
+      for (let t = 0; t < 2; t++) if (f(80 + k * 3 + t) < 0.75) {
+        const tx = s.x + (t ? 0.35 : -0.3) * s.rx + (f(90 + k) - 0.5) * 10;
+        R.trees.push({ x: tx, base: Math.max(islandTop(s, tx), islandTop(s, tx + 1)) + 0.5, th: 10 + f(95 + k + t) * 10, rx: 4.5 + f(99 + k) * 3, ry: 3.4, conifer: false });
+      }
+      if (k < 2) { const fx0 = s.x + (k ? -0.55 : 0.55) * s.rx; R.falls.push({ x: fx0, y: islandTop(s, fx0) - 1 }); }
+    });
+  }
+  if (b === B_GLACIER) {
+    const mx = x0 + REGION * (0.3 + 0.4 * f(2));
+    R.pocket = { x: mx, y: biomeBase(b, mx, r) + 205, rx: 14, ry: 6 };
+    const gx = x0 + REGION * (0.15 + 0.7 * f(3)), gh = biomeBase(b, gx, r);
+    if (gh < SEA - 140 && !R.ponds.some(p => Math.abs(gx - p.x) < p.w + 10)) R.geyser = { x: gx, y: gh };
+  }
+  if (b === B_DUNES) {
+    let lx = x0 + REGION * (0.15 + 0.7 * f(4));
+    if (R.ponds.some(p => Math.abs(lx - p.x) < p.w + 40)) lx = x0 + REGION * 0.12;
+    R.lava = { x: lx, y: SEA + 52, rx: 12, ry: 4 };
+    R.ruins = [];
+    const rx0 = x0 + REGION * (0.55 + 0.3 * f(5)), n = 3 + (f(6) < 0.5 ? 1 : 0);
+    for (let k = 0; k < n; k++) { const px = rx0 + k * 6; R.ruins.push({ x: px, top: Math.min(biomeBase(b, px, r), biomeBase(b, px + 2, r)) - 5 - f(7 + k) * 10, base: Math.max(biomeBase(b, px, r), biomeBase(b, px + 2, r)) }); }
+  }
+  if (b === B_OIL) {
+    R.res = { x: c, y: SEA + 170, rx: REGION * 0.25, ry: 38 };
+    const fx0 = x0 + REGION * (0.15 + 0.2 * f(8)), tx = x0 + REGION * (0.6 + 0.2 * f(9));
+    R.flare = { x: fx0, base: Math.max(biomeBase(b, fx0, r), biomeBase(b, fx0 + 2, r)) };
+    let tb = 0; for (let x = tx; x <= tx + 14; x += 2) tb = Math.max(tb, biomeBase(b, x, r));
+    R.tank = { x: tx, base: tb };
+  }
+  if (b === B_MEADOW && f(11) < 0.8) {
+    const hx = x0 + REGION * (0.2 + 0.6 * f(12));
+    if (!R.ponds.some(p => Math.abs(hx - p.x) < p.w + 12)) R.hive = { x: hx, base: Math.max(biomeBase(b, hx - 3, r), biomeBase(b, hx + 3, r)) };
+  }
+  if (regionCache.size > 400) { regionCache.clear(); regionCache.set(r, R); }
+  return R;
+}
+function islandTop(s, X) { const q = (X - s.x) / s.rx; return s.y - (1 - q * q) * 4 + (vn1(222, X / 9) - 0.5) * 3; }
+function biomeHeight(b, X, r) {
+  let h = biomeBase(b, X, r);
+  for (const p of regionInfo(r).ponds) { const q = (X - p.x) / p.w; if (q > -1 && q < 1) h += p.d * Math.sqrt(1 - q * q); }
+  return h;
+}
+// regions blend into each other over a short stretch around each boundary
+let bRA = 0, bRB = 0, bW = 0;
+function blendAt(X) {
+  const e = X / REGION, k = Math.round(e), dd = e - k;
+  if (dd > -BLEND && dd < BLEND) { bRA = k - 1; bRB = k; bW = sstep(-BLEND, BLEND, dd); } else { bRA = bRB = Math.floor(e); bW = 0; }
+}
+function heightAt(X) {
+  blendAt(X);
+  const ra = bRA, rb = bRB, w = bW, ha = biomeHeight(biomeOf(ra), X, ra);
+  return w === 0 ? ha : ha * (1 - w) + biomeHeight(biomeOf(rb), X, rb) * w;
+}
+function biomeAt(X) { blendAt(X); return biomeOf(bW < 0.5 ? bRA : bRB); }
+function spawnX() {
+  const R = regionInfo(0);
+  if (R.b === B_VOLCANO || R.b === B_ISLES) return R.c;
+  if (R.ponds.length) return R.ponds[0].x;
+  let best = R.c, bs = 1e9;
+  for (let k = 0; k <= 24; k++) { const X = REGION * (0.25 + 0.5 * k / 24), sl = Math.abs(heightAt(X + 6) - heightAt(X - 6)) + Math.abs(X - R.c) * 0.01; if (sl < bs) { bs = sl; best = X; } }
+  return best;
+}
+// a good height to look at around X: the ground, or a floating island over open sea
+function spawnY(X) {
+  blendAt(X);
+  const r = bW < 0.5 ? bRA : bRB, R = regionInfo(r);
+  if (R.b === B_ISLES && R.islands.length) { let s = R.islands[0]; for (const t of R.islands) if (Math.abs(t.x - X) < Math.abs(s.x - X)) s = t; return s.y + 20; }
+  return heightAt(X);
+}
+
+/* ---------- trees: spaced along the land, each worked out once ---------- */
+const TS = 17, treeCache = new Map();
+function treeAt(k) {
+  if (treeCache.has(k)) return treeCache.get(k);
+  let t = null;
+  const bx = k * TS + 3 + hf(k, 401, 0) * (TS - 6);
+  blendAt(bx);
+  const r = bW < 0.5 ? bRA : bRB, b = biomeOf(r), B = BIOMES[b];
+  if (B.trees > 0 && b !== B_ISLES && hf(k, 402, 0) < B.trees) {
+    const R = regionInfo(r), base = Math.max(heightAt(bx + 0.5), heightAt(bx + 1.5));
+    const sl = Math.abs(heightAt(bx + 3) - heightAt(bx - 3)) / 6;
+    const wet = base > SEA - 7 || R.ponds.some(p => Math.abs(bx - p.x) < p.w + 5);
+    const soil = b === B_VOLCANO ? Math.abs(bx - R.c) > 26 && sl < 0.9 : b === B_GLACIER ? base > SEA - 135 : true;
+    const clear = !(R.hive && Math.abs(bx - R.hive.x) < 8) && !(R.flare && Math.abs(bx - R.flare.x) < 12) && !(R.tank && bx > R.tank.x - 8 && bx < R.tank.x + 22);
+    if (!wet && sl < 1.1 && soil && clear) {
+      const conifer = b === B_GLACIER;
+      t = { x: bx, base, th: conifer ? 13 + hf(k, 403, 0) * 12 : 12 + hf(k, 403, 0) * 13, rx: 4.5 + hf(k, 404, 0) * 3.5, conifer };
+      t.ry = t.rx * 0.72;
+    }
+  }
+  if (treeCache.size > 6000) treeCache.clear();
+  treeCache.set(k, t);
+  return t;
+}
+
+/* ---------- one column, then one cell ---------- */
+let TOPD = 0;
+function topLayer(b, X, h, C) {
+  TOPD = 0;
+  if (C.under) { TOPD = b === B_DUNES ? Math.max(3, SEA + 40 - h) : 3; return SAND; }
+  switch (b) {
+    case B_MEADOW: case B_CAVERN: TOPD = 6 + Math.round(vn1(23, X / 20) * 4); return SOIL;
+    case B_OIL: TOPD = 4; return SOIL;
+    case B_VOLCANO: if (h > SEA - 7) { TOPD = 3; return SAND; } if (C.slope < 0.9 && Math.abs(X - C.R.c) > 22) { TOPD = 3; return SOIL; } return ROCK;
+    case B_GLACIER: if (h > SEA - 135) { TOPD = 3; return SOIL; } return ROCK;
+    case B_DUNES: TOPD = Math.max(3, SEA + 40 - h); return SAND;
+    case B_ISLES: TOPD = 2; return SAND;
+  }
+  return ROCK;
+}
+function newCol() { return { X: 0, h: 0, b: 0, r: 0, R: null, temp: 20, wl: 1e9, fluid: WATER, under: false, topT: ROCK, topD: 0, slope: 0, snowD: 0, iceD: 0, isl: null, islTop: 0, islBot: 0, trees: [] }; }
+const COL = newCol(), COLP = newCol();
+function colAt(X, C) {
+  blendAt(X);
+  const ra = bRA, rb = bRB, w = bW, ba = biomeOf(ra), bb = biomeOf(rb);
+  C.X = X; C.r = w < 0.5 ? ra : rb; C.b = w < 0.5 ? ba : bb;
+  const R = C.R = regionInfo(C.r), b = C.b;
+  C.temp = BIOMES[ba].temp * (1 - w) + BIOMES[bb].temp * w;
+  const h = C.h = w === 0 ? biomeHeight(ba, X, ra) : biomeHeight(ba, X, ra) * (1 - w) + biomeHeight(bb, X, rb) * w;
+  C.slope = Math.abs(heightAt(X + 2) - heightAt(X - 2)) / 4;
+  C.wl = h > SEA ? SEA : 1e9; C.fluid = WATER;
+  for (const p of R.ponds) if (Math.abs(X - p.x) < p.w + 1 && p.lvl < h && p.lvl < C.wl) { C.wl = p.lvl; C.fluid = p.fluid; }
+  C.under = C.wl < h;
+  // the top layer comes from the dominant biome; its depth blends across a region boundary
+  C.topT = topLayer(b, X, h, C);
+  const dA = TOPD, dB = w === 0 ? dA : (topLayer(b === ba ? bb : ba, X, h, C), TOPD);
+  C.topD = Math.round(b === ba ? dA * (1 - w) + dB * w : dB * (1 - w) + dA * w);
+  const surfT = C.temp - LAPSE * (SEA - h);
+  C.snowD = !C.under && surfT < 0 ? (C.slope > 1.6 ? 1 : clamp(Math.round(2 - surfT / 5), 1, 7)) : 0;
+  C.iceD = C.under && C.wl < SEA && C.temp - LAPSE * (SEA - C.wl) < 0 ? 2 : 0;
+  C.isl = null;
+  if (b === B_ISLES) for (const s of R.islands) {
+    const q = (X - s.x) / s.rx;
+    if (q > -1 && q < 1) { C.isl = s; C.islTop = islandTop(s, X); C.islBot = s.y + Math.pow(1 - q * q, 0.7) * s.depth; break; }
+  }
+  C.trees.length = 0;
+  for (let k = Math.floor((X - 12) / TS); k <= Math.floor((X + 12) / TS); k++) { const t = treeAt(k); if (t && Math.abs(X - t.x - 1) < t.rx + 1.5) C.trees.push(t); }
+  for (const t of R.trees) if (Math.abs(X - t.x - 1) < t.rx + 1.5) C.trees.push(t);
+}
+let OT = 0, OA = 0, OL = 0, OBG = 0, OHZ = 0, OSH = 0;
+function near(d, w, s) { return d <= Math.max(w, s * 0.5) && d >= -Math.max(w, s * 0.5); }
+function cellAt(X, Y, s, C) {
+  OT = 0; OA = 0; OL = 0; OBG = 0; OHZ = 0;
+  const Xi = Math.floor(X), Yi = Math.floor(Y), Xc = Math.floor(X / s), Yc = Math.floor(Y / s), h = C.h, b = C.b, R = C.R;
+  OSH = h3(Xc, Yc, 5 + level0(s)) & 255;
+  if (Y > 940) OHZ = 2; else if (Y > 922) OHZ = 1;
+  if (b === B_CAVERN) { if (Y > 862) OHZ = 2; else if (Y > 846) OHZ = 1; }
+  if (b === B_BLANK) { if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; } return; }
+  if (C.isl && Y >= C.islTop && Y <= C.islBot) { OT = Y < C.islTop + 3 ? SOIL : ROCK; return; }
+  if (Y < h) {
+    // standing water (sea, ponds, tar pits) with ice, kelp and fish
+    if (Y >= C.wl) {
+      OT = C.fluid; OA = OSH & 1;
+      if (C.iceD && Y < C.wl + C.iceD) { OT = ICE; OA = 0; return; }
+      if (OT !== WATER) return;
+      if (C.wl === SEA && hf(Xi, 131, 0) < 0.07 && Y >= h - 6 - hf(Xi, 132, 0) * 22 && Y > C.wl + 3) { OT = PLANT; OA = SP_KELP; return; }
+      if ((h3(Xc, Yc, 141) % Math.max(2, Math.round(650 / (s * s)))) === 0 && Y > C.wl + 3) { OT = FISH; OL = 255; }
+      return;
+    }
+    for (const t of C.trees) {
+      const dx = X - t.x - 1;
+      if (Y < t.base && Y >= t.base - t.th && near(dx, 1, s)) { OT = PLANT; OA = SP_TREE; return; }
+      if (t.conifer) {
+        const top = t.base - t.th - 3;
+        if (Y >= top && Y < t.base - 4 && Math.abs(dx) < (Y - top) * 0.42 + 1) { OT = LEAF; OA = 1; return; }
+      } else {
+        const dy = Y - (t.base - t.th), q = dx * dx / (t.rx * t.rx) + dy * dy / (t.ry * t.ry);
+        if (q <= 1 && !(q > 0.7 && (h3(Xc, Yc, 405) & 3) === 0)) { OT = LEAF; OA = 1; return; }
+      }
+    }
+    if (C.isl) {
+      if (Y < C.islTop && cover(X, Y, s, C, C.islTop, SOIL)) return;
+      if (Y > C.islBot && hf(Xi, 224, 0) < 0.1 && Y < C.islBot + 6 + hf(Xi, 225, 0) * 18) { OT = PLANT; OA = SP_VINE; return; }
+      for (const f of R.falls) if (near(X - f.x, 0.5, s) && Y >= f.y && Y < f.y + Math.max(1, s)) { OT = GEN; OA = WATER; OL = 6; OSH = 0; return; }
+    }
+    if (!C.under) {
+      if (cover(X, Y, s, C, h, C.topT)) return;
+      if (C.snowD && Y >= h - C.snowD && !(R.geyser && Math.abs(X - R.geyser.x) < 3)) { OT = SNOW; return; }
+      if (structure(X, Y, s, R)) return;
+    }
+    // a scattering of clouds along the cloud base, about as wet as the old one-screen worlds' skies
+    if (Y > SEA - 200 && Y < CLOUD_BASE - 6) {
+      const band = 1 - Math.abs(Y - (SEA - 173)) / 27, cn = vn2(151, X / 70, Y / 14) * 0.7 + vn2(152, X / 23, Y / 7) * 0.3;
+      const thr = BIOMES[b].clouds;
+      if (cn * (0.6 + 0.4 * band) > thr) { OT = CLOUD; OL = cn > thr + 0.08 ? 8 + (OSH % 5) : 3 + (OSH % 4); }
+    }
+    return;
+  }
+  // underground
+  const d = Y - h;
+  OBG = d >= 1 ? (d < C.topD ? 1 : 2) : 0;
+  if (b === B_VOLCANO) {
+    const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
+    if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6) OHZ = 3;
+    if (near(dx, 1, s) && Y >= vy0 && Y < vy0 + Math.max(2, s)) { OT = GEN; OA = LAVA; OL = 90; OSH = 1; OBG = 2; return; }
+    if (e2 < 1 || (near(dx, 1.6, s) && Y >= vy0 && Y < chY)) { OT = LAVA; OBG = 2; return; }
+  } else if (b === B_GLACIER) {
+    if (R.geyser && near(X - R.geyser.x, 0.5, s) && Y >= R.geyser.y && Y < R.geyser.y + Math.max(1, s)) { OT = GEN; OA = STEAM; OL = 9; OSH = 0; return; }
+    const p = R.pocket, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry, e2 = ex * ex + ey * ey;
+    if (e2 < 2) OHZ = 2;
+    if (e2 < 1 && d > 8) { OT = LAVA; OBG = 2; return; }
+  } else if (b === B_DUNES) {
+    const p = R.lava, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry, e2 = ex * ex + ey * ey;
+    if (e2 < 2) OHZ = 2;
+    if (e2 < 1) { OT = LAVA; OBG = 2; return; }
+    if (near(X - p.x, 1.5, s) && Y >= SEA + 38 && Y < p.y) { OBG = 2; return; }
+    for (const p2 of R.ruins) if (X >= p2.x && X < p2.x + 2 && Y < p2.base + 3) { OT = WALL; return; }
+  } else if (b === B_OIL) {
+    const p = R.res, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry;
+    if (ex * ex + ey * ey < 1) { OT = OIL; OBG = 2; OA = OSH & 1; return; }
+  }
+  if (d < C.topD) { OT = C.topT; return; }
+  if (isCave(X, Y, d, C, s)) {
+    OBG = 2;
+    if (Y > 950 || (b === B_CAVERN && Y > 880)) { OT = LAVA; return; }
+    if (b === B_CAVERN && Y > 760) { OT = WATER; OA = OSH & 1; return; }
+    if (b === B_CAVERN && CAVE_N < CAVE_T + 0.013) { OT = MOSS; OL = 60; }
+    return;
+  }
+  const deep = d - C.topD;
+  if (b === B_CAVERN && deep > 30 && s < 2.5) {
+    const pn = vn2(171, X / 18, Y / 12);
+    if (pn > 0.86) { OT = POWDER; return; }
+    if (pn < 0.09) { OT = OIL; OA = OSH & 1; return; }
+    if ((h3(Xc, Yc, 211) % Math.max(2, Math.round(1400 / (s * s)))) === 0 && Y < 740 && isCave(X, Y + s, d + s, C, s)) { OT = GEN; OA = WATER; OL = 4; OSH = 0; return; }
+  }
+  if (b === B_MEADOW && deep > 22 && s < 2.5 && vn2(173, X / 22, Y / 15) > 0.84) { OT = SAND; return; }
+  OT = ROCK;
+  const band = ((Y + vn1(181, X / 36) * 7 + vn2(182, X / 7, Y / 7) * 5) / 6) | 0;
+  OSH = (OSH & 0xfc) | ((band & 1) << 1) | (h3(Xc >> 1, Yc >> 1, 183 + level0(s)) & 1);
+}
+let CAVE_N = 0, CAVE_T = 0;
+function isCave(X, Y, d, C, s) {
+  if (d - C.topD <= 9 || (C.under && d < 26)) return false;
+  CAVE_T = (C.b === B_CAVERN ? 0.54 : 0.7) - (Y > 930 ? 0.08 : 0);
+  // the fine octave is narrower than a landscape cell, so there it is left at its average
+  CAVE_N = vn2(161, X / 46, Y / 30) * 0.72 + (s < 2.5 ? vn2(162, X / 13, Y / 11) : 0.5) * 0.28;
+  return CAVE_N > CAVE_T;
+}
+const level0 = s => s > 1.5 ? 1 : s < 0.7 ? 2 : 0;
+// grass, flower stems and cactus right above a surface
+function cover(X, Y, s, C, top, ground) {
+  if (Y < top - 12) return false;
+  const gi = Math.floor(X);
+  if (C.b === B_DUNES && ground === SAND) {
+    const k = Math.floor(X / 23), cx = k * 23 + 6 + hf(k, 121, 0) * 11;
+    if (hf(k, 122, 0) < 0.4 && X >= cx && X < cx + 2 && Y >= top - 5 - hf(k, 123, 0) * 7) { OT = PLANT; OA = SP_CACTUS; return true; }
+    return false;
+  }
+  if (ground !== SOIL || C.snowD) return false;
+  const B = BIOMES[C.b], g = hf(gi, 111, 0);
+  if (g >= B.grass) return false;
+  const flower = g < B.flowers;
+  let gh = flower ? 2 + Math.floor(hf(gi, 113, 0) * 4) : 1 + Math.floor(hf(gi, 112, 0) * 3);
+  if (s < 1) gh *= 0.55 + 0.9 * hf(Math.floor(X / s), 114, gi); // separate blades up close
+  if (Y < top - gh) return false;
+  if (flower && Y < top - gh + Math.max(1, s)) { OT = FLOWER; OA = h3(gi, 115, 0) % 6; OL = 1 + (gi & 1); return true; }
+  OT = PLANT; OA = flower ? SP_FLOWER : SP_GRASS;
+  return true;
+}
+const HIVE_ROWS = STAMPS.HIVE;
+function structure(X, Y, s, R) {
+  if (R.hive) {
+    const col = Math.floor(X - (R.hive.x - 3)), row = Math.floor(Y - (R.hive.base - 5));
+    if (col >= 0 && col < 7 && row >= 0 && row < 5) {
+      const ch = HIVE_ROWS[row][col];
+      if (ch === 'D') { OT = WOOD; return true; }
+      if (ch === 'b') { OT = GEN; OA = BEE; OL = 0; OSH = 0; return true; }
+    }
+  }
+  if (R.flare && X >= R.flare.x && X < R.flare.x + 2) {
+    if (Y >= R.flare.base - 22 && Y < R.flare.base) { OT = WALL; return true; }
+    if (Y >= R.flare.base - 23 && Y < R.flare.base - 22) { OT = GEN; OA = FIRE; OL = 70; OSH = 0; return true; }
+  }
+  if (R.tank) {
+    const tx = X - R.tank.x, tb = R.tank.base;
+    if (tx >= 0 && tx < 14 && Y < tb && Y >= tb - 10 && (tx < 1 || tx >= 13 || Y >= tb - 1)) { OT = GLASS; return true; }
+    if (tx >= 6 && tx < 8 && Y >= tb - 14 && Y < tb - 12) { OT = GEN; OA = OIL; OL = 30; OSH = 0; return true; }
+  }
+  if (R.ruins) for (const p of R.ruins) if (X >= p.x && X < p.x + 2 && Y >= p.top) { OT = WALL; return true; }
+  return false;
+}
+function genTemp(t, Y, colT, hz) {
+  const f = TFIX[t];
+  if (f === f) return f;
+  if (hz && (t === ROCK || t === BASALT || t === CINDER)) return HZT[hz];
+  const a = colT - LAPSE * (SEA - Y);
+  return t === WATER && a < 4 ? 4 : a;
+}
+
+/* ---------- chunks ---------- */
+let MAPS = [new Map(), new Map(), new Map()];
+const ckey = (cx, cy) => (cx + 0x40000) * 0x80000 + (cy + 0x40000);
+const mapOf = L => MAPS[L - LV_MIN];
+function newChunk(L, cx, cy) {
+  const n = S * S;
+  return { L, cx, cy, type: new Uint8Array(n), life: new Uint8Array(n), aux: new Uint8Array(n), shade: new Uint8Array(n), edit: new Uint8Array(n),
+    bg: new Uint8Array(n), hz: new Uint8Array(n), temp: new Float32Array(n), sig: new Uint16Array(CB * CB), stored: false, dirty: false, win: false, base: 0 };
+}
+function genChunk(L, cx, cy) {
+  const c = newChunk(L, cx, cy), s = scaleOf(L);
+  for (let u = 0; u < S; u++) {
+    const X = (cx * S + u + 0.5) * s;
+    colAt(X, COL);
+    for (let v = 0; v < S; v++) {
+      const Y = (cy * S + v + 0.5) * s, j = v * S + u;
+      cellAt(X, Y, s, COL);
+      c.type[j] = OT; c.aux[j] = OA; c.life[j] = OL; c.shade[j] = OSH; c.bg[j] = OBG; c.hz[j] = OHZ;
+      c.temp[j] = genTemp(OT, Y, COL.temp, OHZ);
+    }
+  }
+  if (L < LV_MAX) { // what the coarser level holds here, as generated
+    const sp = scaleOf(L + 1);
+    for (let u = 0; u < CB; u++) {
+      const X = (cx * CB + u + 0.5) * sp;
+      colAt(X, COLP);
+      for (let v = 0; v < CB; v++) { cellAt(X, (cy * CB + v + 0.5) * sp, sp, COLP); c.sig[v * CB + u] = OT; }
+    }
+  }
+  return c;
+}
+function getChunk(L, cx, cy) {
+  const m = mapOf(L), k = ckey(cx, cy);
+  let c = m.get(k);
+  if (!c) { c = genChunk(L, cx, cy); m.set(k, c); }
+  if (L < LV_MAX) reconcile(c);
+  return c;
+}
+// bring a chunk in step with the coarser cells above it
+function reconcile(c) {
+  const p = getChunk(c.L + 1, Math.floor(c.cx / 5), Math.floor(c.cy / 5));
+  const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S;
+  for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
+    const k = v * CB + u, pj = (oy + v) * S + ox + u, pt = p.type[pj], now = pt | (p.edit[pj] << 8), old = c.sig[k];
+    if (now === old) continue;
+    const hard = p.edit[pj] !== old >> 8 || CAT[pt] === C_STATIC || CAT[old & 255] === C_STATIC;
+    for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
+      const j = (v * 5 + b) * S + u * 5 + a;
+      if (!hard && CAT[c.type[j]] === C_STATIC) continue;
+      c.type[j] = pt; c.aux[j] = p.aux[pj]; c.life[j] = p.life[pj]; c.temp[j] = p.temp[pj]; c.edit[j] = 0;
+      c.shade[j] = pt === GEN ? p.shade[pj] : h3(c.cx * S + u * 5 + a, c.cy * S + v * 5 + b, 6) & 255;
+    }
+    c.sig[k] = now;
+  }
+}
+// fold a changed chunk into the coarser level above it
+const CNT = new Uint8Array(NT);
+function pushUp(c) {
+  const p = getChunk(c.L + 1, Math.floor(c.cx / 5), Math.floor(c.cy / 5));
+  const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S;
+  let changed = false;
+  for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
+    CNT.fill(0);
+    let best = 0, bestN = 0, tsum = 0, dev = 0;
+    for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
+      const j = (v * 5 + b) * S + u * 5 + a, t = c.type[j];
+      tsum += c.temp[j];
+      if (t === GEN || t === VOID) dev = t;
+      const n = ++CNT[t];
+      if (t && n > bestN) { bestN = n; best = t; }
+    }
+    const mt = dev || (CNT[0] >= 13 ? 0 : best), pj = (oy + v) * S + ox + u;
+    if (mt !== p.type[pj]) {
+      let rep = 0;
+      for (let b = 0; b < 5 && !rep; b++) for (let a = 0; a < 5; a++) { const j = (v * 5 + b) * S + u * 5 + a; if (c.type[j] === mt) { rep = j + 1; break; } }
+      rep--;
+      p.type[pj] = mt; p.edit[pj] = 0; p.temp[pj] = tsum / 25;
+      p.aux[pj] = rep >= 0 ? c.aux[rep] : 0; p.life[pj] = rep >= 0 ? c.life[rep] : 0; p.shade[pj] = rep >= 0 ? c.shade[rep] : 0;
+      changed = true;
+    }
+    c.sig[v * CB + u] = p.type[pj] | (p.edit[pj] << 8);
+  }
+  if (changed) { p.stored = true; p.dirty = true; }
+}
+function foldUp(L) {
+  if (L >= LV_MAX) return;
+  for (const c of [...mapOf(L).values()]) if (c.dirty) { pushUp(c); c.dirty = false; }
+}
+// forget chunks that can be regenerated: never changed by the simulation or by hand
+function dropLoose() {
+  for (const m of MAPS) for (const [k, c] of m) if (!c.stored && !c.win) m.delete(k);
+}
+function storedChunks() { let n = 0; for (const m of MAPS) for (const c of m.values()) if (c.stored) n++; return n; }
+
+/* ---------- the simulation window around the camera ---------- */
+let level = 0, camX = 0, camY = 0, VW = 0, VH = 0, wcx0 = 0, wcy0 = 0, wcw = 0, wch = 0, wox = 0, woy = 0, offX = 0, offY = 0;
+let winChunks = [], colAmb = new Float32Array(0), rowLapse = new Float32Array(0), cloudRow = new Uint8Array(0);
+function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit]; }
+function colEnv(x) { blendAt((wox + x + 0.5) * scaleOf(level)); colAmb[x] = BIOMES[biomeOf(bRA)].temp * (1 - bW) + BIOMES[biomeOf(bRB)].temp * bW; }
+function rowEnv(y) { const Y = (woy + y + 0.5) * scaleOf(level); rowLapse[y] = LAPSE * (SEA - Y); cloudRow[y] = Y < CLOUD_BASE ? 1 : 0; }
+function airAt(i) { const y = (i / W) | 0; return colAmb[i - y * W] - rowLapse[y] + dayVar; }
+function blockSum(bx, by) {
+  let h = 2166136261 | 0;
+  for (let v = 0; v < S; v++) { const r = (by * S + v) * W + bx * S; for (let u = 0; u < S; u++) h = Math.imul(h ^ (type[r + u] | (edit[r + u] << 6)), 16777619); }
+  return h;
+}
+function loadSlot(bx, by) {
+  const c = getChunk(level, wcx0 + bx, wcy0 + by);
+  c.win = true;
+  winChunks[by * wcw + bx] = c;
+  const x0 = bx * S, y0 = by * S;
+  for (let v = 0; v < S; v++) {
+    const gy = y0 + v, wrow = gy * W + x0, cr = v * S, ly = woy + gy;
+    type.set(c.type.subarray(cr, cr + S), wrow); life.set(c.life.subarray(cr, cr + S), wrow); aux.set(c.aux.subarray(cr, cr + S), wrow);
+    shade.set(c.shade.subarray(cr, cr + S), wrow); temp.set(c.temp.subarray(cr, cr + S), wrow); bg.set(c.bg.subarray(cr, cr + S), wrow);
+    edit.set(c.edit.subarray(cr, cr + S), wrow);
+    vel.fill(0, wrow, wrow + S); stamp.fill(0, wrow, wrow + S);
+    for (let u = 0; u < S; u++) {
+      const i = wrow + u, lx = wox + x0 + u, hz = c.hz[cr + u];
+      gref[i] = hz ? HZT[hz] : colAmb[x0 + u] - rowLapse[gy];
+      bgv[i] = BGPAT[(hash2(lx >> 1, ly >> 1) >>> 5) % 9];
+      stars[i] = !c.bg[cr + u] && rowLapse[gy] > 6 && hash2(lx, ly) % 230 === 0 ? 1 + hash2(ly, lx) % 3 : 0;
+    }
+  }
+  c.base = blockSum(bx, by);
+}
+function saveSlot(bx, by) {
+  const c = winChunks[by * wcw + bx];
+  if (!c) return;
+  const x0 = bx * S, y0 = by * S;
+  for (let v = 0; v < S; v++) {
+    const wrow = (y0 + v) * W + x0, cr = v * S;
+    c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
+    c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
+  }
+  if (blockSum(bx, by) !== c.base) { c.stored = true; c.dirty = true; }
+  c.win = false;
+  winChunks[by * wcw + bx] = null;
+}
+function saveWindow() {
+  for (let k = 0; k < nf; k++) if (ft[k] !== FIRE) settle(ft[k], fx[k], fy[k]);
+  nf = 0; boomQ.length = 0;
+  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) saveSlot(bx, by);
+}
+function clampCam() {
+  const LH = rowsOf(level);
+  camY = LH >= VH ? clamp(camY, 0, LH - VH) : Math.floor((LH - VH) / 2);
+}
+function buildWindow() {
+  const LCH = rowsOf(level) / S;
+  wcw = Math.ceil((VW + 2 * MARGIN) / S) + 1;
+  wch = Math.min(Math.ceil((VH + 2 * MARGIN) / S) + 1, LCH);
+  wcx0 = Math.floor((camX + VW / 2) / S - wcw / 2);
+  wcy0 = clamp(Math.floor((camY + VH / 2) / S - wch / 2), 0, LCH - wch);
+  alloc(wcw * S, wch * S);
+  wox = wcx0 * S; woy = wcy0 * S;
+  colAmb = new Float32Array(W); rowLapse = new Float32Array(H); cloudRow = new Uint8Array(H); quiet = new Uint8Array(H);
+  for (let x = 0; x < W; x++) colEnv(x);
+  for (let y = 0; y < H; y++) rowEnv(y);
+  winChunks = new Array(wcw * wch).fill(null);
+  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) loadSlot(bx, by);
+  nf = 0; boomQ.length = 0; counts.fill(0); lastCounts.fill(0); cloudBank = 0;
+  offX = camX - wox; offY = camY - woy;
+  dropLoose();
+  dirty = true; uiDirty = true;
+}
+// slide the window one chunk sideways or up and down, keeping everything that stays in view
+function shiftWindow(dx, dy) {
+  const A = winArrays();
+  if (dx) {
+    const leave = dx > 0 ? 0 : wcw - 1, enter = dx > 0 ? wcw - 1 : 0;
+    for (let by = 0; by < wch; by++) saveSlot(leave, by);
+    for (const a of A) for (let y = 0; y < H; y++) { const r = y * W; if (dx > 0) a.copyWithin(r, r + S, r + W); else a.copyWithin(r + S, r, r + W - S); }
+    if (dx > 0) colAmb.copyWithin(0, S); else colAmb.copyWithin(S, 0, W - S);
+    for (let by = 0; by < wch; by++) { const row = winChunks.slice(by * wcw, by * wcw + wcw); if (dx > 0) { row.shift(); row.push(null); } else { row.pop(); row.unshift(null); } for (let bx = 0; bx < wcw; bx++) winChunks[by * wcw + bx] = row[bx]; }
+    wcx0 += dx; wox = wcx0 * S;
+    for (let x = enter * S; x < enter * S + S; x++) colEnv(x);
+    for (let by = 0; by < wch; by++) loadSlot(enter, by);
+  }
+  if (dy) {
+    const leave = dy > 0 ? 0 : wch - 1, enter = dy > 0 ? wch - 1 : 0;
+    for (let bx = 0; bx < wcw; bx++) saveSlot(bx, leave);
+    for (const a of A) { if (dy > 0) a.copyWithin(0, S * W); else a.copyWithin(S * W, 0, N - S * W); }
+    if (dy > 0) { winChunks.splice(0, wcw); winChunks.push(...new Array(wcw).fill(null)); } else { winChunks.splice(winChunks.length - wcw, wcw); winChunks.unshift(...new Array(wcw).fill(null)); }
+    wcy0 += dy; woy = wcy0 * S;
+    for (let y = 0; y < H; y++) rowEnv(y);
+    for (let bx = 0; bx < wcw; bx++) loadSlot(bx, enter);
+  }
+  // loose things in flight and the pointer move with the grid
+  const sx = dx * S, sy = dy * S;
+  let w = 0;
+  for (let k = 0; k < nf; k++) {
+    const x = fx[k] - sx, y = fy[k] - sy;
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    fx[w] = x; fy[w] = y; fvx[w] = fvx[k]; fvy[w] = fvy[k]; ft[w] = ft[k]; fl[w] = fl[k]; fs[w] = fs[k]; w++;
+  }
+  nf = w;
+  boomQ.length = 0;
+  pt.x -= sx; pt.y -= sy; pt.lx -= sx; pt.ly -= sy; pt.sx -= sx; pt.sy -= sy;
+  quiet.fill(0);
+  dropLoose();
+}
+// A mote falling out through the bottom of the window (not the world) carries on into the
+// stored chunk below, dropping to where it would land in that chunk's column.
+function exportCell(i, x, dy) {
+  const ly = dy > 0 ? woy + H : woy - 1;
+  if (ly < 0 || ly >= rowsOf(level)) return false;
+  const lx = wox + x, c = getChunk(level, Math.floor(lx / S), Math.floor(ly / S)), u = lx - c.cx * S;
+  let v = dy > 0 ? 0 : S - 1;
+  if (c.type[v * S + u] !== 0) return false;
+  if (dy > 0) while (v + 1 < S && c.type[(v + 1) * S + u] === 0) v++;
+  const j = v * S + u;
+  c.type[j] = type[i]; c.life[j] = life[i]; c.aux[j] = aux[i]; c.shade[j] = shade[i]; c.temp[j] = temp[i]; c.edit[j] = 0;
+  c.stored = true; c.dirty = true;
+  spawn(i, 0);
+  return true;
+}
+// keep the window around the camera after it moves
+function ensureView() {
+  clampCam();
+  const LCH = rowsOf(level) / S;
+  if (Math.abs(camX + VW / 2 - (wox + W / 2)) > W * 2 || Math.abs(camY + VH / 2 - (woy + H / 2)) > H * 2) { saveWindow(); buildWindow(); }
+  for (let guard = 0; guard < 80; guard++) {
+    const ox = camX - wox, oy = camY - woy;
+    if (ox < MARGIN) shiftWindow(-1, 0);
+    else if (ox + VW > W - MARGIN) shiftWindow(1, 0);
+    else if (oy < MARGIN && wcy0 > 0) shiftWindow(0, -1);
+    else if (oy + VH > H - MARGIN && wcy0 + wch < LCH) shiftWindow(0, 1);
+    else break;
+  }
+  offX = camX - wox; offY = camY - woy;
+  dirty = true; uiDirty = true;
+}
+function panBy(dx, dy) { camX += dx; camY += dy; ensureView(); }
+
+/* =====================================================================
+   WORLD LIFECYCLE, CAMERA AND ZOOM
+   ===================================================================== */
+const stage = $('#stage'), screenEl = $('#screen'), zfx = $('#zfx'), zctx = zfx.getContext('2d');
 let prewarm = 0, dirty = true, uiDirty = true, cellCss = 4;
 function measure() {
   const r = stage.getBoundingClientRect();
@@ -2105,65 +2272,47 @@ function measure() {
   return [Math.max(96, w), Math.max(72, h)];
 }
 function fit() {
-  if (!W) return;
+  if (!VW) return;
   const r = stage.getBoundingClientRect();
   const aw = Math.max(50, r.width - 14), ah = Math.max(50, r.height - 14), dpr = window.devicePixelRatio || 1;
-  let sc = Math.min(aw / W, ah / H);
+  let sc = Math.min(aw / VW, ah / VH);
   const dev = sc * dpr;
   if (dev >= 2) { const f = Math.floor(dev); if (f / dev > 0.84) sc = f / dpr; }
-  screenEl.style.width = (W * sc) + 'px';
-  screenEl.style.height = (H * sc) + 'px';
+  screenEl.style.width = (VW * sc) + 'px';
+  screenEl.style.height = (VH * sc) + 'px';
   screenEl.style.setProperty('--cell', sc + 'px');
   glowCv.style.filter = 'blur(' + (sc * 2.2).toFixed(1) + 'px)';
   cellCss = sc;
 }
 function setupCanvases() {
-  for (const c of [cv, glowCv, uiCv]) { c.width = W; c.height = H; }
-  img = ctx.createImageData(W, H); px32 = new Uint32Array(img.data.buffer);
-  gimg = gctx.createImageData(W, H); gl32 = new Uint32Array(gimg.data.buffer);
-  uimg = uctx.createImageData(W, H); ui32 = new Uint32Array(uimg.data.buffer);
+  for (const c of [cv, glowCv, uiCv, zfx]) { c.width = VW; c.height = VH; }
+  img = ctx.createImageData(VW, VH); px32 = new Uint32Array(img.data.buffer);
+  gimg = gctx.createImageData(VW, VH); gl32 = new Uint32Array(gimg.data.buffer);
+  uimg = uctx.createImageData(VW, VH); ui32 = new Uint32Array(uimg.data.buffer);
 }
+const hex6 = n => n.toString(16).toUpperCase().padStart(6, '0');
 function newWorld(id, seed) {
-  const scn = SCN.find(s => s.id === id) || SCN[0];
-  const [w, h] = measure();
-  alloc(w, h);
-  setupCanvases();
-  fit();
-  nf = 0; boomQ.length = 0; tick = 0; tk = 1; dayN = 1;
-  counts.fill(0); lastCounts.fill(0);
   if (seed === undefined || seed === null || isNaN(seed)) seed = (Math.random() * 0xffffff) | 0;
-  seed = seed & 0xffffff;
-  const R = mkR((Math.imul(seed, 2654435761) ^ (scn.id.charCodeAt(0) * 40503 + scn.id.length * 97)) >>> 0);
-  world = { id: scn.id, seed, name: scn.name, cold: false };
-  windBase = (R() - 0.5) * 0.6; windPh = R() * 6.28;
-  dayT = 0.29 + R() * 0.07;
-  cloudLine = Math.max(4, (H * 0.07) | 0);
-  ambT = 20; groundT = 14;
-  scn.gen(R);
-  if (world.cold) { ambT = -9; groundT = 1; }
-  weather();
-  // starting temperatures: buried ground sits at the ground's warmth, everything else at its own
-  for (let i = 0; i < N; i++) {
-    const t = type[i], g = gref[i];
-    if (g !== g) gref[i] = groundT;
-    temp[i] = (g === g && (t === ROCK || t === LAVA)) ? g : (t && t !== WATER && bg[i] && TFIX[t] !== TFIX[t]) ? groundT : t0(t);
-  }
-  for (let i = 0; i < N; i++) if (type[i] === 0 && !bg[i] && (i / W) < H * 0.72 && R() < 0.0045) stars[i] = 1 + ((R() * 3) | 0);
-  const wav = noise1(R, W, 36, 2), wob = noise2(R, W, H, 7);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x;
-    if (type[i] !== ROCK || shade[i] === 3) continue;
-    const band = ((y + wav[x] * 7 + wob(x, y) * 5) / 6) | 0;
-    shade[i] = (shade[i] & 0xfc) | (((band & 1) << 1) | ((hash2(x >> 1, y >> 1) >>> 9) & 1));
-  }
-  prewarm = scn.id === 'blank' ? 0 : 150;
-  env();
-  const tag = scn.id + '-' + seed.toString(16).padStart(6, '0');
-  try { history.replaceState(null, '', '#' + tag); } catch (e) { /* sandboxed frames */ }
-  $('#worldName').innerHTML = '<b>' + scn.name + '</b> #' + seed.toString(16).toUpperCase().padStart(6, '0');
-  document.title = scn.name.charAt(0) + scn.name.slice(1).toLowerCase() + ' · Moteworld';
-  showBanner(scn.name, scn.id === 'blank' ? 'PAINT SOMETHING' : 'SEED #' + seed.toString(16).toUpperCase().padStart(6, '0'));
-  dirty = true; uiDirty = true;
+  seed &= 0xffffff;
+  const blank = id === 'blank';
+  let bi = BIOMES.findIndex(b => b.id === id);
+  if (bi < 0 || bi >= NBIO) bi = 0;
+  world = { id: blank ? 'blank' : BIOMES[bi].id, seed, start: bi, blank };
+  regionCache.clear(); treeCache.clear(); zoomMemo = {};
+  MAPS = [new Map(), new Map(), new Map()];
+  windBase = (hf(1, 2, 3) - 0.5) * 0.6; windPh = hf(4, 5, 6) * 6.28; dayT = 0.29 + hf(7, 8, 9) * 0.07;
+  tick = 0; tk = 1; dayN = 1; nf = 0; boomQ.length = 0;
+  [VW, VH] = measure();
+  setupCanvases(); fit();
+  level = 0;
+  const X0 = spawnX();
+  camX = Math.round(X0 - VW / 2); camY = Math.round(spawnY(X0) - VH * (blank ? 0.92 : 0.62));
+  clampCam(); weather(); buildWindow();
+  try { history.replaceState(null, '', '#' + world.id + '-' + seed.toString(16).padStart(6, '0')); } catch (e) { /* sandboxed frames */ }
+  const name = blank ? 'BLANK SLATE' : BIOMES[bi].name;
+  document.title = 'Moteworld · ' + name.charAt(0) + name.slice(1).toLowerCase();
+  showBanner(name, blank ? 'PAINT SOMETHING' : 'SEED #' + hex6(seed));
+  hudPlace = '';
 }
 let bannerTimer = 0;
 function showBanner(t, sub) {
@@ -2174,12 +2323,48 @@ function showBanner(t, sub) {
   bannerTimer = setTimeout(() => b.classList.remove('show'), 2600);
 }
 function rollWorld() {
-  const v = scnSel.value;
-  const pool = SCN.filter(s => s.id !== 'blank');
-  const id = v === 'random' ? pool[(Math.random() * pool.length) | 0].id : v;
-  newWorld(id);
+  newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
   running = true; syncTop();
   Sfx.init(); Sfx.jingle();
+}
+// walk to the nearest region of a biome in this world, at the current zoom
+function travelTo(id) {
+  const bi = BIOMES.findIndex(b => b.id === id);
+  if (bi < 0 || bi >= NBIO || world.blank) return;
+  const s = scaleOf(level), here = Math.floor((camX + VW / 2) * s / REGION);
+  let r = null;
+  for (let d = 0; d < 120 && r === null; d++) { if (biomeOf(here + d) === bi) r = here + d; else if (biomeOf(here - d) === bi) r = here - d; }
+  if (r === null) return;
+  const X0 = (r + 0.5) * REGION;
+  saveWindow();
+  camX = Math.round(X0 / s - VW / 2); camY = Math.round(spawnY(X0) / s - VH * 0.62);
+  clampCam(); buildWindow();
+  showBanner(BIOMES[bi].name, LEVEL_NAME[level]);
+  Sfx.init(); Sfx.blip(700);
+}
+let zoomMemo = {};
+// step one scale finer (dir 1) or coarser (dir -1), keeping the spot under (ax, ay) in place
+function zoomBy(dir, ax, ay) {
+  const nl = level - dir;
+  if (nl < LV_MIN || nl > LV_MAX) { showBanner(dir > 0 ? 'CLOSEST SCALE' : 'WIDEST SCALE', 'MORE SCALES ARE COMING'); return; }
+  if (ax === undefined) { ax = VW / 2; ay = VH / 2; }
+  zctx.clearRect(0, 0, VW, VH); zctx.drawImage(cv, 0, 0);
+  saveWindow();
+  if (nl > level) foldUp(level);
+  const k = scaleOf(level) / scaleOf(nl), px = camX + ax, py = camY + ay, fromL = level, from = [camX, camY];
+  level = nl;
+  camX = Math.round(px * k - ax); camY = Math.round(py * k - ay);
+  // zooming straight back returns exactly where you were (the coarser view may have been clamped)
+  const back = zoomMemo[nl];
+  if (back && back.toLevel === fromL && back.to[0] === from[0] && back.to[1] === from[1]) { camX = back.from[0]; camY = back.from[1]; }
+  clampCam(); buildWindow(); render();
+  zoomMemo[fromL] = { toLevel: nl, to: [camX, camY], from };
+  if (!reduceMotion && zfx.animate) {
+    zfx.style.transformOrigin = (ax / VW * 100).toFixed(1) + '% ' + (ay / VH * 100).toFixed(1) + '%';
+    zfx.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(' + (dir > 0 ? 5 : 0.2) + ')', opacity: 0 }], { duration: 420, easing: 'cubic-bezier(.25,.7,.35,1)' });
+  }
+  Sfx.init(); Sfx.blip(dir > 0 ? 880 : 440);
+  hudPlace = ''; syncTop();
 }
 
 /* =====================================================================
@@ -2194,6 +2379,7 @@ const TOOLS = [
   ['stamp', 'STAMP', 'T', 'Drop a ready-made structure. Size scales it.'],
   ['push', 'FLING', 'F', 'Drag through loose motes to throw them.'],
   ['bomb', 'BOMB', 'X', 'Click to blast a crater. Size sets the radius.'],
+  ['pan', 'PAN', 'P', 'Drag to look around. The wheel, arrow keys and two fingers pan too.'],
 ];
 const GROUPS = [
   ['EARTH', [SAND, SOIL, ROCK, SNOW, ASH, BASALT]],
@@ -2216,15 +2402,17 @@ function forDisk(fx0, fy0, sz, fn) {
     if (dx * dx + dy * dy <= r2) fn(x, y, y * W + x);
   }
 }
+// edit[] marks cells changed by hand, so finer levels below them take the change whole
 function paintCell(i, e, p) {
   const t = type[i];
-  if (e === 0) { if (t) spawn(i, 0); return; }
+  if (e === 0) { if (t) spawn(i, 0); touch(i); return; }
   if (p < 1 && rnd() > p) return;
   if (e === FIRE && FLAM[t]) { ignite(i); return; }
-  if (CAT[e] === C_STATIC) { if (t !== e && (t === 0 || CAT[t] !== C_STATIC)) spawn(i, e); }
-  else if (t === 0 || (CAT[t] === C_GAS && t !== e)) spawn(i, e);
+  if (CAT[e] === C_STATIC) { if (t !== e && (t === 0 || CAT[t] !== C_STATIC)) { spawn(i, e); touch(i); } }
+  else if (t === 0 || (CAT[t] === C_GAS && t !== e)) { spawn(i, e); touch(i); }
 }
-function effTool() { return pt.btn === 2 ? 'erase' : tool; }
+function touch(i) { edit[i] = edit[i] === 255 ? 1 : edit[i] + 1; }
+function effTool() { return pt.btn === 2 ? 'erase' : pt.btn === 1 ? 'pan' : tool; }
 function brushAt(fx0, fy0) {
   const erase = effTool() === 'erase', e = erase ? 0 : el, p = erase ? 1 : PAINT_P[el];
   forDisk(fx0, fy0, size, (x, y, i) => paintCell(i, e, p));
@@ -2253,8 +2441,8 @@ function genCells(fx0, fy0, fn) {
 function stampScale() { return 1 + Math.floor((size - 1) / 8); }
 function placeGen(fx0, fy0) {
   genCells(fx0, fy0, (x, y, i) => {
-    if (el === VOID) { spawn(i, VOID); return; }
-    spawn(i, GEN); aux[i] = el; life[i] = 0; shade[i] = 0;
+    if (el === VOID) { spawn(i, VOID); touch(i); return; }
+    spawn(i, GEN); aux[i] = el; life[i] = 0; shade[i] = 0; touch(i);
   });
   Sfx.blip(880);
 }
@@ -2267,27 +2455,59 @@ function fling(x0, y0, x1, y1) {
     if (launch(x + 0.5, y + 0.5, vx + (rnd() - 0.5) * 0.8, vy + (rnd() - 0.5) * 0.8 - 0.3, t, life[i], shade[i])) spawn(i, 0);
   }));
 }
-function cellOf(e) {
+// pointer position in view cells, and in grid cells (the window around the view)
+function viewOf(e) {
   const r = cv.getBoundingClientRect();
-  return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H];
+  return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH];
 }
+function cellOf(e) { const [x, y] = viewOf(e); return [x + offX, y + offY]; }
 screenEl.addEventListener('contextmenu', e => e.preventDefault());
+// two fingers: pan with the midpoint, pinch past a threshold to change scale
+const touches = new Map();
+let gest = null;
+function gestureFrom() {
+  const [a, b] = [...touches.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+}
+const panSt = { sx: 0, sy: 0, cx: 0, cy: 0 };
 screenEl.addEventListener('pointerdown', e => {
-  if (pt.down) return;
+  if (e.pointerType === 'touch') {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) { pt.down = false; pt.btn = 0; const g = gestureFrom(); gest = { d0: g.d, mx: g.mx, my: g.my, cx: camX, cy: camY }; uiDirty = true; return; }
+  }
+  if (pt.down || gest) return;
   e.preventDefault();
   Sfx.init();
   try { screenEl.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
   const [x, y] = cellOf(e);
   Object.assign(pt, { x, y, lx: x, ly: y, sx: x, sy: y, down: true, btn: e.button, id: e.pointerId, inside: true, shift: e.shiftKey });
   const t = effTool();
-  if (t === 'paint' || t === 'erase') brushAt(x, y);
+  if (t === 'pan') Object.assign(panSt, { sx: e.clientX, sy: e.clientY, cx: camX, cy: camY });
+  else if (t === 'paint' || t === 'erase') brushAt(x, y);
   else if (t === 'gen') placeGen(x, y);
   else if (t === 'stamp') { stampAt(STAMP_LIST[stampIdx], Math.floor(x), Math.floor(y), stampScale(), false); Sfx.blip(520); }
   else if (t === 'bomb') explode(Math.floor(x), Math.floor(y), 3 + Math.round(size * 0.45));
   dirty = true; uiDirty = true;
 });
 screenEl.addEventListener('pointermove', e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gest && touches.size === 2) {
+    const g = gestureFrom();
+    camX = gest.cx - Math.round((g.mx - gest.mx) / cellCss); camY = gest.cy - Math.round((g.my - gest.my) / cellCss);
+    ensureView();
+    const ratio = g.d / gest.d0;
+    if (!gest.zoomed && (ratio > 1.7 || ratio < 0.58)) { // one scale step per pinch
+      const r = cv.getBoundingClientRect();
+      zoomBy(ratio > 1 ? 1 : -1, (g.mx - r.left) / r.width * VW, (g.my - r.top) / r.height * VH);
+      gest = { d0: g.d, mx: g.mx, my: g.my, cx: camX, cy: camY, zoomed: true };
+    }
+    return;
+  }
   if (pt.down && e.pointerId !== pt.id) return;
+  if (pt.down && effTool() === 'pan') {
+    camX = panSt.cx - Math.round((e.clientX - panSt.sx) / cellCss); camY = panSt.cy - Math.round((e.clientY - panSt.sy) / cellCss);
+    ensureView();
+  }
   const [x, y] = cellOf(e);
   pt.inside = true; pt.shift = e.shiftKey;
   if (pt.down) {
@@ -2300,6 +2520,7 @@ screenEl.addEventListener('pointermove', e => {
   uiDirty = true;
 });
 function endPointer(e) {
+  if (e && touches.has(e.pointerId)) { touches.delete(e.pointerId); if (touches.size < 2) gest = null; }
   if (!pt.down || (e && e.pointerId !== pt.id)) return;
   const t = effTool();
   if (t === 'line') { lineCells(pt.sx, pt.sy, pt.x, pt.y, (x, y, i) => paintCell(i, el, 1)); Sfx.blip(440); }
@@ -2309,16 +2530,37 @@ function endPointer(e) {
 screenEl.addEventListener('pointerup', endPointer);
 screenEl.addEventListener('pointercancel', endPointer);
 screenEl.addEventListener('pointerleave', () => { if (!pt.down) { pt.inside = false; uiDirty = true; } });
+// wheel and two-finger scroll pan; pinch (Ctrl+wheel) steps the scale
+let zoomAcc = 0, zoomAt = 0, wheelAt = 0;
+const panAcc = { x: 0, y: 0 };
+screenEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  const now = performance.now(), unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  if (now - wheelAt > 250) zoomAcc = 0;
+  wheelAt = now;
+  if (e.ctrlKey || e.metaKey) {
+    zoomAcc += e.deltaY * unit;
+    if (Math.abs(zoomAcc) > 50 && now - zoomAt > 450) { const [x, y] = viewOf(e); zoomBy(zoomAcc < 0 ? 1 : -1, x, y); zoomAcc = 0; zoomAt = now; }
+    return;
+  }
+  panAcc.x += e.deltaX * unit / cellCss; panAcc.y += e.deltaY * unit / cellCss;
+  const mx = Math.trunc(panAcc.x), my = Math.trunc(panAcc.y);
+  if (mx || my) { panAcc.x -= mx; panAcc.y -= my; panBy(mx, my); }
+}, { passive: false });
 
 function drawUI() {
   uiDirty = false;
   ui32.fill(0);
   if (!pt.inside && !pt.down) { uctx.putImageData(uimg, 0, 0); return; }
   const t = effTool();
+  if (t === 'pan' || gest) { uctx.putImageData(uimg, 0, 0); return; }
   const base = t === 'erase' ? [255, 110, 90] : BASE[el][0];
   const ghost = pkA(base[0], base[1], base[2], 150);
   const ring = t === 'erase' || t === 'bomb' ? pkA(255, 110, 90, 220) : pkA(255, 255, 255, 190);
-  const mark = (i, c) => { ui32[i] = c; };
+  const mark = (i, c) => {
+    const gy = (i / W) | 0, vx = i - gy * W - offX, vy = gy - offY;
+    if (vx >= 0 && vy >= 0 && vx < VW && vy < VH) ui32[vy * VW + vx] = c;
+  };
   if (t === 'paint' || t === 'erase' || t === 'push' || t === 'bomb') {
     const sz = t === 'bomb' ? (3 + Math.round(size * 0.45)) * 2 + 1 : size;
     const cells = new Set();
@@ -2362,9 +2604,11 @@ const ICON = {
   sun: pixIcon(['#..#..#', '.#...#.', '..###..', '#######', '..###..', '.#...#.', '#..#..#']),
   snd: pixIcon(['...#...', '..##.#.', '####..#', '####..#', '####..#', '..##.#.', '...#...']),
   mute: pixIcon(['...#...', '..##...', '####.#.', '#####..', '####.#.', '..##...', '...#...']),
+  zin: pixIcon(['.###...', '#...#..', '#.#.#..', '#...#..', '.####..', '....##.', '.....##']),
+  zout: pixIcon(['.###...', '#...#..', '#####..', '#...#..', '.####..', '....##.', '.....##']),
 };
 const scnSel = $('#scn');
-scnSel.innerHTML = '<option value="random">? SURPRISE ME</option>' + SCN.map(s => '<option value="' + s.id + '">' + s.name + '</option>').join('');
+scnSel.innerHTML = '<option value="random">? NEW WORLD</option>' + BIOMES.map(b => '<option value="' + b.id + '">' + b.name + '</option>').join('');
 const toolsEl = $('#tools');
 toolsEl.innerHTML = TOOLS.map(([id, label, key, tip]) => '<button class="btn tool" data-tool="' + id + '" title="' + tip + ' (' + key + ')"><span>' + label + '</span><kbd>' + key + '</kbd></button>').join('');
 const elsEl = $('#els');
@@ -2382,7 +2626,9 @@ function syncUI() {
   else if (tool === 'gen') html = '<div class="note">EMITS ' + LABEL[el] + '. PICK AN ELEMENT, THEN CLICK.</div>';
   else if (tool === 'bomb') html = '<div class="note">SIZE SETS THE BLAST RADIUS.</div>';
   else if (tool === 'push') html = '<div class="note">DRAG FAST THROUGH SAND OR WATER.</div>';
+  else if (tool === 'pan') html = '<div class="note">DRAG TO LOOK AROUND. - AND + CHANGE THE SCALE.</div>';
   ctxEl.innerHTML = html;
+  screenEl.classList.toggle('panning', tool === 'pan');
   sizeEl.value = size; sizeOut.textContent = size;
   uiDirty = true;
 }
@@ -2423,10 +2669,19 @@ $('#btnCrt').addEventListener('click', e => { const on = screenEl.classList.togg
 const btnHeat = $('#btnHeat');
 function setHeatView(v) { heatView = v; btnHeat.classList.toggle('on', v); btnHeat.setAttribute('aria-pressed', String(v)); dirty = true; }
 btnHeat.addEventListener('click', () => setHeatView(!heatView));
-$('#btnClear').addEventListener('click', () => { newWorld('blank', 0); scnSel.value = 'blank'; running = true; syncTop(); });
+$('#btnClear').addEventListener('click', () => { newWorld('blank', 0); running = true; syncTop(); });
+$('#btnZoomIn').innerHTML = ICON.zin; $('#btnZoomOut').innerHTML = ICON.zout;
+$('#btnZoomIn').addEventListener('click', () => zoomBy(1));
+$('#btnZoomOut').addEventListener('click', () => zoomBy(-1));
 $('#btnNew').addEventListener('click', rollWorld);
 $('#logoLink').addEventListener('click', e => { e.preventDefault(); scnSel.value = 'random'; rollWorld(); });
-scnSel.addEventListener('change', () => { rollWorld(); scnSel.blur(); });
+scnSel.addEventListener('change', () => {
+  const v = scnSel.value;
+  if (v === 'random') rollWorld();
+  else if (v === 'blank') { newWorld('blank', 0); running = true; syncTop(); }
+  else travelTo(v);
+  hudPlace = ''; scnSel.blur();
+});
 const help = $('#help');
 function openHelp(v) { help.classList.toggle('open', v); if (v) $('#helpClose').focus(); }
 $('#btnHelp').addEventListener('click', () => openHelp(true));
@@ -2438,7 +2693,8 @@ window.addEventListener('keydown', e => {
   if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
   if (help.classList.contains('open')) { if (e.key === 'Escape' || e.key === 'h' || e.key === 'H' || e.key === '?') openHelp(false); return; }
   const k = e.key.toLowerCase();
-  const toolKey = { b: 'paint', e: 'erase', l: 'line', r: 'box', g: 'gen', t: 'stamp', f: 'push', x: 'bomb' };
+  const toolKey = { b: 'paint', e: 'erase', l: 'line', r: 'box', g: 'gen', t: 'stamp', f: 'push', x: 'bomb', p: 'pan' };
+  const step8 = Math.max(4, Math.round(VW / 10));
   if (k === ' ') { e.preventDefault(); running = !running; syncTop(); }
   else if (k === '.') { running = false; step(); dirty = true; syncTop(); }
   else if (k === 'n') rollWorld();
@@ -2446,6 +2702,12 @@ window.addEventListener('keydown', e => {
   else if (k === 'm') btnSound.click();
   else if (k === 'd') { cycleOn = !cycleOn; syncTop(); }
   else if (k === 'v') setHeatView(!heatView);
+  else if (k === '-' || k === '_') zoomBy(-1);
+  else if (k === '=' || k === '+') zoomBy(1);
+  else if (k === 'arrowleft') { e.preventDefault(); panBy(-step8, 0); }
+  else if (k === 'arrowright') { e.preventDefault(); panBy(step8, 0); }
+  else if (k === 'arrowup') { e.preventDefault(); panBy(0, -step8); }
+  else if (k === 'arrowdown') { e.preventDefault(); panBy(0, step8); }
   else if (k === '[') { size = Math.max(1, size - 1); syncUI(); }
   else if (k === ']') { size = Math.min(24, size + 1); syncUI(); }
   else if (toolKey[k]) { tool = toolKey[k]; syncUI(); }
@@ -2487,14 +2749,22 @@ function hoverName(i) {
   if ((t === ICE || t === SNOW) && life[i] > 0 && temp[i] >= 0) return LABEL[t] + ' · MELTING';
   return LABEL[t];
 }
-let fpsN = 0, fpsT = 0, fps = 0, hudT = 0;
+let fpsN = 0, fpsT = 0, fps = 0, hudT = 0, hudPlace = '';
+function placeHere() { return world.blank ? 'blank' : BIOMES[biomeAt((camX + VW / 2) * scaleOf(level))].id; }
 function updHud(now) {
   const h = Math.floor(dayT * 24), m = Math.floor((dayT * 24 - h) * 60);
   const wa = Math.abs(wind) < 0.12 ? '--' : wind > 0 ? (wind > 0.5 ? '>>' : '>') : (wind < -0.5 ? '<<' : '<');
   let motes = nf, green = lastCounts[PLANT] + lastCounts[LEAF] + lastCounts[FLOWER] + lastCounts[MOSS];
   for (let t = 1; t < NT; t++) if (CAT[t] !== C_STATIC) motes += lastCounts[t];
-  const state = prewarm > 0 ? 'GROWING...' : running ? '' : 'PAUSED  ';
-  hudA.textContent = state + 'DAY ' + dayN + ' ' + pad(h) + ':' + pad(m) + '  WIND ' + wa + '  ' + fmt(motes) + ' MOTES  ' + fmt(green) + ' GREEN';
+  const state = running ? '' : 'PAUSED  ';
+  hudA.textContent = state + LEVEL_NAME[level] + '  DAY ' + dayN + ' ' + pad(h) + ':' + pad(m) + '  WIND ' + wa + '  ' + fmt(motes) + ' MOTES  ' + fmt(green) + ' GREEN';
+  const place = placeHere();
+  if (place !== hudPlace) {
+    hudPlace = place;
+    const b = BIOMES.find(q => q.id === place);
+    $('#worldName').innerHTML = '<b>' + b.name + '</b> #' + hex6(world.seed) + ' · ' + LEVEL_NAME[level];
+    if (document.activeElement !== scnSel) scnSel.value = place;
+  }
   hudB.textContent = hoverText();
   if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
   fpsEl.textContent = running && !suspended ? fps + ' FPS' : '';
@@ -2506,11 +2776,7 @@ function frame(now) {
   if (dt > 100) dt = 100; else if (dt < 0) dt = 0;
   let stepped = 0;
   const t0 = performance.now();
-  if (prewarm > 0) {
-    growBoost = 7;
-    while (prewarm > 0 && performance.now() - t0 < 30) { step(); prewarm--; stepped++; }
-    growBoost = 1;
-  } else if (running) {
+  if (running) {
     acc += dt * SPEEDS[speedIdx];
     while (acc >= TICK) {
       step(); acc -= TICK; stepped++;
@@ -2557,8 +2823,9 @@ try { if (localStorage.getItem('moteworld.sound') === '0') Sfx.on = false; } cat
 syncUI(); syncTop();
 (function boot() {
   const m = /^#([a-z]+)-([0-9a-f]{1,6})$/i.exec(location.hash || '');
-  if (m && SCN.some(s => s.id === m[1].toLowerCase())) { scnSel.value = m[1].toLowerCase(); newWorld(m[1].toLowerCase(), parseInt(m[2], 16)); scnSel.value = 'random'; }
-  else { const pool = SCN.filter(s => s.id !== 'blank'); newWorld(pool[(Math.random() * pool.length) | 0].id); }
+  const ids = BIOMES.map(b => b.id).concat(['glass']);
+  if (m && ids.includes(m[1].toLowerCase())) { const id = m[1].toLowerCase(); newWorld(id === 'glass' ? 'meadow' : id, parseInt(m[2], 16)); }
+  else newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
   let seen = false;
   try { seen = localStorage.getItem('moteworld.help') === '1'; localStorage.setItem('moteworld.help', '1'); } catch (e) { seen = true; }
   if (!seen) openHelp(true);
@@ -2570,12 +2837,16 @@ window.__mote = {
   step, render, explode, newWorld, stampAt, launch,
   get W() { return W; }, get H() { return H; }, get tick() { return tick; }, get nf() { return nf; },
   get world() { return world; }, get prewarm() { return prewarm; },
+  get level() { return level; }, get cam() { return [camX, camY]; }, get view() { return [VW, VH, offX, offY]; }, get origin() { return [wox, woy]; },
+  get cloudBank() { return cloudBank; },
+  zoom: (d, x, y) => zoomBy(d, x, y), pan: panBy, travel: travelTo, stored: storedChunks,
+  chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
   set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; syncUI(); syncTop(); dirty = true; },
   arrays: () => ({ type, life, aux, bg, temp }), EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
-  get ambT() { return ambT; }, get airT() { return airT; }, heat: v => setHeatView(v),
+  get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
-  heatPass,
+  heatPass, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
 };
 })();
 </script>
