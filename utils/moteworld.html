@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Moteworld · 8-bit particle world</title>
-<meta name="description" content="An 8-bit falling-mote sandbox: sand, water, fire, lava, weather and living plants that grow, burn and reseed. Seeded random worlds, generators that pour particles, and structures you build to steer the growth.">
+<meta name="description" content="An 8-bit falling-mote sandbox: sand, water, fire, lava, weather and living plants that grow, burn and reseed, with heat that boils, melts, freezes and ignites. Seeded random worlds, generators that pour particles, and structures you build to steer the growth.">
 <meta name="theme-color" content="#0b0d16">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2334a0e8' d='M0 0h8v5H0z'/%3E%3Cpath fill='%23f5cf5b' d='M5 1h2v2H5z'/%3E%3Cpath fill='%23e9c46a' d='M3 3h2v1h1v1h1v1h1v2H0V6h1V5h1V4h1z'/%3E%3Cpath fill='%235cc23a' d='M1 4h1v1H1z'/%3E%3C/svg%3E">
 <style>
@@ -181,6 +181,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
     <button id="btnSpeed" class="btn" title="Simulation speed">1x</button>
     <button id="btnCycle" class="btn icon on" title="Day and night cycle (D)" aria-label="Day and night cycle" aria-pressed="true"></button>
     <button id="btnSound" class="btn icon" title="Sound (M)" aria-label="Sound"></button>
+    <button id="btnHeat" class="btn" title="Heat view (V)" aria-pressed="false">HEAT</button>
     <button id="btnCrt" class="btn" title="Scanlines">CRT</button>
     <button id="btnClear" class="btn" title="Empty the world">CLEAR</button>
     <button id="btnHelp" class="btn icon" title="How it works (H)" aria-label="Help">?</button>
@@ -219,7 +220,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
   <div class="card">
     <button class="btn close" id="helpClose" aria-label="Close">X</button>
     <h2 id="helpTitle">MOTEWORLD</h2>
-    <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises, lava cools to rock where it meets the sea.</p>
+    <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
     <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone. Flowers seed, bees pollinate. Fire turns a forest to ash, and ash in water becomes soil again.</p>
     <p>Each world is rolled from a seed and kept in the address bar, so a link brings the same world back. Build walls, funnels and glasshouses to steer the water, and with it the growth.</p>
     <p class="touch">Drag on the world to use the selected tool. Swipe the tool and element rows to see them all.</p>
@@ -234,6 +235,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
       <div><kbd>.</kbd>step one tick</div>
       <div><kbd>N</kbd>new world</div>
       <div><kbd>D M H</kbd>daylight, sound, help</div>
+      <div><kbd>V</kbd>heat view</div>
     </div>
     <p style="color:var(--dim);margin:0">GEN blocks pour the selected element forever. Drop one on a ledge for a waterfall, in a cave for a drip, in a hive for bees. DRAIN swallows anything loose.</p>
   </div>
@@ -271,41 +273,43 @@ const C_EMPTY = 0, C_STATIC = 1, C_POWDER = 2, C_LIQUID = 3, C_GAS = 4, C_LIFE =
 const EMPTY = 0, WALL = 1, ROCK = 2, SAND = 3, SOIL = 4, MUD = 5, WATER = 6, OIL = 7, ACID = 8, LAVA = 9,
   ICE = 10, SNOW = 11, STEAM = 12, SMOKE = 13, CLOUD = 14, FIRE = 15, EMBER = 16, WOOD = 17, PLANT = 18,
   LEAF = 19, FLOWER = 20, SEED = 21, MOSS = 22, ASH = 23, GLASS = 24, POWDER = 25, FISH = 26, BEE = 27,
-  GEN = 28, VOID = 29;
-const NT = 30;
+  GEN = 28, VOID = 29, BASALT = 30, CINDER = 31;
+const NT = 32;
 
 // label, category, density, flammability, fuel, hot, emissive, colours, description
 const DEF = [
   ['AIR', C_EMPTY, 0, 0, 0, 0, 0, ['#000', '#000', '#000', '#000'], ''],
   ['WALL', C_STATIC, 255, 0, 0, 0, 0, ['#a44c3a', '#923f31', '#b45a45', '#86392d'], 'Unbreakable brick. Holds lakes, steers rivers.'],
   ['ROCK', C_STATIC, 255, 0, 0, 0, 0, ['#6b7183', '#656b7d', '#5f6577', '#595f70'], 'Bedrock. Bombs crack it to gravel, acid eats it slowly.'],
-  ['SAND', C_POWDER, 50, 0, 0, 0, 0, ['#e9c46a', '#dcb359', '#f3d68a', '#cba04c'], 'Falls and piles. Lava fuses it into glass.'],
+  ['SAND', C_POWDER, 50, 0, 0, 0, 0, ['#e9c46a', '#dcb359', '#f3d68a', '#cba04c'], 'Falls and piles, and holds a steeper slope when wet. Great heat fuses it into glass.'],
   ['SOIL', C_POWDER, 52, 0, 0, 0, 0, ['#7c5334', '#6d472c', '#885d3c', '#603f26'], 'Holds its slope. Soaks water into mud, where seeds sprout.'],
-  ['MUD', C_POWDER, 55, 0, 0, 0, 0, ['#523625', '#48301f', '#5b3c2a', '#402a1c'], 'Wet soil. Feeds roots, dries in the sun.'],
-  ['WATER', C_LIQUID, 30, 0, 0, 0, 0, ['#2f6fd6', '#3a7ee2', '#2a64c7', '#4589e6'], 'Flows and levels. Feeds plants, evaporates in sun, rains back.'],
-  ['OIL', C_LIQUID, 20, 0.5, 34, 0, 0, ['#3f2c42', '#4b3652', '#352538', '#57415e'], 'Floats on water and burns hot.'],
-  ['ACID', C_LIQUID, 31, 0, 0, 0, 0, ['#86f04c', '#6ad83d', '#a4ff72', '#58c430'], 'Dissolves almost anything but wall and glass. Water dilutes it.'],
-  ['LAVA', C_LIQUID, 60, 0, 0, 1, 1, ['#ff6a1f', '#ff8c2a', '#e84a1a', '#ffb43a'], 'Slow and searing. Lights, melts, and cools to rock in water.'],
-  ['ICE', C_STATIC, 255, 0, 0, 0, 0, ['#c4ecff', '#aee0fa', '#dcf6ff', '#9ad3f0'], 'Freezes water it touches, melts near heat.'],
-  ['SNOW', C_POWDER, 18, 0, 0, 0, 0, ['#f4f8ff', '#e4ecf7', '#ffffff', '#d5dfee'], 'Drifts down and slides. Melts near heat.'],
-  ['STEAM', C_GAS, -1, 0, 0, 1, 0, ['#d8e6f2', '#cad9e8', '#e4eef8', '#bfd0e2'], 'Rises, gathers into clouds, beads under ceilings.'],
+  ['MUD', C_POWDER, 55, 0, 0, 0, 0, ['#523625', '#48301f', '#5b3c2a', '#402a1c'], 'Wet soil. Feeds roots, dries in the sun or near heat.'],
+  ['WATER', C_LIQUID, 30, 0, 0, 0, 0, ['#2f6fd6', '#3a7ee2', '#2a64c7', '#4589e6'], 'Flows and levels. Boils near heat, freezes in the cold, feeds plants, rains back.'],
+  ['OIL', C_LIQUID, 20, 0.5, 34, 0, 0, ['#3f2c42', '#4b3652', '#352538', '#57415e'], 'Floats on water. Ignites when hot and keeps burning on water.'],
+  ['ACID', C_LIQUID, 31, 0, 0, 0, 0, ['#86f04c', '#6ad83d', '#a4ff72', '#58c430'], 'Dissolves almost anything but wall and glass, warming as it eats. Water dilutes it; heat boils it off.'],
+  ['LAVA', C_LIQUID, 60, 0, 0, 1, 1, ['#ff6a1f', '#ff8c2a', '#e84a1a', '#ffb43a'], 'Runny when fresh, sluggish as it cools. Boils water, melts snow, and sets into basalt, or black cinder where water quenches it.'],
+  ['ICE', C_STATIC, 255, 0, 0, 0, 0, ['#c4ecff', '#aee0fa', '#dcf6ff', '#9ad3f0'], 'Floats on water. Melts in warm air; in the cold, water freezes onto it.'],
+  ['SNOW', C_POWDER, 18, 0, 0, 0, 0, ['#f4f8ff', '#e4ecf7', '#ffffff', '#d5dfee'], 'Drifts down and slides. Melts above freezing and packs into ice under its own weight.'],
+  ['STEAM', C_GAS, -1, 0, 0, 1, 0, ['#d8e6f2', '#cad9e8', '#e4eef8', '#bfd0e2'], 'Rises into clouds. Bubbles up through hot water and condenses on anything cold.'],
   ['SMOKE', C_GAS, -1, 0, 0, 0, 0, ['#55555e', '#4a4a53', '#616169', '#414148'], 'Drifts up and fades.'],
   ['CLOUD', C_GAS, -1, 0, 0, 0, 0, ['#f3f6fb', '#e5eaf3', '#ffffff', '#d6dde9'], 'Holds water, drifts with the wind and rains it back down.'],
-  ['FIRE', C_GAS, -1, 0, 0, 1, 1, ['#ffd23f', '#ff9a1f', '#ff6a1a', '#fff3a8'], 'Climbs and spreads to anything that burns.'],
-  ['EMBER', C_POWDER, 40, 0, 0, 1, 1, ['#ff7a1a', '#ffae3a', '#e04c18', '#ffcf5a'], 'A falling coal. Kindles what it lands on.'],
-  ['WOOD', C_STATIC, 255, 0.03, 120, 0, 0, ['#8c5c2e', '#7c5027', '#9a6936', '#6c4421'], 'Builds, and burns slowly down to ash.'],
+  ['FIRE', C_GAS, -1, 0, 0, 1, 1, ['#ffd23f', '#ff9a1f', '#ff6a1a', '#fff3a8'], 'Heats whatever it touches and climbs. Anything hot enough catches.'],
+  ['EMBER', C_POWDER, 40, 0, 0, 1, 1, ['#ff7a1a', '#ffae3a', '#e04c18', '#ffcf5a'], 'A falling coal. Kindles what it lands on, then cools to ash.'],
+  ['WOOD', C_STATIC, 255, 0.03, 120, 0, 0, ['#8c5c2e', '#7c5027', '#9a6936', '#6c4421'], 'Builds. Chars and catches once it gets hot, then burns down to ash.'],
   ['VINE', C_STATIC, 255, 0.25, 30, 0, 0, ['#2f8a3c', '#3a9a46', '#287a34', '#45a852'], 'Living plant. Drinks water and sprouts new growth.'],
   ['LEAF', C_STATIC, 255, 0.35, 14, 0, 0, ['#3fa83a', '#34953a', '#4fb944', '#2c8030'], 'Leaves. Tree canopies drop seeds now and then.'],
   ['FLOWER', C_STATIC, 255, 0.35, 10, 0, 0, ['#e8413c', '#ffd23f', '#ff7ab8', '#9a5cf0'], 'Drops seeds. Bees make it drop more.'],
   ['SEED', C_POWDER, 33, 0.2, 6, 0, 0, ['#c9a46a', '#b08a52', '#ddbc84', '#9c7845'], 'Sprouts in damp soil: grass, flowers, trees. Cactus on sand, kelp underwater.'],
   ['MOSS', C_STATIC, 255, 0.15, 18, 0, 0, ['#4f8a3a', '#5f9c45', '#427a32', '#6dae4f'], 'Creeps over damp stone and wood.'],
   ['ASH', C_POWDER, 12, 0, 0, 0, 0, ['#a9a6a0', '#bcb9b2', '#96938c', '#cdc9c1'], 'Floats on water and turns back into soil.'],
-  ['GLASS', C_STATIC, 255, 0, 0, 0, 0, ['#c8f0ff', '#b8e6fa', '#d8f6ff', '#a8dcf2'], 'Clear and acid-proof. Bombs shatter it to sand.'],
-  ['BLAST', C_POWDER, 48, 1, 0, 0, 0, ['#3d3d44', '#33333a', '#47474f', '#2b2b31'], 'Blasting powder. One spark sets it off.'],
-  ['FISH', C_LIFE, 30, 0, 0, 0, 0, ['#ff8a2a', '#ffb03a', '#f2652a', '#dfe5ee'], 'Swims and breeds in water, flops on land.'],
-  ['BEE', C_LIFE, 1, 0, 0, 0, 0, ['#ffd23f', '#ffc020', '#ffe070', '#f5b51a'], 'Wanders between flowers and pollinates them.'],
+  ['GLASS', C_STATIC, 255, 0, 0, 0, 0, ['#c8f0ff', '#b8e6fa', '#d8f6ff', '#a8dcf2'], 'Clear and acid-proof. Bombs shatter it, and so does cold water on hot glass.'],
+  ['BLAST', C_POWDER, 48, 1, 0, 0, 0, ['#3d3d44', '#33333a', '#47474f', '#2b2b31'], 'Blasting powder. A spark or enough heat sets it off.'],
+  ['FISH', C_LIFE, 30, 0, 0, 0, 0, ['#ff8a2a', '#ffb03a', '#f2652a', '#dfe5ee'], 'Swims and breeds in water, flops on land, dies in hot water.'],
+  ['BEE', C_LIFE, 1, 0, 0, 0, 0, ['#ffd23f', '#ffc020', '#ffe070', '#f5b51a'], 'Wanders between flowers and pollinates them. Dies in heat or frost.'],
   ['GEN', C_STATIC, 255, 0, 0, 0, 0, ['#f5cf5b', '#c88f2a', '#f5cf5b', '#c88f2a'], 'Generator. Pours its element forever.'],
   ['DRAIN', C_STATIC, 255, 0, 0, 0, 0, ['#0b0712', '#140b20', '#0e0918', '#1b1029'], 'Swallows any loose mote that touches it.'],
+  ['BASALT', C_STATIC, 255, 0, 0, 0, 0, ['#3c3b44', '#35343d', '#45444e', '#2e2d35'], 'Set lava. Glows while hot and melts back into fresh lava.'],
+  ['CINDER', C_POWDER, 54, 0, 0, 0, 0, ['#2f2d35', '#3b3842', '#26242b', '#4a4652'], 'Black sand. Lava shatters into it when water quenches it.'],
 ];
 const LABEL = DEF.map(d => d[0]);
 const CAT = Uint8Array.from(DEF.map(d => d[1]));
@@ -318,9 +322,9 @@ const DESC = DEF.map(d => d[8]);
 function hex(h) { h = h.replace('#', ''); if (h.length === 3) h = h.replace(/./g, c => c + c); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 const BASE = DEF.map(d => d[7].map(hex));
 const ACIDPROOF = new Uint8Array(NT); [WALL, GLASS, GEN, VOID, ACID, STEAM, SMOKE, CLOUD, FIRE, WATER].forEach(t => ACIDPROOF[t] = 1);
-const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS].forEach(t => ACTIVE[t] = 0);
+const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS, BASALT].forEach(t => ACTIVE[t] = 0);
 const SPECIAL = new Uint8Array(NT);
-[WATER, FIRE, LAVA, EMBER, PLANT, LEAF, FLOWER, CLOUD, STEAM, SMOKE, GLASS, GEN, VOID, WALL, WOOD, ICE, FISH, BEE, ACID].forEach(t => SPECIAL[t] = 1);
+[WATER, FIRE, LAVA, EMBER, PLANT, LEAF, FLOWER, CLOUD, STEAM, SMOKE, GLASS, GEN, VOID, WALL, WOOD, ICE, FISH, BEE, ACID, SAND].forEach(t => SPECIAL[t] = 1);
 
 // plant species
 const SP_GRASS = 0, SP_FLOWER = 1, SP_TREE = 2, SP_VINE = 3, SP_CACTUS = 4, SP_KELP = 5;
@@ -346,10 +350,42 @@ const WATERCOL = [
 const FIRECOL = ['#fff3a8', '#ffd23f', '#ff9a1f', '#ff6a1a', '#c8321a'].map(hex);
 
 /* =====================================================================
+   HEAT
+   Every cell carries a temperature in rough degrees C. Heat flows between
+   neighbours at a rate set by both materials' conductivity, still air drifts
+   back to the weather and bedrock to the ground's own warmth, and each
+   material changes phase when it crosses its own threshold. Melting,
+   freezing and boiling bank latent heat in life[] first, so a block of ice
+   takes real heat to melt and water takes real heat to boil.
+   ===================================================================== */
+const COND = new Float32Array(NT), ICAP = new Float32Array(NT).fill(1), TFIX = new Float32Array(NT).fill(NaN);
+const HI = new Float32Array(NT).fill(1e9), LO = new Float32Array(NT).fill(-1e9);
+const NONE = -1e9;
+// type, conductivity, 1/heat capacity, fixed spawn temperature, low threshold, high threshold
+[
+  [EMPTY, 0.02, 1], [WALL, 0.08, 0.5], [ROCK, 0.1, 0.5, NaN, NONE, 1350], [SAND, 0.12, 0.7, NaN, NONE, 900],
+  [SOIL, 0.1, 0.6], [MUD, 0.18, 0.4, NaN, NONE, 95], [WATER, 0.3, 0.3, NaN, 0, 100], [OIL, 0.12, 0.6, NaN, NONE, 240],
+  [ACID, 0.25, 0.35, NaN, NONE, 120], [LAVA, 0.1, 0.6, 1180, 720], [ICE, 0.22, 0.6, -20, NONE, 0], [SNOW, 0.12, 0.8, -7, NONE, 0],
+  [STEAM, 0.06, 1, 115, 60], [SMOKE, 0.05, 1, 140], [CLOUD, 0.04, 1], [FIRE, 0.3, 1, 800], [EMBER, 0.25, 0.8, 650, 200],
+  [WOOD, 0.03, 0.6, NaN, NONE, 300], [PLANT, 0.1, 0.5, NaN, NONE, 220], [LEAF, 0.1, 0.8, NaN, NONE, 190], [FLOWER, 0.1, 0.8, NaN, NONE, 190],
+  [SEED, 0.1, 0.8, NaN, NONE, 200], [MOSS, 0.12, 0.6, NaN, NONE, 160], [ASH, 0.06, 1], [GLASS, 0.15, 0.6, NaN, NONE, 350],
+  [POWDER, 0.12, 0.8, NaN, NONE, 170], [FISH, 0.2, 0.5, NaN, NONE, 42], [BEE, 0.1, 1, NaN, -3, 55], [GEN, 0.15, 0.5], [VOID, 0, 0],
+  [BASALT, 0.12, 0.5, NaN, NONE, 1000], [CINDER, 0.12, 0.6, NaN, NONE, 1000],
+].forEach(([t, c, k, t0, lo, hi]) => { COND[t] = c; ICAP[t] = k; if (t0 !== undefined) TFIX[t] = t0; if (lo !== undefined) LO[t] = lo; if (hi !== undefined) HI[t] = hi; });
+const AIR_RELAX = 0.02, GROUND_RELAX = 0.0004, CONVECT = 0.12;
+// rock (and lava inside a hot zone) drifts toward the ground's warmth at its spot: gref[]
+const GEO = new Uint8Array(NT); [ROCK, BASALT, CINDER].forEach(t => GEO[t] = 1);
+let ambT = 20, airT = 20, groundT = 14;
+function t0(t) { const f = TFIX[t]; return f === f ? f : t === 0 ? airT : t === WATER ? (ambT < 4 ? 4 : ambT) : ambT; }
+// how readily a falling grain sinks through each fluid (viscosity, roughly)
+const SINK = new Float32Array(NT).fill(0.6);
+SINK[OIL] = 0.4; SINK[LAVA] = 0.12; [STEAM, SMOKE, CLOUD, FIRE, BEE].forEach(t => SINK[t] = 0.85);
+
+/* =====================================================================
    GRID
    ===================================================================== */
 let W = 0, H = 0, N = 0;
-let type, life, aux, shade, vel, stamp, bg, bgv, stars;
+let type, life, aux, shade, vel, stamp, bg, bgv, stars, temp, gref;
 let tick = 0, tk = 1;
 const counts = new Uint32Array(NT), lastCounts = new Uint32Array(NT);
 let world = { id: 'blank', seed: 0, name: 'BLANK SLATE', cold: false };
@@ -358,15 +394,16 @@ function alloc(w, h) {
   W = w; H = h; N = w * h;
   type = new Uint8Array(N); life = new Uint8Array(N); aux = new Uint8Array(N); shade = new Uint8Array(N);
   vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N); stars = new Uint8Array(N);
-  bgv = new Uint8Array(N);
+  bgv = new Uint8Array(N); temp = new Float32Array(N).fill(ambT); gref = new Float32Array(N).fill(NaN);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) bgv[y * w + x] = BGPAT[(hash2(x >> 1, y >> 1) >>> 5) % 9];
 }
 function inb(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
 function hash2(a, b) { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
 const BGPAT = [0, 0, 0, 1, 1, 1, 0, 2, 3];
 
-function spawn(i, t) {
+function spawn(i, t, tt) {
   type[i] = t; life[i] = 0; aux[i] = 0; vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
+  temp[i] = tt === undefined ? t0(t) : tt;
   switch (t) {
     case WATER: case OIL: case ACID: case LAVA: aux[i] = ri(2); break;
     case FIRE: life[i] = 8 + ri(16); break;
@@ -375,7 +412,6 @@ function spawn(i, t) {
     case CLOUD: life[i] = 10 + ri(14); break;
     case EMBER: life[i] = 50 + ri(90); break;
     case SEED: life[i] = 255; aux[i] = 255; break;
-    case ICE: life[i] = 5; break;
     case MOSS: life[i] = 40; break;
     case FISH: life[i] = 255; aux[i] = ri(2); break;
     case BEE: life[i] = 140 + ri(110); break;
@@ -389,6 +425,7 @@ function swap(a, b) {
   t = aux[a]; aux[a] = aux[b]; aux[b] = t;
   t = shade[a]; shade[a] = shade[b]; shade[b] = t;
   t = vel[a]; vel[a] = vel[b]; vel[b] = t;
+  t = temp[a]; temp[a] = temp[b]; temp[b] = t;
   stamp[a] = tk; stamp[b] = tk;
 }
 const NX = [-1, 0, 1, -1, 1, -1, 0, 1], NY = [-1, -1, -1, 0, 0, 1, 1, 1];
@@ -406,11 +443,15 @@ let dayT = 0.3, dayN = 1, sunAlt = 1, sun = 1, light = 1, nightK = 0, wind = 0, 
 let cycleOn = true, growBoost = 1, cloudLine = 12;
 function env() {
   if (cycleOn) { dayT += 1 / DAY_TICKS; if (dayT >= 1) { dayT -= 1; dayN++; } }
+  weather();
+}
+function weather() {
   sunAlt = Math.sin((dayT - 0.25) * Math.PI * 2);
   sun = sstep(-0.14, 0.28, sunAlt);
   light = 0.2 + 0.8 * sun;
   nightK = 1 - sstep(-0.3, 0.06, sunAlt);
   wind = clamp(windBase + 0.5 * Math.sin(tick / 1900 + windPh) + 0.22 * Math.sin(tick / 430 + windPh * 3), -1, 1);
+  airT = ambT + (sun - 0.5) * 5;
 }
 
 /* =====================================================================
@@ -432,7 +473,7 @@ function powder(x, y, i, d, slip) {
   if (y + 1 >= H) { vel[i] = 0; return; }
   const j = i + W, f = canFall(j, d);
   if (f === 2) { freeFall(i, j); return; }
-  if (f === 1) { if (rnd() < 0.6) { vel[i] = 0; swap(i, j); } return; }
+  if (f === 1) { if (rnd() < SINK[type[j]]) { vel[i] = 0; swap(i, j); } return; }
   vel[i] = 0;
   if (rnd() > slip) return;
   let dx = rnd() < 0.5 ? -1 : 1;
@@ -446,7 +487,8 @@ function liquid(x, y, i, d, disp) {
   if (y + 1 < H) {
     const j = i + W, f = canFall(j, d);
     if (f === 2) { freeFall(i, j); return; }
-    if (f === 1 && rnd() < 0.35) { vel[i] = 0; swap(i, j); return; }
+    if (vel[i] > 7 && d < 40 && splash(x, y, i)) return;
+    if (f === 1 && rnd() < SINK[type[j]] * 0.6) { vel[i] = 0; swap(i, j); return; }
     vel[i] = 0;
     let dx = (aux[i] & 1) ? 1 : -1;
     for (let a = 0; a < 2; a++, dx = -dx) {
@@ -456,6 +498,11 @@ function liquid(x, y, i, d, disp) {
     }
   } else vel[i] = 0;
   const dx = (aux[i] & 1) ? 1 : -1;
+  // a heavier liquid slides under a lighter one beside it, so layers sort sideways too
+  if (x + dx >= 0 && x + dx < W) {
+    const s = type[i + dx];
+    if (CAT[s] === C_LIQUID && DENS[s] < d && rnd() < 0.3) { swap(i, i + dx); return; }
+  }
   let k = i, nx = x;
   for (let s = 0; s < disp; s++) {
     nx += dx;
@@ -465,6 +512,14 @@ function liquid(x, y, i, d, disp) {
     else break;
   }
   if (k !== i) swap(i, k); else aux[i] ^= 1;
+}
+// a fast drop that lands throws a little of itself back up
+function splash(x, y, i) {
+  if (rnd() > 0.35 || nf > MAXF - 64) return false;
+  const v = vel[i] * 0.12;
+  if (!launch(x + 0.5, y + 0.3, (rnd() - 0.5) * 2.4 * v, -v * (0.35 + rnd() * 0.45), type[i], 0, shade[i])) return false;
+  spawn(i, 0);
+  return true;
 }
 function gas(x, y, i) {
   if (y > 0) {
@@ -500,22 +555,28 @@ function ignite(j) {
 }
 function fireUpd(x, y, i) {
   const a = aux[i];
+  // a flame is a heat source: burning fuel holds its own temperature, loose flames fade
+  const ht = (a & ANCH) ? ((a & OILY) ? 950 : 760) : 380 + life[i] * 18;
+  if (temp[i] < ht) temp[i] = ht;
   const n = rn(x, y);
   if (n >= 0) {
     const nt = type[n];
-    if ((nt === WATER && !(a & OILY)) || nt === SNOW || nt === ICE) {
-      if (nt === WATER) { if (rnd() < 0.35) spawn(n, STEAM); } else spawn(n, WATER);
+    if (nt === WATER && !(a & OILY)) {
+      if (rnd() < 0.35) spawn(n, STEAM);
       spawn(i, rnd() < 0.3 ? STEAM : SMOKE);
       return;
     }
-    if (FLAM[nt] && rnd() < FLAM[nt]) ignite(n);
+    if (FLAM[nt] && rnd() < FLAM[nt] * 0.5) ignite(n);
   }
   if (a & ANCH) {
     if (y > 0 && rnd() < 0.3) {
       const nx = x + ri(3) - 1;
       if (nx >= 0 && nx < W && type[i - W + nx - x] === 0) spawn(i - W + nx - x, FIRE);
     }
-    if (--life[i] === 0) spawn(i, (a & ASHY) ? (rnd() < 0.75 ? ASH : EMBER) : (rnd() < 0.4 ? SMOKE : 0));
+    if (--life[i] === 0) {
+      if (a & ASHY) { if (rnd() < 0.75) spawn(i, ASH, 180); else spawn(i, EMBER); }
+      else spawn(i, rnd() < 0.4 ? SMOKE : 0);
+    }
     return;
   }
   if (--life[i] === 0) { spawn(i, rnd() < 0.25 ? SMOKE : 0); return; }
@@ -543,12 +604,15 @@ function explode(cx, cy, r) {
       const i = y * W + x, t = type[i];
       const d = Math.sqrt(d2) || 0.5, k = 1 - d / (r + 0.5);
       if (t === 0) { if (k > 0.25 && rnd() < 0.5) { spawn(i, FIRE); life[i] = 4 + ri(10); } continue; }
+      const hot = 40 + 520 * k;
+      if (temp[i] < hot && t !== GEN) temp[i] = hot;
       if (t === WALL || t === GEN || t === VOID) continue;
       if (t === POWDER) { spawn(i, FIRE); life[i] = 3 + ri(5); if (rnd() < 0.06) boom(x, y, 3 + ri(3)); continue; }
       let lt = t;
       if (CAT[t] === C_STATIC) {
         if (k < 0.35) continue;
         if (t === ROCK) { if (rnd() < 0.45) continue; lt = SAND; }
+        else if (t === BASALT) { if (rnd() < 0.3) continue; lt = CINDER; }
         else if (t === GLASS) lt = SAND;
         else if (t === ICE) lt = SNOW;
         else if (FLAM[t]) lt = rnd() < 0.5 ? FIRE : EMBER;
@@ -690,14 +754,20 @@ function growTip(x, y, i, a, sp) {
   else if (sp === SP_KELP && rnd() < 0.15) leafNear(nx, ny, 0, true);
   if (e - 1 <= 0) finishTip(nx, ny, j, a, sp);
 }
+// growth slows in the cold and stops near freezing (worldgen prewarm stands in for past summers)
+function warmth(i) {
+  if (prewarm > 0) return 1;
+  const T = temp[i];
+  return T >= 12 ? 1 : T <= -6 ? 0.03 : 0.03 + 0.97 * (T + 6) / 18;
+}
 function plantUpd(x, y, i) {
   const a = aux[i], sp = a & 7;
   if (life[i] > 0) {
-    let p = SP_RATE[sp] * light * growBoost;
+    let p = SP_RATE[sp] * light * growBoost * warmth(i);
     if (bg[i]) p *= 0.35;
     if (rnd() < p) { growTip(x, y, i, a, sp); return; }
   }
-  if (sp !== SP_KELP && life[i] === 0 && rnd() < 0.03) {
+  if (sp !== SP_KELP && life[i] === 0 && rnd() < 0.03 * warmth(i)) {
     const n = rn(x, y);
     if (n >= 0) {
       const nt = type[n];
@@ -724,9 +794,9 @@ function dropSeed(x, y, sp) {
 }
 function seedUpd(x, y, i) {
   if ((tick & 15) === (i & 15) && --life[i] === 0) { spawn(i, 0); return; }
-  if (y + 1 < H) {
+  if (y + 1 < H && rnd() < warmth(i)) {
     const b = type[i + W], above = y > 0 ? type[i - W] : 0;
-    if (b === SOIL || b === MUD) {
+    if (b === SOIL || b === MUD || b === CINDER) {
       if (above === WATER) { if (rnd() < 0.008 * growBoost) { sapling(i, SP_KELP, 1); return; } }
       else if (rnd() < (b === MUD ? 0.02 : 0.0025) * light * growBoost) {
         let sp = aux[i];
@@ -738,14 +808,14 @@ function seedUpd(x, y, i) {
     } else if (b === SAND) {
       if (above === WATER) { if (rnd() < 0.008 * growBoost) { sapling(i, SP_KELP, 1); return; } }
       else if (rnd() < 0.0015 * light * growBoost) { sapling(i, SP_CACTUS, 1); return; }
-    } else if ((b === ROCK || b === WALL || b === WOOD) && rnd() < 0.0006 * growBoost) {
+    } else if ((b === ROCK || b === WALL || b === WOOD || b === BASALT) && rnd() < 0.0006 * growBoost) {
       sapling(i, SP_VINE, 0.7); return;
     }
   }
   powder(x, y, i, 33, 0.5);
 }
 const ORTHO = [1, 3, 4, 6], MOSSY = new Uint8Array(NT);
-[ROCK, WALL, WOOD, SOIL, GLASS, ICE].forEach(t => MOSSY[t] = 1);
+[ROCK, WALL, WOOD, SOIL, GLASS, ICE, BASALT, CINDER].forEach(t => MOSSY[t] = 1);
 function mossUpd(x, y, i) {
   if (rnd() < 0.05) {
     const n = rn(x, y);
@@ -845,7 +915,11 @@ function waterUpd(x, y, i) {
       if (nt === ASH && rnd() < 0.08) spawn(n, SOIL);
     }
   }
-  if (y > 0 && type[i - W] === 0 && !bg[i] && rnd() < EVAP * sun) { spawn(i, STEAM); return; }
+  if (y > 0 && type[i - W] === 0) {
+    // the sun lifts a little water off open pools; hot water steams on its own
+    const T = temp[i], hot = T > 60 ? (T - 60) * 0.00006 : 0;
+    if (rnd() < (bg[i] ? 0 : EVAP * sun) + hot) { spawn(i, STEAM, T + 15 > 115 ? T + 15 : 115); return; }
+  }
   if (y + 2 < H && (type[i + W] === LEAF || type[i + W] === FLOWER) && rnd() < 0.25) {
     for (let k = i + 2 * W, n = 0; k < N && n < 5; k += W, n++) {
       const t = type[k];
@@ -861,29 +935,23 @@ function acidUpd(x, y, i) {
     if (n >= 0) {
       const nt = type[n];
       if (nt === WATER) { if (rnd() < 0.02) { spawn(i, WATER); return; } }
-      else if (nt && !ACIDPROOF[nt] && rnd() < (nt === ROCK ? 0.06 : 0.3)) {
+      else if (nt && !ACIDPROOF[nt] && rnd() < (nt === ROCK || nt === BASALT ? 0.06 : 0.3)) {
         spawn(n, rnd() < 0.25 ? SMOKE : 0);
+        temp[i] += 12; // dissolving gives off heat
         if (rnd() < 0.35) { spawn(i, 0); return; }
       }
     }
   }
   liquid(x, y, i, 31, 3);
 }
+// Lava does most of its work through heat (boiling, melting, fusing sand). Its glare
+// lights anything burnable it touches outright; otherwise it only flows, runny when fresh
+// and sluggish as it nears the point where it sets.
 function lavaUpd(x, y, i) {
-  if (rnd() < 0.25) {
-    const n = rn(x, y);
-    if (n >= 0) {
-      const nt = type[n];
-      if (nt === WATER) { spawn(n, STEAM); if (rnd() < 0.45) { spawn(i, ROCK); shade[i] = 3; return; } }
-      else if (nt === ICE || nt === SNOW) spawn(n, rnd() < 0.5 ? WATER : STEAM);
-      else if (nt === SAND && rnd() < 0.04) spawn(n, GLASS);
-      else if (nt === MUD && rnd() < 0.1) type[n] = SOIL;
-      else if (FLAM[nt] && rnd() < 0.6) ignite(n);
-      else if (nt === 0 && n < i - 1 && rnd() < 0.02) { spawn(n, FIRE); life[n] = 4 + ri(6); }
-    }
-  }
-  if (y > 0 && type[i - W] === 0 && rnd() < 0.0004) { spawn(i, ROCK); shade[i] = 3; return; }
-  if (rnd() < 0.45) liquid(x, y, i, 60, 1);
+  const T = temp[i], f = T >= 1180 ? 1 : T <= 720 ? 0 : (T - 720) / 460;
+  if (T > 800 && rnd() < 0.25) { const n = rn(x, y); if (n >= 0 && FLAM[type[n]] && rnd() < 0.6) ignite(n); }
+  if (y > 0 && T > 950 && rnd() < 0.003 && type[i - W] === 0) { spawn(i - W, FIRE); life[i - W] = 3 + ri(5); }
+  if (rnd() < 0.08 + 0.5 * f) liquid(x, y, i, 60, f > 0.6 ? 2 : 1);
 }
 function steamUpd(x, y, i) {
   if (--life[i] === 0) { spawn(i, rnd() < 0.5 ? WATER : 0); return; }
@@ -891,31 +959,42 @@ function steamUpd(x, y, i) {
   if (y > 0) {
     const u = type[i - W];
     if (u === CLOUD) { if (life[i - W] < 250) life[i - W]++; spawn(i, 0); return; }
-    if (CAT[u] === C_STATIC && rnd() < 0.015) { spawn(i, WATER); return; }
+    if (CAT[u] === C_STATIC && temp[i - W] < 60 && rnd() < 0.015) { spawn(i, WATER, 70); return; }
   }
   gas(x, y, i);
 }
 function cloudUpd(x, y, i) {
   const l = life[i];
+  // a lone wisp with barely any water evaporates instead of hanging in the sky like a star
+  if (l <= 2 && rnd() < 0.01 && !(x > 0 && type[i - 1] === CLOUD) && !(x + 1 < W && type[i + 1] === CLOUD) && !(y > 0 && type[i - W] === CLOUD) && !(y + 1 < H && type[i + W] === CLOUD)) { spawn(i, 0); return; }
   if (l > 5) {
     if (rnd() < 0.003 + l * 0.00006 && y + 1 < H && type[i + W] === 0) {
-      spawn(i + W, world.cold ? SNOW : WATER);
+      spawn(i + W, airT < 1 ? SNOW : WATER);
       life[i] = l - 1;
     }
   } else if (rnd() < (l === 0 ? 0.0015 : 0.0002)) spawn(i, 0);
 }
+// Ice melts and freezes through heat alone. Here it only floats: a piece with water above
+// rises unless it is frozen onto rock, a wall or the bed beneath it.
 function iceUpd(x, y, i) {
-  if (rnd() < 0.08) {
-    const n = rn(x, y);
-    if (n < 0) return;
-    const nt = type[n];
-    if (HOT[nt]) { spawn(i, WATER); return; }
-    if (nt === WATER && life[i] > 0 && rnd() < 0.12) { spawn(n, ICE); life[n] = life[i] - 1; }
-  }
+  if (y === 0 || type[i - W] !== WATER || rnd() > 0.06) return;
+  const l = x > 0 ? type[i - 1] : WALL, r = x + 1 < W ? type[i + 1] : WALL, b = y + 1 < H ? type[i + W] : WALL;
+  if ((CAT[l] === C_STATIC && l !== ICE) || (CAT[r] === C_STATIC && r !== ICE) || (CAT[b] === C_STATIC && b !== ICE)) return;
+  swap(i, i - W);
+}
+// Sand drinks from water beside it and holds a steep face while damp; heat or sun dries it.
+function sandUpd(x, y, i) {
+  if (rnd() < 0.05) { const n = rn(x, y); if (n >= 0 && type[n] === WATER) aux[i] = 160; }
+  let a = aux[i];
+  if (a) { if (temp[i] > 70) a = 0; else if (rnd() < 0.01 + 0.03 * sun) a--; aux[i] = a; }
+  powder(x, y, i, 50, a ? 0.1 : 0.9);
 }
 const GEN_OX = [0, 1, -1, 1, -1, 0, 1, -1], GEN_OY = [1, 1, 1, 0, 0, -1, -1, -1];
 function genUpd(x, y, i) {
   const e = aux[i];
+  // a generator of something hot or cold holds that temperature, so a lava vent keeps its throat open
+  if (e === LAVA) temp[i] = shade[i] === 1 ? 1250 : 1180;
+  else if (e === FIRE || e === ICE || e === SNOW || e === STEAM || e === EMBER) temp[i] = TFIX[e];
   if (!e) {
     const n = rn(x, y);
     if (n >= 0) { const nt = type[n]; if (nt && CAT[nt] !== C_STATIC) aux[i] = nt; }
@@ -926,7 +1005,6 @@ function genUpd(x, y, i) {
   if (e === FISH || e === BEE) { if (lastCounts[e] > (e === BEE ? 40 : 60)) return; rate *= 0.06; }
   else if (CAT[e] === C_STATIC) rate *= 0.08;
   if (rnd() >= rate) return;
-  if (shade[i] === 1 && e === LAVA && rnd() < 0.12) launch(x + 0.5, y - 0.5, (rnd() - 0.5) * 2.4, -2.2 - rnd() * 2.6, LAVA, 0, ri(256));
   const up = CAT[e] === C_GAS || e === BEE;
   const s = rnd() < 0.5 ? -1 : 1, dy = up ? -1 : 1;
   for (let k = 0; k < 8; k++) {
@@ -936,12 +1014,38 @@ function genUpd(x, y, i) {
     const j = ny * W + nx, tj = type[j];
     if (tj === 0 || (e === FISH && tj === WATER)) { spawn(j, e); return; }
   }
-  if (shade[i] === 1 && e === LAVA && y > 0 && (type[i - W] === ROCK || type[i - W] === LAVA)) {
-    for (let j = i - W, n = 0; j >= 0 && n < 12; j -= W, n++) {
-      if (type[j] === ROCK) { spawn(j, LAVA); return; }
-      if (type[j] !== LAVA) return;
+  if (shade[i] === 1 && e === LAVA && y > 0) vent(i);
+}
+// A choked volcano vent: magma pressure lifts the lava column above it, melting a rock plug
+// and swallowing loose ash and cinder (walls and glass hold). At an open top it spills over
+// the lip and throws bombs. Once the column stands VENT_MAX tall the cone is high enough,
+// and pressure instead drives lava sideways through the young cone to its flank.
+const FLANK = new Uint8Array(NT); [0, BASALT, CINDER, ASH, SNOW, SOIL, SAND, STEAM, SMOKE, FIRE, MUD].forEach(t => FLANK[t] = 1);
+const VENT_MAX = 14;
+function vent(i) {
+  let j = i - W, n = 0;
+  while (j >= 0 && type[j] === LAVA && n < VENT_MAX) { j -= W; n++; }
+  if (n >= VENT_MAX || j < 0) {
+    // follow a channel out from the upper part of the column to its first weak spot
+    const k = i - W * (1 + ((n * 0.45 + rnd() * n * 0.55) | 0)), kx = k % W, d = rnd() < 0.5 ? -1 : 1;
+    for (let s = 1; s < 18; s++) {
+      const sx = kx + d * s;
+      if (sx < 0 || sx >= W) break;
+      const t = type[k + d * s];
+      if (t === LAVA) continue;
+      if (FLANK[t] || (t === ROCK && rnd() < 0.05)) spawn(k + d * s, LAVA);
+      break;
     }
+    return;
   }
+  const tj = type[j];
+  if (tj === WATER) { spawn(j, STEAM); return; }
+  if (CAT[tj] === C_STATIC && tj !== ROCK && tj !== BASALT && tj !== ICE) return;
+  spawn(j, LAVA);
+  if (tj !== 0 && CAT[tj] !== C_GAS) return;
+  const jx = j % W, jy = (j / W) | 0;
+  for (let d = -1; d <= 1; d += 2) if (jx + d >= 0 && jx + d < W && type[j + d] === 0 && rnd() < 0.4) spawn(j + d, LAVA);
+  if (rnd() < 0.1) launch(jx + 0.5, jy - 0.6, (rnd() - 0.5) * 2.4, -2 - rnd() * 2.4, LAVA, 0, ri(256));
 }
 function voidUpd(x, y, i) {
   if (y > 0) { const t = type[i - W]; if (t && CAT[t] !== C_STATIC) spawn(i - W, 0); }
@@ -950,9 +1054,99 @@ function voidUpd(x, y, i) {
   if (x + 1 < W) { const t = type[i + 1]; if (t && CAT[t] !== C_STATIC) spawn(i + 1, 0); }
 }
 
+/* ---------- heat flow and phase changes ---------- */
+// bank latent heat (deg of excess x units per degree) in life[]; true once 255 is reached
+function bank(i, deg, per) {
+  const v = deg * per;
+  let n = v | 0;
+  if (rnd() < v - n) n++;
+  const l = life[i] + n;
+  if (l >= 255) return true;
+  life[i] = l;
+  return false;
+}
+const CHILL = new Uint8Array(NT); [WATER, ICE, SNOW].forEach(t => CHILL[t] = 1);
+function chilled(i, x, y) {
+  return (x > 0 && CHILL[type[i - 1]]) || (x + 1 < W && CHILL[type[i + 1]]) || (y > 0 && CHILL[type[i - W]]) || (y + 1 < H && CHILL[type[i + W]]);
+}
+function thermal(i, t, x, y) {
+  const T = temp[i];
+  switch (t) {
+    case WATER:
+      if (T > 100) { if (bank(i, T - 100, 1.7)) spawn(i, STEAM, 104); else temp[i] = 100; }
+      else if (bank(i, -T, 3.2)) spawn(i, ICE, -0.5);
+      else temp[i] = 0;
+      return;
+    case ICE: if (bank(i, T, 3.2)) spawn(i, WATER, 0.5); else temp[i] = 0; return;
+    case SNOW: if (bank(i, T, 6.4)) spawn(i, WATER, 0.5); else temp[i] = 0; return;
+    case STEAM: if (rnd() < 0.1) spawn(i, WATER, T + 25); return;
+    case LAVA: {
+      // crystallising gives off latent heat, so lava creeps on at its freezing point a while
+      // before it sets: solid basalt where it rests (a crust on a lava lake included),
+      // black cinder where water shatters it or where it is still falling
+      if (!bank(i, 720 - T, 1.6)) { temp[i] = 720; return; }
+      const b = y + 1 < H ? type[i + W] : WALL;
+      const loose = b === 0 || b === WATER || CAT[b] === C_GAS;
+      spawn(i, loose || (chilled(i, x, y) && rnd() < 0.7) ? CINDER : BASALT, T);
+      return;
+    }
+    case ROCK: case BASALT: case CINDER: if (rnd() < 0.02) spawn(i, LAVA, T); return;
+    case SAND: if (rnd() < 0.02) spawn(i, GLASS, T); return;
+    case GLASS: if (rnd() < 0.05 && chilled(i, x, y)) spawn(i, SAND, T); return; // thermal shock
+    case MUD: type[i] = SOIL; if (y > 0 && type[i - W] === 0) spawn(i - W, STEAM, T + 20); return;
+    case EMBER: spawn(i, ASH, T); return;
+    case ACID: spawn(i, SMOKE, T); return;
+    case FISH: spawn(i, WATER, T); return;
+    case BEE: spawn(i, 0); return;
+  }
+  if (FLAM[t] && rnd() < 0.25) ignite(i);
+}
+// One sweep per tick: each cell trades heat with its right and lower neighbours, so every
+// pair is visited once and the heat that leaves one cell arrives in the other. Rows of
+// empty sky already at the air's temperature are skipped, with a full refresh every 8 ticks.
+let quiet = new Uint8Array(0);
+function heatPass() {
+  const T = temp, ty = type, aT = airT;
+  if (quiet.length !== H) quiet = new Uint8Array(H);
+  for (let y = 0; y < H; y++) {
+    const row = y * W, down = y + 1 < H;
+    if (quiet[y] && (!down || quiet[y + 1]) && ((tick + y) & 7) !== 0) {
+      let x = 0;
+      while (x < W && ty[row + x] === 0) x++;
+      if (x === W) continue;
+    }
+    let calm = 1;
+    for (let x = 0; x < W; x++) {
+      const i = row + x, a = ty[i];
+      let ti = T[i];
+      if (a === 0) { const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
+      else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
+      else if (a === LAVA) { const g = gref[i]; if (g > 500) ti += (g - ti) * GROUND_RELAX; }
+      const ca = COND[a];
+      if (ca !== 0) {
+        if (x + 1 < W) {
+          const j = i + 1, b = ty[j], k = ca * COND[b];
+          if (k !== 0) { const d = ti - T[j]; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; } }
+        }
+        if (down) {
+          const j = i + W, b = ty[j], tj = T[j];
+          // still air barely conducts, but warm air under cooler air rises and carries its heat up
+          const k = (a === 0 && b === 0 && tj > ti) ? CONVECT : ca * COND[b];
+          if (k !== 0) { const d = ti - tj; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; } }
+        }
+      }
+      T[i] = ti;
+      if (a !== 0 || ti - aT > 0.3 || aT - ti > 0.3) calm = 0;
+      if (ti > HI[a] || ti < LO[a]) thermal(i, a, x, y);
+    }
+    quiet[y] = calm;
+  }
+}
+
 function upd(t, x, y, i) {
   switch (t) {
-    case SAND: powder(x, y, i, 50, 0.9); return;
+    case SAND: sandUpd(x, y, i); return;
+    case CINDER: powder(x, y, i, 54, 0.5); return;
     case SOIL: powder(x, y, i, 52, 0.07); return;
     case MUD:
       if (y > 0 && type[i - W] === 0 && rnd() < 0.0006 * sun) { type[i] = SOIL; return; }
@@ -960,14 +1154,12 @@ function upd(t, x, y, i) {
     case ASH: powder(x, y, i, 12, 0.5); return;
     case POWDER: powder(x, y, i, 48, 0.8); return;
     case SNOW:
-      if (rnd() < 0.08) {
-        const n = rn(x, y);
-        if (n >= 0 && (HOT[type[n]] || (type[n] === WATER && rnd() < 0.02))) { spawn(i, WATER); return; }
-      }
+      // deep snow packs into ice under its own weight (how glaciers start)
+      if (y > 2 && y + 1 < H && rnd() < 0.0005 && type[i - W] === SNOW && type[i - 2 * W] === SNOW && type[i - 3 * W] === SNOW && CAT[type[i + W]] === C_STATIC) { spawn(i, ICE, temp[i]); return; }
       if (rnd() < 0.55) powder(x, y, i, 18, 0.45);
       return;
     case EMBER:
-      if (rnd() < 0.6 && --life[i] === 0) { spawn(i, ASH); return; }
+      if (rnd() < 0.6 && --life[i] === 0) { spawn(i, ASH, temp[i]); return; }
       if (rnd() < 0.15) {
         const n = rn(x, y);
         if (n >= 0) {
@@ -1035,6 +1227,7 @@ function step() {
       for (let x = W - 1; x >= 0; x--) { const i = row + x, t = type[i]; if (t) { counts[t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
     }
   }
+  heatPass();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
@@ -1057,7 +1250,38 @@ function mix(c, r, g, b, k) {
 const LIT = new Uint32Array(NT * 4), SPL = new Uint32Array(24), FLL = new Uint32Array(6), WL = new Uint32Array(12), FIREL = new Uint32Array(5);
 const SKY = new Uint32Array(1024 * 4), BGL = new Uint32Array(3 * 4);
 let litK = 1, litKB = 1, MORTAR = 0, WSURF = 0, CLOUDL = new Uint32Array(6), KELPLEAF = 0, LEAFTOP = 0, FISHTAIL = 0, BEEDARK = 0, WINGC = 0;
+const WETSAND = new Uint32Array(4), WETSANDC = ['#b8954c', '#aa8843', '#c4a25a', '#9a7a3a'].map(hex);
 const GLOW_FIRE = pk(255, 140, 40), GLOW_LAVA = pk(235, 80, 20), GLOW_EMBER = pk(220, 90, 20), GLOW_SUN = pk(120, 96, 40);
+// lava from crusting to fresh, and its glow
+const LAVAC = ['#5e1c10', '#8c2a14', '#c43c18', '#ff6a1f', '#ff8c2a', '#ffb43a'].map(h => { const c = hex(h); return pk(c[0], c[1], c[2]); });
+const LAVAG = [pk(90, 24, 8), pk(140, 40, 12), pk(200, 64, 16), GLOW_LAVA, pk(245, 100, 26), pk(255, 130, 40)];
+// incandescence for hot solids, 420 to 1300 degrees: dull red to orange to yellow
+const HEAT_N = 48, HEATR = new Uint8Array(HEAT_N), HEATG = new Uint8Array(HEAT_N), HEATB = new Uint8Array(HEAT_N), HEATK = new Float32Array(HEAT_N), HEATGL = new Uint32Array(HEAT_N);
+for (let k = 0; k < HEAT_N; k++) {
+  const f = k / (HEAT_N - 1);
+  HEATR[k] = 120 + 135 * Math.min(1, f * 1.6); HEATG[k] = 18 + 200 * f * f; HEATB[k] = 10 + 70 * Math.max(0, f - 0.7);
+  HEATK[k] = 0.14 + 0.6 * f;
+  HEATGL[k] = f < 0.2 ? 0 : pk(40 + 200 * f, 10 + 90 * f * f, 4 + 20 * f);
+}
+// heat view: blue cold, dark at room temperature, red through white for hot
+const HV_N = 256, HVM = new Uint32Array(HV_N), HVA = new Uint32Array(HV_N);
+{
+  const stops = [[0, 225, 240, 255], [0.1, 110, 190, 250], [0.22, 40, 100, 215], [0.33, 26, 32, 46], [0.4, 34, 40, 58], [0.52, 150, 44, 110], [0.64, 235, 80, 40], [0.8, 255, 180, 50], [1, 255, 252, 230]];
+  for (let k = 0; k < HV_N; k++) {
+    const v = k / (HV_N - 1);
+    let a = stops[0], b = stops[stops.length - 1];
+    for (let n = 0; n < stops.length - 1; n++) if (v >= stops[n][0] && v <= stops[n + 1][0]) { a = stops[n]; b = stops[n + 1]; break; }
+    const t = b[0] > a[0] ? (v - a[0]) / (b[0] - a[0]) : 0;
+    const r = a[1] + (b[1] - a[1]) * t, g = a[2] + (b[2] - a[2]) * t, bl = a[3] + (b[3] - a[3]) * t;
+    HVM[k] = pk(r, g, bl); HVA[k] = pk(r * 0.55, g * 0.55, bl * 0.55);
+  }
+}
+// map a temperature onto the heat-view ramp (fine steps near room temperature, coarse when hot)
+function hvIndex(T) {
+  const v = T < 20 ? (T + 40) / 60 * 0.33 : T < 120 ? 0.33 + (T - 20) / 100 * 0.19 : 0.52 + (T - 120) / 1180 * 0.48;
+  return v <= 0 ? 0 : v >= 1 ? HV_N - 1 : (v * (HV_N - 1)) | 0;
+}
+let heatView = false;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const SKY_K = [
   [-1.0, [7, 9, 28], [20, 24, 60]],
@@ -1090,6 +1314,7 @@ function computeLighting() {
   for (let d = 0; d < 3; d++) for (let q = 0; q < 4; q++) WL[d * 4 + q] = lit(WATERCOL[d][q], k, kb);
   for (let s = 0; s < 5; s++) FIREL[s] = pk(FIRECOL[s][0], FIRECOL[s][1], FIRECOL[s][2]);
   MORTAR = lit([58, 36, 34], k, kb);
+  for (let q = 0; q < 4; q++) WETSAND[q] = lit(WETSANDC[q], k, kb);
   WSURF = lit([140, 200, 255], k, kb);
   LEAFTOP = lit([112, 206, 88], k, kb);
   KELPLEAF = lit([110, 156, 52], k, kb);
@@ -1121,6 +1346,7 @@ function special(t, i, x, y) {
     case WATER: {
       if (vel[i] > 1) return WL[(shade[i] & 1) * 2];
       if (y > 0) { const u = type[i - W]; if (u === 0 || CAT[u] === C_GAS) return WSURF; }
+      if (temp[i] > 88 && rnd() < (temp[i] - 88) * 0.03) return WSURF; // bubbles in water near the boil
       const deep = (y > 3 && type[i - 3 * W] === WATER) ? ((y > 7 && type[i - 7 * W] === WATER) ? 2 : 1) : 0;
       return WL[deep * 4 + ((shade[i] + ((tick + x * 3) >> 5)) & 3)];
     }
@@ -1132,7 +1358,14 @@ function special(t, i, x, y) {
       if (rnd() < 0.3 && k < 4) k++;
       return FIREL[k];
     }
-    case LAVA: gl32[i] = GLOW_LAVA; return LIT[LAVA * 4 + (((x * 3 + y * 5 + (tick >> 2) + shade[i]) >> 3) & 3)];
+    case LAVA: {
+      const f = (temp[i] - 720) / 460, pat = ((x * 3 + y * 5 + (tick >> 2) + shade[i]) >> 3) & 1;
+      let k = (f <= 0 ? 0 : f >= 1 ? 4 : (f * 4.2) | 0) + pat;
+      if (k > 5) k = 5;
+      gl32[i] = LAVAG[k];
+      return LAVAC[k];
+    }
+    case SAND: return aux[i] ? WETSAND[shade[i] & 3] : LIT[SAND * 4 + (shade[i] & 3)];
     case EMBER: gl32[i] = GLOW_EMBER; return LIT[EMBER * 4 + ri(4)];
     case PLANT: {
       const sp = aux[i] & 7;
@@ -1174,7 +1407,22 @@ function special(t, i, x, y) {
 }
 const fishSeen = new Int32Array(4096), beeSeen = new Int32Array(4096);
 let fishN = 0, beeN = 0, glowOp = '';
+function renderHeat() {
+  const P = px32;
+  gl32.fill(0);
+  for (let i = 0; i < N; i++) {
+    const t = type[i], k = hvIndex(temp[i]);
+    P[i] = t ? ((shade[i] & 3) === 0 ? mix(HVM[k], 0, 0, 0, 0.12) : HVM[k]) : HVA[k];
+  }
+  for (let k = 0; k < nf; k++) {
+    const x = fx[k] | 0, y = fy[k] | 0;
+    if (x >= 0 && y >= 0 && x < W && y < H) P[y * W + x] = HVM[hvIndex(TFIX[ft[k]] === TFIX[ft[k]] ? TFIX[ft[k]] : ambT)];
+  }
+  ctx.putImageData(img, 0, 0);
+  gctx.putImageData(gimg, 0, 0);
+}
 function render() {
+  if (heatView) { renderHeat(); return; }
   computeLighting();
   const P = px32;
   gl32.fill(0);
@@ -1197,6 +1445,12 @@ function render() {
         continue;
       }
       P[i] = SPECIAL[t] ? special(t, i, x, y) : LIT[t * 4 + (shade[i] & 3)];
+      const T = temp[i];
+      if (T > 420 && !EMIS[t]) { // hot solids glow
+        const h = T >= 1300 ? HEAT_N - 1 : ((T - 420) * (HEAT_N / 880)) | 0;
+        P[i] = mix(P[i], HEATR[h], HEATG[h], HEATB[h], HEATK[h]);
+        gl32[i] = HEATGL[h];
+      }
     }
   }
   drawSunMoon();
@@ -1336,6 +1590,8 @@ function heights(R, base, amp, wl, oct) {
   for (let x = 0; x < W; x++) s[x] = Math.round(base + n[x] * amp);
   return s;
 }
+// deep heat: the ground in this ellipse is held near magma temperature (keeps magma molten)
+function hotZone(cx, cy, rx, ry, T) { ellipse(cx, cy, rx, ry, (x, y, i) => { gref[i] = T; }); }
 function addGen(x, y, e, rate, size, pulse) {
   for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
     const i = put(x + dx, y + dy, GEN);
@@ -1478,6 +1734,8 @@ function genVolcano(R) {
   const chY = (peak + (sea - peak) * 0.7) | 0, chRx = rad * 0.2, chRy = Math.max(4, H * 0.05);
   ellipse(cx, chY, chRx, chRy, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
   for (let y = surf[cx] + 2; y < chY; y++) for (let x = cx - 1; x <= cx + 1; x++) if (inb(x, y)) { spawn(y * W + x, LAVA); bg[y * W + x] = 2; }
+  hotZone(cx, chY, chRx + 3, chRy + 3, 1200);
+  for (let y = 0; y < chY; y++) for (let x = cx - 2; x <= cx + 2; x++) if (inb(x, y)) gref[y * W + x] = y > surf[cx] || Math.abs(x - cx) < 2 ? 1200 : gref[y * W + x];
   addGen(cx - 1, surf[cx], LAVA, 90, 2, 1);
   vegetate(R, 0, W, 0, { tree: 0.1, flower: 0.18, grass: 0.5, gap: 8 });
   for (let x = 2; x < W - 2; x++) if (surf[x] > sea + 6 && R() < 0.07 && type[(surf[x] - 1) * W + x] === WATER) sapling((surf[x] - 1) * W + x, SP_KELP, 1);
@@ -1504,7 +1762,7 @@ function genGlacier(R) {
     else { spawn(i, ROCK); bg[i] = d > 1 ? 2 : 0; }
   }
   fillWater(lx - lw, lx + lw, lev, surf);
-  for (let x = lx - lw; x <= lx + lw; x++) for (let y = lev; y < lev + 3; y++) if (inb(x, y) && type[y * W + x] === WATER) { spawn(y * W + x, ICE); life[y * W + x] = 2; }
+  for (let x = lx - lw; x <= lx + lw; x++) for (let y = lev; y < lev + 3; y++) if (inb(x, y) && type[y * W + x] === WATER) spawn(y * W + x, ICE);
   for (let x = 1; x < W - 1; x++) {
     if (surf[x] >= treeLine || inLake(x)) continue;
     const steep = Math.abs(surf[x + 1] - surf[x - 1]) > 3;
@@ -1512,7 +1770,9 @@ function genGlacier(R) {
     for (let y = surf[x] - depth; y < surf[x]; y++) if (inb(x, y) && type[y * W + x] === 0) spawn(y * W + x, SNOW);
   }
   const mx = lowestIn(surf.map(v => -v), (W * 0.1) | 0, (W * 0.9) | 0);
-  ellipse(mx, surf[mx] + H * 0.22, 7 + R() * 6, 3 + R() * 2, (x, y, i) => { if (y > surf[x] + 8) { spawn(i, LAVA); bg[i] = 2; } });
+  const mrx = 7 + R() * 6, mry = 3 + R() * 2;
+  ellipse(mx, surf[mx] + H * 0.22, mrx, mry, (x, y, i) => { if (y > surf[x] + 8) { spawn(i, LAVA); bg[i] = 2; } });
+  hotZone(mx, surf[mx] + H * 0.22, mrx + 2, mry + 2, 1150);
   for (let t = 0; t < 40; t++) {
     const gx = (W * (0.05 + R() * 0.9)) | 0;
     if (surf[gx] <= treeLine + 2 || Math.abs(gx - lx) < lw + 8) continue;
@@ -1544,6 +1804,7 @@ function genCavern(R) {
   }
   const wl = (H * 0.7) | 0, ll = (H * 0.9) | 0;
   for (let y = wl; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (type[i] === 0 && bg[i]) spawn(i, y >= ll ? LAVA : WATER); }
+  for (let y = ll - 2; y < H; y++) for (let x = 0; x < W; x++) gref[y * W + x] = y < ll + 2 ? 900 : 1180;
   const drips = [];
   scatter(R, 9, 4000, (x, y, i) => {
     if (y < surf[x] + 10 || y > H * 0.62 || type[i] !== 0 || type[i - W] !== ROCK) return false;
@@ -1608,7 +1869,9 @@ function genDunes(R) {
   let lx = (W * (0.1 + R() * 0.8)) | 0;
   if (Math.abs(lx - ox) < ow + 10) lx = (lx + (W >> 1)) % W;
   const ly = base[lx] + 6;
-  ellipse(lx, ly, 9 + R() * 4, 3 + R() * 1.5, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
+  const lrx = 9 + R() * 4, lry = 3 + R() * 1.5;
+  ellipse(lx, ly, lrx, lry, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
+  hotZone(lx, ly, lrx + 2, lry + 2, 1150);
   for (let y = base[lx] - 1; y < ly; y++) for (let x = lx - 1; x <= lx + 1; x++) if (inb(x, y) && type[y * W + x] === ROCK) spawn(y * W + x, 0);
   let hx = (W * (0.1 + R() * 0.8)) | 0;
   for (let tries = 0; tries < 20 && (Math.abs(hx - ox) < ow + 14 || Math.abs(hx - lx) < 16); tries++) hx = (W * (0.1 + R() * 0.8)) | 0;
@@ -1875,7 +2138,16 @@ function newWorld(id, seed) {
   windBase = (R() - 0.5) * 0.6; windPh = R() * 6.28;
   dayT = 0.29 + R() * 0.07;
   cloudLine = Math.max(4, (H * 0.07) | 0);
+  ambT = 20; groundT = 14;
   scn.gen(R);
+  if (world.cold) { ambT = -9; groundT = 1; }
+  weather();
+  // starting temperatures: buried ground sits at the ground's warmth, everything else at its own
+  for (let i = 0; i < N; i++) {
+    const t = type[i], g = gref[i];
+    if (g !== g) gref[i] = groundT;
+    temp[i] = (g === g && (t === ROCK || t === LAVA)) ? g : (t && t !== WATER && bg[i] && TFIX[t] !== TFIX[t]) ? groundT : t0(t);
+  }
   for (let i = 0; i < N; i++) if (type[i] === 0 && !bg[i] && (i / W) < H * 0.72 && R() < 0.0045) stars[i] = 1 + ((R() * 3) | 0);
   const wav = noise1(R, W, 36, 2), wob = noise2(R, W, H, 7);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -1924,7 +2196,7 @@ const TOOLS = [
   ['bomb', 'BOMB', 'X', 'Click to blast a crater. Size sets the radius.'],
 ];
 const GROUPS = [
-  ['EARTH', [SAND, SOIL, ROCK, SNOW, ASH]],
+  ['EARTH', [SAND, SOIL, ROCK, SNOW, ASH, BASALT]],
   ['FLUIDS', [WATER, OIL, ACID, LAVA, ICE]],
   ['FIRE & AIR', [FIRE, EMBER, STEAM, SMOKE, CLOUD, POWDER]],
   ['LIFE', [SEED, PLANT, MOSS, FISH, BEE]],
@@ -2148,6 +2420,9 @@ btnSpeed.addEventListener('click', () => { speedIdx = (speedIdx + 1) % SPEEDS.le
 btnCycle.addEventListener('click', () => { cycleOn = !cycleOn; syncTop(); });
 btnSound.addEventListener('click', () => { Sfx.on = !Sfx.on; try { localStorage.setItem('moteworld.sound', Sfx.on ? '1' : '0'); } catch (e) { /* storage off */ } if (Sfx.on) { Sfx.init(); Sfx.blip(700); } syncTop(); });
 $('#btnCrt').addEventListener('click', e => { const on = screenEl.classList.toggle('crt'); e.currentTarget.classList.toggle('on', on); });
+const btnHeat = $('#btnHeat');
+function setHeatView(v) { heatView = v; btnHeat.classList.toggle('on', v); btnHeat.setAttribute('aria-pressed', String(v)); dirty = true; }
+btnHeat.addEventListener('click', () => setHeatView(!heatView));
 $('#btnClear').addEventListener('click', () => { newWorld('blank', 0); scnSel.value = 'blank'; running = true; syncTop(); });
 $('#btnNew').addEventListener('click', rollWorld);
 $('#logoLink').addEventListener('click', e => { e.preventDefault(); scnSel.value = 'random'; rollWorld(); });
@@ -2170,6 +2445,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'h' || k === '?') openHelp(true);
   else if (k === 'm') btnSound.click();
   else if (k === 'd') { cycleOn = !cycleOn; syncTop(); }
+  else if (k === 'v') setHeatView(!heatView);
   else if (k === '[') { size = Math.max(1, size - 1); syncUI(); }
   else if (k === ']') { size = Math.min(24, size + 1); syncUI(); }
   else if (toolKey[k]) { tool = toolKey[k]; syncUI(); }
@@ -2195,14 +2471,20 @@ function hoverText() {
   if (!pt.inside) return '';
   const x = Math.floor(pt.x), y = Math.floor(pt.y);
   if (!inb(x, y)) return '';
-  const i = y * W + x, t = type[i];
+  const i = y * W + x;
+  return hoverName(i) + ' · ' + Math.round(temp[i]) + '°';
+}
+function hoverName(i) {
+  const t = type[i];
   if (!t) return bg[i] ? (bg[i] === 1 ? 'EARTH (BACKDROP)' : 'STONE (BACKDROP)') : 'SKY';
   if (t === PLANT) return SP_NAME[aux[i] & 7] + (life[i] > 0 ? ' · GROWING' : '');
   if (t === GEN) return 'GEN → ' + (aux[i] ? LABEL[aux[i]] : 'EMPTY (TOUCH IT WITH SOMETHING)');
   if (t === CLOUD) return 'CLOUD · ' + life[i] + ' DROPS';
   if (t === FLOWER) return 'FLOWER · ' + life[i] + ' SEEDS';
   if (t === FIRE) return (aux[i] & ANCH) ? 'FIRE · BURNING FUEL' : 'FIRE';
-  if (t === ICE) return 'ICE';
+  if (t === SAND && aux[i]) return 'WET SAND';
+  if (t === WATER && temp[i] >= 100) return 'WATER · BOILING';
+  if ((t === ICE || t === SNOW) && life[i] > 0 && temp[i] >= 0) return LABEL[t] + ' · MELTING';
   return LABEL[t];
 }
 let fpsN = 0, fpsT = 0, fps = 0, hudT = 0;
@@ -2290,7 +2572,10 @@ window.__mote = {
   get world() { return world; }, get prewarm() { return prewarm; },
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
   set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; syncUI(); syncTop(); dirty = true; },
-  arrays: () => ({ type, life, aux, bg }), EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
+  arrays: () => ({ type, life, aux, bg, temp }), EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
+  get ambT() { return ambT; }, get airT() { return airT; }, heat: v => setHeatView(v),
+  put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
+  heatPass,
 };
 })();
 </script>
