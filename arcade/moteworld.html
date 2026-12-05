@@ -1175,6 +1175,18 @@ function updateLight() {
   }
 }
 function dark(x, y) { return lightMap[y * W + x] === 0; }
+// A hole in the ground shows sky once it can see the sky straight up: every cell above the first
+// opaque one in its column loses its underground backdrop, and never gets it back. So a roof
+// built over open sky leaves sky under it, ground dug out while still covered keeps its backdrop,
+// and breaking through a cave roof turns the column below the hole to sky. A column whose top
+// edge is underground can't see up, so it is left as it is.
+function openSky() {
+  const topY = (woy + 0.5) * scaleOf(level);
+  for (let x = 0; x < W; x++) {
+    if (woy > 0 && topY > surfY[x] + 2) continue;
+    for (let i = x; i < N && !OPAQUE[type[i]]; i += W) if (bg[i]) bg[i] = 0;
+  }
+}
 
 /* ---------- heat flow and phase changes ---------- */
 // bank latent heat (deg of excess x units per degree) in life[]; true once 255 is reached
@@ -1404,6 +1416,7 @@ function step() {
   heatPass();
   releaseBank();
   if (tick % 20 === 0) updateLight();
+  openSky();
   if (tick % 30 === 15) plantSupport();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
@@ -2276,6 +2289,7 @@ function reconcile(c) {
       const j = (v * 5 + b) * S + u * 5 + a;
       if (!hard && CAT[c.type[j]] === C_STATIC) continue;
       c.type[j] = pt; c.aux[j] = p.aux[pj]; c.life[j] = p.life[pj]; c.temp[j] = p.temp[pj]; c.edit[j] = 0;
+      if (!p.bg[pj]) c.bg[j] = 0;
       c.shade[j] = pt === GEN ? p.shade[pj] : h3(c.cx * S + u * 5 + a, c.cy * S + v * 5 + b, 6) & 255;
     }
     c.sig[k] = now;
@@ -2290,10 +2304,11 @@ function pushUp(c) {
   let changed = false;
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
     CNT.fill(0);
-    let best = 0, bestN = 0, tsum = 0, dev = 0;
+    let best = 0, bestN = 0, tsum = 0, dev = 0, sky = 0;
     for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
       const j = (v * 5 + b) * S + u * 5 + a, t = c.type[j];
       tsum += c.temp[j];
+      if (!c.bg[j]) sky++;
       if (t === GEN || t === VOID) dev = t;
       const n = ++CNT[t];
       if (t && n > bestN) { bestN = n; best = t; }
@@ -2307,6 +2322,8 @@ function pushUp(c) {
       p.aux[pj] = rep >= 0 ? c.aux[rep] : 0; p.life[pj] = rep >= 0 ? c.life[rep] : 0; p.shade[pj] = rep >= 0 ? c.shade[rep] : 0;
       changed = true;
     }
+    // a coarse cell that is open (not ground) takes sky when most of the block under it has it
+    if (sky >= 13 && p.bg[pj] && !OPAQUE[p.type[pj]]) { p.bg[pj] = 0; changed = true; }
     c.sig[v * CB + u] = p.type[pj] | (p.edit[pj] << 8);
   }
   if (changed) { p.stored = true; p.dirty = true; p.enc = null; }
@@ -2335,7 +2352,7 @@ function rowEnv(y) { const Y = (woy + y + 0.5) * scaleOf(level); rowLapse[y] = L
 function airAt(i) { const y = (i / W) | 0; return colAmb[i - y * W] - rowLapse[y] + dayVar; }
 function blockSum(bx, by) {
   let h = 2166136261 | 0;
-  for (let v = 0; v < S; v++) { const r = (by * S + v) * W + bx * S; for (let u = 0; u < S; u++) h = Math.imul(h ^ (type[r + u] | (edit[r + u] << 6)), 16777619); }
+  for (let v = 0; v < S; v++) { const r = (by * S + v) * W + bx * S; for (let u = 0; u < S; u++) h = Math.imul(h ^ (type[r + u] | (edit[r + u] << 6) | (bg[r + u] << 14)), 16777619); }
   return h;
 }
 function loadSlot(bx, by) {
@@ -2366,6 +2383,7 @@ function saveSlot(bx, by) {
     const wrow = (y0 + v) * W + x0, cr = v * S;
     c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
     c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
+    c.bg.set(bg.subarray(wrow, wrow + S), cr);
   }
   if (blockSum(bx, by) !== c.base) { c.stored = true; c.dirty = true; }
   c.win = false;
@@ -2396,6 +2414,7 @@ function buildWindow() {
   nf = 0; boomQ.length = 0; counts.fill(0); lastCounts.fill(0); cloudBank = 0;
   offX = camX - wox; offY = camY - woy;
   updateLight();
+  openSky();
   dropLoose();
   dirty = true; uiDirty = true;
 }
@@ -2434,6 +2453,7 @@ function shiftWindow(dx, dy) {
   pt.x -= sx; pt.y -= sy; pt.lx -= sx; pt.ly -= sy; pt.sx -= sx; pt.sy -= sy;
   quiet.fill(0);
   updateLight();
+  openSky();
   dropLoose();
 }
 // The window is not a wall. A mote leaving it (falling out of the bottom, flowing or sliding
@@ -2499,12 +2519,13 @@ function encodeChunk(c) {
     if (d > 8 || d < -8) hot.push(j, Math.round(c.temp[j]));
     if (t === GEN) gens.push(j, c.shade[j]);
   }
-  return [c.L, c.cx, c.cy, c.dirty ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), bytes(new Uint8Array(c.sig.buffer)), hot.join(','), gens.join(',')];
+  return [c.L, c.cx, c.cy, c.dirty ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), bytes(new Uint8Array(c.sig.buffer)), hot.join(','), gens.join(','), rle(c.bg)];
 }
 function decodeChunk(r) {
-  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens] = r;
+  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b] = r;
   const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
   unrle(t, c.type); unrle(l, c.life); unrle(a, c.aux); unrle(e, c.edit); unbytes(g, new Uint8Array(c.sig.buffer));
+  if (b) unrle(b, c.bg); // saves from before backdrops were kept regenerate theirs (open holes clear again on sight)
   for (let j = 0; j < n; j++) {
     const tt = c.type[j], v = (j / S) | 0, u = j - v * S;
     if (LIQ[tt]) c.aux[j] = j & 1;
@@ -2526,6 +2547,7 @@ function syncWindow() {
       const wrow = (y0 + v) * W + x0, cr = v * S;
       c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
       c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
+      c.bg.set(bg.subarray(wrow, wrow + S), cr);
     }
     const sum = blockSum(bx, by);
     if (sum !== c.base) { c.stored = true; c.dirty = true; c.base = sum; }
@@ -3194,7 +3216,7 @@ window.__mote = {
   arrays: () => ({ type, life, aux, bg, temp, edit }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
-  heatPass, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
+  heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
 };
 })();
 </script>

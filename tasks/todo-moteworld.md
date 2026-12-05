@@ -235,3 +235,26 @@ a black patch with the dune's old outline on top and the slumped sand's V below.
 dunes.mjs: two craters blasted into dune crests at landscape scale, shot at dusk and noon. On
 HEAD they are near-black hills; now they are the dune in shadow (dusk) or a darker sand wall
 (noon). persist 5/5 (dunes), short soak of dunes/isles/meadow clean.
+
+## Holes that can see the sky are sky (2026-12-05)
+Jason's rule (confirmed before building): a hole shows sky or the underground backdrop depending on
+whether it can see the sky straight up. Open holes turn to sky; ground dug out under cover keeps
+its backdrop; sky stays sky when roofed over; opening a roof turns the column below the opening
+to sky, natural caves included.
+
+- [x] openSky() each tick: in every column, cells above the first opaque one (the light map's
+      OPAQUE set: water, glass, ice, plants and lava don't cover) lose their backdrop for good.
+      Columns whose top edge is underground are skipped (they can't see up).
+- [x] Backdrops are now chunk state: written back from the window, part of the change checksum,
+      saved (12th field, RLE); older saves without it regenerate backdrops and open holes clear again.
+- [x] Across scales: a coarse open cell takes sky when most of the 5x5 block under it has it;
+      a block refined from a coarse cell with sky gets sky.
+
+### Review
+skytest.mjs 8/8: open hole -> sky; covered tunnel keeps backdrop; roof over sky leaves sky; shaft
+into the tunnel opens only the columns under it; all of it after a reload and a zoom out and back;
+an older save loads; a hole roofed at landscape scale is sky under the roof up close. dunes.mjs:
+bombed crests are bites out of the dunes with sky behind (dusk and noon). Stock worlds: the rule
+opens almost nothing unprompted (Ember Isle's lava-filled throat, 0-15 cells elsewhere). Stored
+chunks after panning match HEAD; saves 5-60% larger (backdrop field). openSky ~0.045 ms/tick.
+physics, newfeat 14/14, savetest 9/9, persist 5/5, zoomui 12/12, interact 21/21, soak all clean.
