@@ -193,3 +193,30 @@ flanks (one set a tree alight), crater bowl visible between eruptions, basalt ~1
 after 10 minutes (was ~1,900 after 5.5). Conduit holds 460 lava cells (drained to 0 before the
 cave fix). Lava physics experiments, persist 5/5 (meadow, volcano), newfeat 14/14, soak all
 biomes bounded, worst tick 1.5 ms.
+
+## Snow that piles up and never melts (2026-12-05)
+Report (Frostbound, sky -3, afternoon sun): drifts 20-30 cells deep round the trees, not melting.
+Causes: one snowflake made one cell of snow forever (no settling; packing into ice was 1:1 by
+volume); snow felt warm air only through still-air conduction (0.0024 per face), so a drift in
++1 air at noon did not melt at all; no sunshine on snow; flakes fell through any air as snow;
+melting gave a full cell of water per cell of snow. Frostbound's cloud band empties into the
+window, so a cloudy slope gained snow steadily (6 -> 20 cells deep over 6 game days).
+
+- [x] Snow open to the air takes the air's temperature fast (SNOW_AIR 0.02), plus up to
+      SOLAR=3 degrees of sun when the air above it is lit; melt latent heat unchanged.
+- [x] Fresh snow is a third water: a melting cell gives water 1 time in 3 (packed: 2 in 3, dense: always).
+- [x] Settling: a buried cell takes in the snow above it (SETTLE 0.00006 per layer above, up
+      to 4), to three times fresh density (aux 2); dense snow under 4+ layers slowly turns to ice.
+- [x] Falling flakes in air above 1.5 degrees melt into raindrops.
+- [x] Generated snow cover is old, dense snow (aux 2), so Frostbound's blanket keeps its depth.
+- World generation's snow line left as it was (surfT < 0): moving it would make saved chunks
+  re-refine against changed parent cells. Snow between about -5 and 0 now melts on sunny afternoons.
+
+### Review
+snow.mjs (6 game days on a cloudy Frostbound slope, user's world 8fbee4): max drift 20 -> 15
+at the peak of the snowfall, settling back to 8; ice 838 -> 274. snowdrift.mjs (16-cell drift on a
+shelf, no snowfall, one day from dawn): mild site (+1.2 noon) 198 cells -> 54 (HEAD: none melted,
+58 became ice); cold site (-16.5) depth 16 -> 5 by settling (HEAD 13, 63 ice). Physics: snow
+block in warm air melts in ~450 ticks (was 2,400-4,400); 30 flakes dropped through 7-16 air land
+as 28 water (HEAD: 30 snow). Glacier soak keeps its cover (snow 1,140, ice 263 vs 955/450 on HEAD).
+persist 5/5 (glacier), savetest 9/9, newfeat 14/14, interact 21/21, soak all biomes bounded.

@@ -303,7 +303,7 @@ const DEF = [
   ['ACID', C_LIQUID, 31, 0, 0, 0, 0, ['#86f04c', '#6ad83d', '#a4ff72', '#58c430'], 'Dissolves almost anything but wall and glass, warming as it eats. Water dilutes it; heat boils it off.'],
   ['LAVA', C_LIQUID, 60, 0, 0, 1, 1, ['#ff6a1f', '#ff8c2a', '#e84a1a', '#ffb43a'], 'Runny when fresh, sluggish as it cools. Boils water, melts snow, and sets into basalt, or black cinder where water quenches it.'],
   ['ICE', C_STATIC, 255, 0, 0, 0, 0, ['#c4ecff', '#aee0fa', '#dcf6ff', '#9ad3f0'], 'Floats on water. Melts in warm air; in the cold, water freezes onto it.'],
-  ['SNOW', C_POWDER, 18, 0, 0, 0, 0, ['#f4f8ff', '#e4ecf7', '#ffffff', '#d5dfee'], 'Drifts down and slides. Melts above freezing and packs into ice under its own weight.'],
+  ['SNOW', C_POWDER, 18, 0, 0, 0, 0, ['#f4f8ff', '#e4ecf7', '#ffffff', '#d5dfee'], 'Drifts down and settles. Mostly air, so it melts into a little water in mild air or strong sun. Deep snow packs into ice.'],
   ['STEAM', C_GAS, -1, 0, 0, 1, 0, ['#d8e6f2', '#cad9e8', '#e4eef8', '#bfd0e2'], 'Rises into clouds. Bubbles up through hot water and condenses on anything cold.'],
   ['SMOKE', C_GAS, -1, 0, 0, 0, 0, ['#55555e', '#4a4a53', '#616169', '#414148'], 'Drifts up and fades.'],
   ['CLOUD', C_GAS, -1, 0, 0, 0, 0, ['#f3f6fb', '#e5eaf3', '#ffffff', '#d6dde9'], 'Holds water, drifts with the wind and rains it back down.'],
@@ -389,6 +389,9 @@ const NONE = -1e9;
   [BASALT, 0.12, 0.5, NaN, NONE, 1000], [CINDER, 0.12, 0.6, NaN, NONE, 1000], [LITTER, 0.06, 1, NaN, NONE, 210],
 ].forEach(([t, c, k, t0, lo, hi]) => { COND[t] = c; ICAP[t] = k; if (t0 !== undefined) TFIX[t] = t0; if (lo !== undefined) LO[t] = lo; if (hi !== undefined) HI[t] = hi; });
 const AIR_RELAX = 0.02, GROUND_RELAX = 0.0004, CONVECT = 0.12;
+// snow lying in the open trades heat with the air fast (it is mostly air itself) and the sun on
+// it adds up to SOLAR degrees; buried snow settles at SETTLE per layer of snow above it
+const SNOW_AIR = 0.02, SOLAR = 3, SETTLE = 0.00006;
 // rock (and lava inside a hot zone) drifts toward the ground's warmth at its spot: gref[]
 const GEO = new Uint8Array(NT); [ROCK, BASALT, CINDER].forEach(t => GEO[t] = 1);
 let dayVar = 0; // the day's swing on top of each place's own climate (see airAt)
@@ -1197,7 +1200,9 @@ function thermal(i, t, x, y) {
       else temp[i] = 0;
       return;
     case ICE: if (bank(i, T, 3.2)) spawn(i, WATER, 0.5); else temp[i] = 0; return;
-    case SNOW: if (bank(i, T, 6.4)) spawn(i, WATER, 0.5); else temp[i] = 0; return;
+    // fresh snow is two parts air to one of water, so it melts into a third as much water;
+    // packed snow (aux 1 or 2) into more
+    case SNOW: if (bank(i, T, 6.4)) spawn(i, rnd() * 3 < 1 + aux[i] ? WATER : 0, 0.5); else temp[i] = 0; return;
     case STEAM: if (rnd() < 0.1) spawn(i, WATER, T + 25); return;
     case LAVA: {
       // crystallising gives off latent heat, so lava creeps on at its freezing point a while
@@ -1241,6 +1246,10 @@ function heatPass() {
       if (a === 0) { const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
       else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
       else if (a === LAVA) { const g = gref[i]; if (g > 500) ti += (g - ti) * GROUND_RELAX; }
+      else if (a === SNOW) {
+        const up = y > 0 && ty[i - W] === 0;
+        if (up || (x > 0 && ty[i - 1] === 0) || (x + 1 < W && ty[i + 1] === 0)) ti += (aT + (up && lightMap[i - W] ? SOLAR * sun : 0) - ti) * SNOW_AIR;
+      }
       const ca = COND[a];
       if (ca !== 0) {
         if (x + 1 < W) {
@@ -1272,11 +1281,26 @@ function upd(t, x, y, i) {
       powder(x, y, i, 55, 0.03); return;
     case ASH: powder(x, y, i, 12, 0.5); return;
     case POWDER: powder(x, y, i, 48, 0.8); return;
-    case SNOW:
-      // deep snow packs into ice under its own weight (how glaciers start)
-      if (y > 2 && y + 1 < H && rnd() < 0.0005 && type[i - W] === SNOW && type[i - 2 * W] === SNOW && type[i - 3 * W] === SNOW && CAT[type[i + W]] === C_STATIC) { spawn(i, ICE, temp[i]); return; }
+    case SNOW: {
+      const b = y + 1 < H ? type[i + W] : WALL;
+      if (b === 0) {
+        // a flake falling through air above freezing melts into a raindrop
+        const a = airAt(i);
+        if (a > 1.5 && rnd() < Math.min(0.3, (a - 1.5) * 0.05)) { spawn(i, WATER, a); return; }
+      } else if (y > 0 && type[i - W] === SNOW && CAT[b] !== C_LIQUID && CAT[b] !== C_GAS) {
+        // lying snow settles: a buried layer takes in the snow above it, so the pack sinks,
+        // until it is three times as dense as fresh snow (aux 2); dense snow under a deep pack
+        // turns to ice, which is how glaciers start
+        let k = 1;
+        for (let j = i - 2 * W; j >= 0 && k < 4 && type[j] === SNOW; j -= W) k++;
+        if (rnd() < SETTLE * k) {
+          if (aux[i] < 2) { aux[i] = Math.min(2, aux[i] + 1 + aux[i - W]); spawn(i - W, 0); }
+          else if (k === 4 && rnd() < 0.1) { spawn(i, ICE, temp[i]); return; }
+        }
+      }
       if (rnd() < 0.55) powder(x, y, i, 18, 0.45);
       return;
+    }
     case EMBER:
       if (rnd() < 0.6 && --life[i] === 0) { spawn(i, ASH, temp[i]); return; }
       if (rnd() < 0.15) {
@@ -2053,7 +2077,8 @@ function cellAt(X, Y, s, C) {
     }
     if (!C.under) {
       if (cover(X, Y, s, C, h, C.topT)) return;
-      if (C.snowD && Y >= h - C.snowD && !(R.geyser && Math.abs(X - R.geyser.x) < 3)) { OT = SNOW; return; }
+      // the snow that lies there already is old snow, packed as dense as it gets (aux 2)
+      if (C.snowD && Y >= h - C.snowD && !(R.geyser && Math.abs(X - R.geyser.x) < 3)) { OT = SNOW; OA = 2; return; }
       if (structure(X, Y, s, R)) return;
     }
     // a scattering of clouds along the cloud base, about as wet as the old one-screen worlds' skies
