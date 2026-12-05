@@ -167,3 +167,29 @@ block it (wood still does); water reaching the window edge keeps flowing out ins
   persist 5/5, phones and night clean.
 - Bug found by looking: cave mushrooms reappeared 5x-scaled at close-up because child
   signatures skipped the mushroom pass; signatures now come from the coarse chunk as generated.
+
+## Ember Isle's volcano (2026-12-05)
+Report: the volcano pulsed and built a flat lava plate on top of its cone.
+Causes (all in the vent code): a fixed 380-on/820-off timer; a generator block blinking every
+16 ticks at the crater floor; a lava column allowed one cell above the rim, after which a
+"flank breakout" melted sideways from the top of the column and widened a perched lake whose
+cooling edges built a basalt pedestal; flows set within a few cells, coating the upper cone.
+Found on the way: caves were carved through the volcano's throat, so the conduit drained into a
+cave below the window (the old vent hid it by refilling every tick).
+
+- [x] Eruptions on no timetable: each 600-tick spell erupts with chance 0.22 at a random
+      strength (0.4-1.4); quiet spells drain the crater lake back down the throat.
+- [x] Lava column capped at the crater rim; a full crater pours over its lowest lip (stopping at
+      lava already pouring over) or melts a breach through cooled rim; bombs scale with strength.
+- [x] Crater bowl kept hot (crust remelts and drains, the crater stays a crater); no caves in
+      the hot rock round the chamber and throat; an erupting vent refills gaps beneath it.
+- [x] Runnier fresh lava (conductivity 0.07, moves 0.1-0.85 per tick by temperature, disp up to
+      3), smaller vent (rate 40); the vent is drawn as steady lava; hover says ERUPTING/QUIET.
+
+### Review
+volc.mjs 16 frames over 36k ticks at night: summit never above the rim (12-13 over the vent,
+was a plate 14 over it, 30-36 wide), four eruptions at irregular times with flows down the
+flanks (one set a tree alight), crater bowl visible between eruptions, basalt ~1,300 cells
+after 10 minutes (was ~1,900 after 5.5). Conduit holds 460 lava cells (drained to 0 before the
+cave fix). Lava physics experiments, persist 5/5 (meadow, volcano), newfeat 14/14, soak all
+biomes bounded, worst tick 1.5 ms.

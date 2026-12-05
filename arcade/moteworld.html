@@ -381,7 +381,7 @@ const NONE = -1e9;
 [
   [EMPTY, 0.02, 1], [WALL, 0.08, 0.5], [ROCK, 0.1, 0.5, NaN, NONE, 1350], [SAND, 0.12, 0.7, NaN, NONE, 900],
   [SOIL, 0.1, 0.6], [MUD, 0.18, 0.4, NaN, NONE, 95], [WATER, 0.3, 0.3, NaN, 0, 100], [OIL, 0.12, 0.6, NaN, NONE, 240],
-  [ACID, 0.25, 0.35, NaN, NONE, 120], [LAVA, 0.1, 0.6, 1180, 720], [ICE, 0.22, 0.6, -20, NONE, 0], [SNOW, 0.12, 0.8, -7, NONE, 0],
+  [ACID, 0.25, 0.35, NaN, NONE, 120], [LAVA, 0.07, 0.6, 1180, 720], [ICE, 0.22, 0.6, -20, NONE, 0], [SNOW, 0.12, 0.8, -7, NONE, 0],
   [STEAM, 0.06, 1, 115, 60], [SMOKE, 0.05, 1, 140], [CLOUD, 0.04, 1], [FIRE, 0.3, 1, 800], [EMBER, 0.25, 0.8, 650, 200],
   [WOOD, 0.03, 0.6, NaN, NONE, 300], [PLANT, 0.1, 0.5, NaN, NONE, 220], [LEAF, 0.1, 0.8, NaN, NONE, 190], [FLOWER, 0.1, 0.8, NaN, NONE, 190],
   [SEED, 0.1, 0.8, NaN, NONE, 200], [MOSS, 0.12, 0.6, NaN, NONE, 160], [ASH, 0.06, 1], [GLASS, 0.15, 0.6, NaN, NONE, 350],
@@ -1003,7 +1003,7 @@ function lavaUpd(x, y, i) {
   const T = temp[i], f = T >= 1180 ? 1 : T <= 720 ? 0 : (T - 720) / 460;
   if (T > 800 && rnd() < 0.25) { const n = rn(x, y); if (n >= 0 && FLAM[type[n]] && rnd() < 0.6) ignite(n); }
   if (y > 0 && T > 950 && rnd() < 0.003 && type[i - W] === 0) { spawn(i - W, FIRE); life[i - W] = 3 + ri(5); }
-  if (rnd() < 0.08 + 0.5 * f) liquid(x, y, i, 60, f > 0.6 ? 2 : 1);
+  if (rnd() < 0.1 + 0.75 * f) liquid(x, y, i, 60, f > 0.7 ? 3 : f > 0.35 ? 2 : 1);
 }
 function steamUpd(x, y, i) {
   if (--life[i] === 0) { spawn(i, rnd() < 0.5 ? WATER : 0); return; }
@@ -1052,7 +1052,7 @@ function genUpd(x, y, i) {
     if (n >= 0) { const nt = type[n]; if (nt && CAT[nt] !== C_STATIC) aux[i] = nt; }
     return;
   }
-  if (shade[i] === 1 && (tick % 1200) >= 380) return;
+  if (shade[i] === 1 && e === LAVA) { volcano(i); return; }
   let rate = life[i] ? life[i] / 256 : 0.2;
   if (e === FISH || e === BEE) { if (lastCounts[e] > (e === BEE ? 40 : 60)) return; rate *= 0.06; }
   else if (CAT[e] === C_STATIC) rate *= 0.08;
@@ -1066,38 +1066,46 @@ function genUpd(x, y, i) {
     const j = ny * W + nx, tj = type[j];
     if (tj === 0 || (e === FISH && tj === WATER)) { spawn(j, e); return; }
   }
-  if (shade[i] === 1 && e === LAVA && y > 0) vent(i);
 }
-// A choked volcano vent: magma pressure lifts the lava column above it, melting a rock plug
-// and swallowing loose ash and cinder (walls and glass hold). At an open top it spills over
-// the lip and throws bombs. Once the column stands VENT_MAX tall the cone is high enough,
-// and pressure instead drives lava sideways through the young cone to its flank.
+// A volcano's vent (a lava generator flagged by shade 1) keeps no timetable: each 600-tick
+// spell is quiet or erupting, and how hard it erupts varies. Erupting, magma pressure lifts
+// the lava column, melting any plug, until the crater fills to its rim; then the lake pours
+// over its lowest lip, or melts a breach through rim that cooled lava has built up, and the
+// fountain throws bombs. Quiet, the lake drains back down the throat and crusts over.
 const FLANK = new Uint8Array(NT); [0, BASALT, CINDER, ASH, SNOW, SOIL, SAND, STEAM, SMOKE, FIRE, MUD].forEach(t => FLANK[t] = 1);
-const VENT_MAX = 14;
-function vent(i) {
+function eruption() { const slot = Math.floor(tick / 600); return hf(slot, 991, 3) < 0.22 ? 0.4 + hf(slot, 992, 3) : 0; }
+function volcano(i) {
+  const sc = scaleOf(level), cap = Math.max(2, Math.round(13 / sc)); // the crater is 13 ground cells deep
   let j = i - W, n = 0;
-  while (j >= 0 && type[j] === LAVA && n < VENT_MAX) { j -= W; n++; }
-  if (n >= VENT_MAX || j < 0) {
-    // follow a channel out from the upper part of the column to its first weak spot
-    const k = i - W * (1 + ((n * 0.45 + rnd() * n * 0.55) | 0)), kx = k % W, d = rnd() < 0.5 ? -1 : 1;
-    for (let s = 1; s < 18; s++) {
-      const sx = kx + d * s;
-      if (sx < 0 || sx >= W) break;
-      const t = type[k + d * s];
-      if (t === LAVA) continue;
-      if (FLANK[t] || (t === ROCK && rnd() < 0.05)) spawn(k + d * s, LAVA);
-      break;
-    }
+  while (j >= 0 && type[j] === LAVA && n < cap) { j -= W; n++; }
+  const power = eruption();
+  if (!power) {
+    if (n > 2 && j >= 0 && (type[j] === 0 || CAT[type[j]] === C_GAS) && rnd() < 0.05) spawn(j + W, 0);
     return;
   }
+  if (rnd() >= (life[i] / 256) * power) return;
+  // magma rises from below too: a gap opened in the throat under the vent fills again
+  if (i + W < N && (type[i + W] === 0 || CAT[type[i + W]] === C_GAS)) { spawn(i + W, LAVA); return; }
+  if (n >= cap) { spill(j + W, Math.min(200, Math.round(40 / sc))); return; }
+  if (j < 0) return;
   const tj = type[j];
   if (tj === WATER) { spawn(j, STEAM); return; }
   if (CAT[tj] === C_STATIC && tj !== ROCK && tj !== BASALT && tj !== ICE) return;
   spawn(j, LAVA);
-  if (tj !== 0 && CAT[tj] !== C_GAS) return;
-  const jx = j % W, jy = (j / W) | 0;
-  for (let d = -1; d <= 1; d += 2) if (jx + d >= 0 && jx + d < W && type[j + d] === 0 && rnd() < 0.4) spawn(j + d, LAVA);
-  if (rnd() < 0.1) launch(jx + 0.5, jy - 0.6, (rnd() - 0.5) * 2.4, -2 - rnd() * 2.4, LAVA, 0, ri(256));
+  if ((tj === 0 || CAT[tj] === C_GAS) && rnd() < 0.08 * power) { const jy = (j / W) | 0; launch(j - jy * W + 0.5, jy - 0.6, (rnd() - 0.5) * 2.4, -2 - rnd() * 2.4 * power, LAVA, 0, ri(256)); }
+}
+// a full crater: walk out along the lake's surface to its edge and pour over, or melt in
+function spill(top, reach) {
+  const y = (top / W) | 0, x = top - y * W, d = rnd() < 0.5 ? -1 : 1;
+  for (let k = 1; k < reach; k++) {
+    const nx = x + d * k;
+    if (nx < 0 || nx >= W) return;
+    const j = y * W + nx, t = type[j];
+    if (t === LAVA) { if (j + W < N && type[j + W] === 0) return; continue; } // already pouring over here
+    if (t === 0 || CAT[t] === C_GAS) { spawn(j, LAVA); return; }
+    if (FLANK[t] || (t === ROCK && rnd() < 0.03)) spawn(j, LAVA);
+    return;
+  }
 }
 function voidUpd(x, y, i) {
   if (y > 0) { const t = type[i - W]; if (t && CAT[t] !== C_STATIC) spawn(i - W, 0); }
@@ -1546,6 +1554,7 @@ function special(t, i, x, y, p) {
     }
     case GEN: {
       const e = aux[i];
+      if (e === LAVA && shade[i] === 1) { gl32[p] = LAVAG[5]; return LAVAC[4 + (((tick >> 3) + x) & 1)]; }
       const on = (((tick >> 4) + x + y) & 1) === 0;
       if (!e) return on ? LIT[GEN * 4] : pk(40, 34, 20);
       return on ? LIT[GEN * 4 + 1] : (EMIS[e] ? LIT[e * 4] : LIT[e * 4 + 2]);
@@ -2060,8 +2069,9 @@ function cellAt(X, Y, s, C) {
   OBG = d >= 1 ? (d < C.topD ? 1 : 2) : 0;
   if (b === B_VOLCANO) {
     const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
-    if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6) OHZ = 3;
-    if (near(dx, 1, s) && Y >= vy0 && Y < vy0 + Math.max(2, s)) { OT = GEN; OA = LAVA; OL = 90; OSH = 1; OBG = 2; return; }
+    // the throat, the chamber and the crater bowl stay hot, so crust in the crater remelts and drains
+    if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6 || (Math.abs(dx) < 11 && Y > VPEAK - 30 && Y < vy0)) OHZ = 3;
+    if (near(dx, 1, s) && Y >= vy0 && Y < vy0 + Math.max(2, s)) { OT = GEN; OA = LAVA; OL = 40; OSH = 1; OBG = 2; return; }
     if (e2 < 1 || (near(dx, 1.6, s) && Y >= vy0 && Y < chY)) { OT = LAVA; OBG = 2; return; }
   } else if (b === B_GLACIER) {
     if (R.geyser && near(X - R.geyser.x, 0.5, s) && Y >= R.geyser.y && Y < R.geyser.y + Math.max(1, s)) { OT = GEN; OA = STEAM; OL = 9; OSH = 0; return; }
@@ -2079,7 +2089,7 @@ function cellAt(X, Y, s, C) {
     if (ex * ex + ey * ey < 1) { OT = OIL; OBG = 2; OA = OSH & 1; return; }
   }
   if (d < C.topD) { OT = C.topT; return; }
-  if (isCave(X, Y, d, C, s)) {
+  if (OHZ !== 3 && isCave(X, Y, d, C, s)) { // no caves in the hot rock round a magma chamber and its throat
     OBG = 2;
     if (Y > 950 || (b === B_CAVERN && Y > 880)) { OT = LAVA; return; }
     if (b === B_CAVERN && Y > 760) { OT = WATER; OA = OSH & 1; return; }
@@ -3042,6 +3052,7 @@ function hoverName(i) {
   const t = type[i];
   if (!t) return bg[i] ? (bg[i] === 1 ? 'EARTH (BACKDROP)' : 'STONE (BACKDROP)') : 'SKY';
   if (t === PLANT) return SP_NAME[aux[i] & 7] + (life[i] > 0 ? ' · GROWING' : '');
+  if (t === GEN && aux[i] === LAVA && shade[i] === 1) return 'VOLCANO VENT · ' + (eruption() ? 'ERUPTING' : 'QUIET');
   if (t === GEN) return 'GEN → ' + (aux[i] ? LABEL[aux[i]] : 'EMPTY (TOUCH IT WITH SOMETHING)');
   if (t === CLOUD) return 'CLOUD · ' + life[i] + ' DROPS';
   if (t === FLOWER) return 'FLOWER · ' + life[i] + ' SEEDS';
@@ -3148,7 +3159,7 @@ window.__mote = {
   get W() { return W; }, get H() { return H; }, get tick() { return tick; }, get nf() { return nf; },
   get world() { return world; }, get prewarm() { return prewarm; },
   get level() { return level; }, get cam() { return [camX, camY]; }, get view() { return [VW, VH, offX, offY]; }, get origin() { return [wox, woy]; },
-  get cloudBank() { return cloudBank; },
+  get cloudBank() { return cloudBank; }, eruption: () => eruption(), chunkAt: (L, cx, cy) => mapOf(L).get(ckey(cx, cy)) || null,
   zoom: (d, x, y) => zoomBy(d, x, y), pan: panBy, travel: travelTo, stored: storedChunks,
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
