@@ -1,0 +1,2298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Moteworld · 8-bit particle world</title>
+<meta name="description" content="An 8-bit falling-mote sandbox: sand, water, fire, lava, weather and living plants that grow, burn and reseed. Seeded random worlds, generators that pour particles, and structures you build to steer the growth.">
+<meta name="theme-color" content="#0b0d16">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2334a0e8' d='M0 0h8v5H0z'/%3E%3Cpath fill='%23f5cf5b' d='M5 1h2v2H5z'/%3E%3Cpath fill='%23e9c46a' d='M3 3h2v1h1v1h1v1h1v2H0V6h1V5h1V4h1z'/%3E%3Cpath fill='%235cc23a' d='M1 4h1v1H1z'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: Wake; src: url('phosphor-wake/PhosphorWake-Regular.woff2?v=1.100') format('woff2'); font-display: swap; }
+:root {
+  --bg:#0b0d16; --panel:#161a2b; --panel2:#20263f; --hi:#3b4570; --lo:#07080f;
+  --ink:#ece6cf; --dim:#8a8fab; --gold:#f5cf5b; --sky:#7fd0ff; --green:#7cd66c; --red:#ef6656;
+}
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); }
+body {
+  font: 12px/1.34 Wake, ui-monospace, Menlo, monospace;
+  -webkit-font-smoothing:none; -moz-osx-font-smoothing:unset;
+  overflow:hidden; overscroll-behavior:none; user-select:none; -webkit-user-select:none;
+  -webkit-tap-highlight-color: transparent;
+}
+#app {
+  display:grid; height:100vh; height:100dvh;
+  grid-template-columns: minmax(0,1fr) 244px;
+  grid-template-rows: auto minmax(0,1fr);
+  grid-template-areas: "top top" "stage side";
+}
+
+/* ---------- top bar ---------- */
+header {
+  grid-area:top; display:flex; align-items:center; gap:6px 8px; flex-wrap:wrap;
+  padding:8px 10px; background:var(--panel);
+  box-shadow: inset 0 -2px 0 #000, inset 0 -4px 0 var(--hi);
+  padding-bottom:12px; position:relative; z-index:2;
+}
+.logo { margin:0 8px 0 2px; font-size:24px; line-height:24px; font-weight:400; white-space:nowrap; color:var(--gold); text-shadow:2px 2px 0 #7a3a12; }
+.logo span { color:var(--sky); text-shadow:2px 2px 0 #1d4c86; }
+.logo a { color:inherit; text-decoration:none; }
+.grow { flex:1 1 0; min-width:0; }
+.worldname { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:260px; }
+.worldname b { color:var(--ink); font-weight:400; }
+.back { color:var(--dim); text-decoration:none; white-space:nowrap; padding:6px 4px; }
+.back:hover, .back:focus-visible { color:var(--gold); }
+
+/* ---------- 8-bit buttons ---------- */
+.btn {
+  font:inherit; color:var(--ink); background:var(--panel2); border:0; margin:0;
+  padding:6px 9px; cursor:pointer; line-height:12px; min-height:28px;
+  display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+  box-shadow: inset 0 0 0 2px #000, inset 4px 4px 0 var(--hi), inset -4px -4px 0 var(--lo);
+  clip-path: polygon(0 2px,2px 2px,2px 0,calc(100% - 2px) 0,calc(100% - 2px) 2px,100% 2px,100% calc(100% - 2px),calc(100% - 2px) calc(100% - 2px),calc(100% - 2px) 100%,2px 100%,2px calc(100% - 2px),0 calc(100% - 2px));
+}
+.btn:hover { color:var(--gold); }
+.btn:active, .btn.on {
+  background:#11152a; color:var(--gold);
+  box-shadow: inset 0 0 0 2px #000, inset 4px 4px 0 var(--lo), inset -4px -4px 0 var(--hi);
+}
+.btn:focus-visible { outline:2px solid var(--gold); outline-offset:-6px; }
+.btn svg { display:block; }
+.btn.icon { padding:6px 7px; }
+select.btn {
+  appearance:none; -webkit-appearance:none; padding-right:24px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 5 3' width='10' height='6' shape-rendering='crispEdges'%3E%3Cpath fill='%23f5cf5b' d='M0 0h5v1H4v1H3v1H2V2H1V1H0z'/%3E%3C/svg%3E");
+  background-repeat:no-repeat; background-position:right 9px center;
+}
+select.btn option { background:#161a2b; color:#ece6cf; }
+kbd { font:inherit; color:var(--dim); }
+
+/* ---------- stage ---------- */
+#stage { grid-area:stage; position:relative; display:flex; align-items:center; justify-content:center; background:#05060b; overflow:hidden; min-height:0; min-width:0; }
+#screen {
+  position:relative; flex:none; touch-action:none; cursor:none;
+  box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--hi), 0 0 0 6px #000;
+  --cell:4px;
+}
+#screen canvas { position:absolute; inset:0; width:100%; height:100%; image-rendering:crisp-edges; image-rendering:pixelated; }
+#glow { mix-blend-mode:screen; pointer-events:none; opacity:.8; }
+#ui { pointer-events:none; }
+#crt { position:absolute; inset:0; pointer-events:none; display:none;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,.22) 0 1px, transparent 1px var(--cell)),
+              radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.35) 100%); }
+.crt #crt { display:block; }
+#hud { position:absolute; left:10px; right:10px; bottom:8px; display:flex; justify-content:space-between; align-items:flex-end; gap:12px; pointer-events:none; text-shadow:2px 2px 0 #000, -1px 0 0 #000, 0 -1px 0 #000; }
+#hud .l { display:flex; flex-direction:column; gap:2px; min-width:0; }
+#hudB { color:var(--gold); min-height:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#hudA { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#fps { color:var(--dim); white-space:nowrap; }
+#chip { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:#000; color:var(--gold); padding:6px 10px; box-shadow:0 0 0 2px var(--hi); display:none; pointer-events:none; white-space:nowrap; }
+#chip.show { display:block; }
+#banner { position:absolute; left:50%; top:40%; transform:translate(-50%,-50%); text-align:center; pointer-events:none; opacity:0; transition:opacity .45s steps(3);
+  background:rgba(5,6,12,.82); padding:10px 16px 9px; box-shadow:0 0 0 2px #000, 0 0 0 4px var(--hi), 0 0 0 6px #000; white-space:nowrap; }
+#banner.show { opacity:1; }
+#banner b { display:block; font-size:24px; line-height:24px; font-weight:400; color:var(--gold); text-shadow:2px 2px 0 #7a3a12; }
+#banner span { display:block; margin-top:6px; color:var(--dim); }
+
+/* ---------- side panel ---------- */
+#side {
+  grid-area:side; background:var(--panel); overflow-y:auto; overflow-x:hidden;
+  padding:10px 10px 14px 12px; display:flex; flex-direction:column; gap:10px;
+  box-shadow: inset 2px 0 0 #000, inset 4px 0 0 var(--hi);
+  scrollbar-width:thin; scrollbar-color: var(--hi) var(--panel);
+}
+#side h2 { font-size:12px; line-height:12px; font-weight:400; color:var(--dim); margin:0 0 5px; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:4px; }
+.els-wrap .grid2 { grid-template-columns:1fr 1fr 1fr; }
+.btn.el { gap:5px; padding:6px 5px; }
+.btn.tool, .btn.el { width:100%; justify-content:flex-start; padding:6px 7px; }
+.btn.tool kbd { margin-left:auto; }
+.btn.el i { flex:none; width:12px; height:12px; box-shadow:0 0 0 2px #000;
+  background: conic-gradient(var(--a) 25%, var(--b) 0 50%, var(--a) 0 75%, var(--b) 0) 0 0 / 6px 6px; }
+.sizerow { display:flex; align-items:center; gap:8px; }
+.sizerow output { min-width:20px; text-align:right; color:var(--gold); }
+#ctx { display:flex; flex-wrap:wrap; gap:4px; min-height:0; }
+#ctx:empty { display:none; }
+#ctx .note { color:var(--dim); width:100%; }
+.els-wrap { display:flex; flex-direction:column; gap:8px; }
+
+input[type=range] { -webkit-appearance:none; appearance:none; flex:1; min-width:60px; height:20px; background:transparent; margin:0; cursor:pointer; }
+input[type=range]:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+input[type=range]::-webkit-slider-runnable-track { height:6px; background:var(--lo); box-shadow:0 0 0 2px #000; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:10px; height:18px; margin-top:-6px; background:var(--gold); box-shadow: inset 0 0 0 2px #000, inset -4px -4px 0 #b07e22; border:0; }
+input[type=range]::-moz-range-track { height:6px; background:var(--lo); box-shadow:0 0 0 2px #000; border:0; }
+input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--gold); box-shadow: inset 0 0 0 2px #000, inset -4px -4px 0 #b07e22; border:0; border-radius:0; }
+
+/* ---------- help ---------- */
+#help { position:fixed; inset:0; z-index:20; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(3,4,9,.72); }
+#help.open { display:flex; }
+#help .card { position:relative; width:min(600px,100%); max-height:100%; overflow:auto; background:var(--panel); padding:18px 18px 16px;
+  box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--hi), 0 0 0 6px #000; }
+#help h2 { margin:0 0 10px; font-size:24px; line-height:24px; font-weight:400; color:var(--gold); text-shadow:2px 2px 0 #7a3a12; }
+#help p { margin:0 0 10px; }
+#help .cols { display:grid; grid-template-columns:1fr 1fr; gap:4px 18px; margin:4px 0 12px; }
+#help .cols div { display:flex; gap:8px; }
+#help .cols kbd { color:var(--gold); min-width:84px; flex:none; }
+#help .touch { display:none; color:var(--gold); }
+@media (hover: none) and (pointer: coarse) { #help .cols { display:none; } #help .touch { display:block; } }
+#help .close { position:absolute; top:12px; right:12px; }
+#help .cycle { color:var(--green); }
+
+/* ---------- phones ---------- */
+@media (max-width: 760px) {
+  #app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; grid-template-areas:"top" "stage" "side"; }
+  header { padding:6px 8px 10px; gap:6px; }
+  .logo { font-size:12px; line-height:12px; margin-right:2px; }
+  .worldname { display:none; }
+  .back { display:none; }
+  #side { overflow:visible; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); gap:6px;
+    box-shadow: inset 0 2px 0 #000, inset 0 4px 0 var(--hi); padding-top:12px; }
+  #side h2 { display:none; }
+  .scroller { display:flex; gap:4px; overflow-x:auto; scrollbar-width:none; padding-bottom:2px; }
+  .scroller::-webkit-scrollbar { display:none; }
+  .scroller .grid2, .scroller .grp, .els-wrap { display:contents; }
+  .btn.tool, .btn.el { width:auto; flex:none; }
+  .btn.tool kbd { display:none; }
+  #hud { left:6px; right:6px; bottom:4px; }
+  #help .cols { grid-template-columns:1fr; }
+}
+@media (max-height: 520px) and (min-width: 761px) {
+  header { padding:5px 8px 9px; gap:5px; }
+  .logo { font-size:12px; line-height:12px; }
+  .worldname, .back, #btnCrt { display:none; }
+  .btn { min-height:26px; padding:5px 7px; }
+  #side { padding-top:8px; gap:8px; }
+}
+@media (hover: none) { .btn.tool kbd { display:none; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior:auto; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1 class="logo"><a href="#" id="logoLink" title="New random world">MOTE<span>WORLD</span></a></h1>
+    <select id="scn" class="btn" aria-label="Scenario"></select>
+    <button id="btnNew" class="btn" title="Roll a new world (N)">NEW WORLD</button>
+    <div class="worldname" id="worldName"></div>
+    <div class="grow"></div>
+    <button id="btnPlay" class="btn icon" title="Pause / play (Space)" aria-label="Pause"></button>
+    <button id="btnStep" class="btn icon" title="Step one tick (.)" aria-label="Step"></button>
+    <button id="btnSpeed" class="btn" title="Simulation speed">1x</button>
+    <button id="btnCycle" class="btn icon on" title="Day and night cycle (D)" aria-label="Day and night cycle" aria-pressed="true"></button>
+    <button id="btnSound" class="btn icon" title="Sound (M)" aria-label="Sound"></button>
+    <button id="btnCrt" class="btn" title="Scanlines">CRT</button>
+    <button id="btnClear" class="btn" title="Empty the world">CLEAR</button>
+    <button id="btnHelp" class="btn icon" title="How it works (H)" aria-label="Help">?</button>
+    <a class="back" href="./">&larr; UTILS</a>
+  </header>
+
+  <main id="stage">
+    <div id="screen">
+      <canvas id="cv" aria-label="Moteworld simulation. Click and drag to paint the selected element." role="img"></canvas>
+      <canvas id="glow" aria-hidden="true"></canvas>
+      <canvas id="ui" aria-hidden="true"></canvas>
+      <div id="crt"></div>
+      <div id="banner" aria-hidden="true"><b id="bannerT"></b><span id="bannerS"></span></div>
+      <div id="hud" aria-live="off"><div class="l"><div id="hudB"></div><div id="hudA"></div></div><div id="fps"></div></div>
+    </div>
+    <div id="chip">PAUSED &middot; CLICK TO RESUME</div>
+  </main>
+
+  <aside id="side">
+    <section>
+      <h2>TOOLS</h2>
+      <div class="scroller"><div class="grid2" id="tools"></div></div>
+    </section>
+    <section>
+      <div class="sizerow"><label for="size">SIZE</label><input type="range" id="size" min="1" max="24" value="6"><output id="sizeOut">6</output></div>
+      <div id="ctx"></div>
+    </section>
+    <section>
+      <h2>ELEMENTS</h2>
+      <div class="scroller"><div class="els-wrap" id="els"></div></div>
+    </section>
+  </aside>
+</div>
+
+<div id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <div class="card">
+    <button class="btn close" id="helpClose" aria-label="Close">X</button>
+    <h2 id="helpTitle">MOTEWORLD</h2>
+    <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises, lava cools to rock where it meets the sea.</p>
+    <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone. Flowers seed, bees pollinate. Fire turns a forest to ash, and ash in water becomes soil again.</p>
+    <p>Each world is rolled from a seed and kept in the address bar, so a link brings the same world back. Build walls, funnels and glasshouses to steer the water, and with it the growth.</p>
+    <p class="touch">Drag on the world to use the selected tool. Swipe the tool and element rows to see them all.</p>
+    <div class="cols">
+      <div><kbd>DRAG</kbd>paint</div>
+      <div><kbd>RIGHT-DRAG</kbd>erase</div>
+      <div><kbd>B E L R</kbd>brush, erase, line, box</div>
+      <div><kbd>G T F X</kbd>gen, stamp, fling, bomb</div>
+      <div><kbd>[ ]</kbd>brush size</div>
+      <div><kbd>SHIFT+BOX</kbd>solid box</div>
+      <div><kbd>SPACE</kbd>pause</div>
+      <div><kbd>.</kbd>step one tick</div>
+      <div><kbd>N</kbd>new world</div>
+      <div><kbd>D M H</kbd>daylight, sound, help</div>
+    </div>
+    <p style="color:var(--dim);margin:0">GEN blocks pour the selected element forever. Drop one on a ledge for a waterfall, in a cave for a drip, in a hive for bees. DRAIN swallows anything loose.</p>
+  </div>
+</div>
+
+<noscript><p style="padding:20px">Moteworld needs JavaScript to run its simulation.</p></noscript>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+
+/* =====================================================================
+   RNG
+   ===================================================================== */
+let rs = ((Math.random() * 0xffffffff) | 0) || 0x2545f491;
+function rnd() { rs ^= rs << 13; rs ^= rs >>> 17; rs ^= rs << 5; return (rs >>> 0) / 4294967296; }
+function ri(n) { return (rnd() * n) | 0; }
+function mkR(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+/* =====================================================================
+   ELEMENTS
+   ===================================================================== */
+const C_EMPTY = 0, C_STATIC = 1, C_POWDER = 2, C_LIQUID = 3, C_GAS = 4, C_LIFE = 5;
+const EMPTY = 0, WALL = 1, ROCK = 2, SAND = 3, SOIL = 4, MUD = 5, WATER = 6, OIL = 7, ACID = 8, LAVA = 9,
+  ICE = 10, SNOW = 11, STEAM = 12, SMOKE = 13, CLOUD = 14, FIRE = 15, EMBER = 16, WOOD = 17, PLANT = 18,
+  LEAF = 19, FLOWER = 20, SEED = 21, MOSS = 22, ASH = 23, GLASS = 24, POWDER = 25, FISH = 26, BEE = 27,
+  GEN = 28, VOID = 29;
+const NT = 30;
+
+// label, category, density, flammability, fuel, hot, emissive, colours, description
+const DEF = [
+  ['AIR', C_EMPTY, 0, 0, 0, 0, 0, ['#000', '#000', '#000', '#000'], ''],
+  ['WALL', C_STATIC, 255, 0, 0, 0, 0, ['#a44c3a', '#923f31', '#b45a45', '#86392d'], 'Unbreakable brick. Holds lakes, steers rivers.'],
+  ['ROCK', C_STATIC, 255, 0, 0, 0, 0, ['#6b7183', '#656b7d', '#5f6577', '#595f70'], 'Bedrock. Bombs crack it to gravel, acid eats it slowly.'],
+  ['SAND', C_POWDER, 50, 0, 0, 0, 0, ['#e9c46a', '#dcb359', '#f3d68a', '#cba04c'], 'Falls and piles. Lava fuses it into glass.'],
+  ['SOIL', C_POWDER, 52, 0, 0, 0, 0, ['#7c5334', '#6d472c', '#885d3c', '#603f26'], 'Holds its slope. Soaks water into mud, where seeds sprout.'],
+  ['MUD', C_POWDER, 55, 0, 0, 0, 0, ['#523625', '#48301f', '#5b3c2a', '#402a1c'], 'Wet soil. Feeds roots, dries in the sun.'],
+  ['WATER', C_LIQUID, 30, 0, 0, 0, 0, ['#2f6fd6', '#3a7ee2', '#2a64c7', '#4589e6'], 'Flows and levels. Feeds plants, evaporates in sun, rains back.'],
+  ['OIL', C_LIQUID, 20, 0.5, 34, 0, 0, ['#3f2c42', '#4b3652', '#352538', '#57415e'], 'Floats on water and burns hot.'],
+  ['ACID', C_LIQUID, 31, 0, 0, 0, 0, ['#86f04c', '#6ad83d', '#a4ff72', '#58c430'], 'Dissolves almost anything but wall and glass. Water dilutes it.'],
+  ['LAVA', C_LIQUID, 60, 0, 0, 1, 1, ['#ff6a1f', '#ff8c2a', '#e84a1a', '#ffb43a'], 'Slow and searing. Lights, melts, and cools to rock in water.'],
+  ['ICE', C_STATIC, 255, 0, 0, 0, 0, ['#c4ecff', '#aee0fa', '#dcf6ff', '#9ad3f0'], 'Freezes water it touches, melts near heat.'],
+  ['SNOW', C_POWDER, 18, 0, 0, 0, 0, ['#f4f8ff', '#e4ecf7', '#ffffff', '#d5dfee'], 'Drifts down and slides. Melts near heat.'],
+  ['STEAM', C_GAS, -1, 0, 0, 1, 0, ['#d8e6f2', '#cad9e8', '#e4eef8', '#bfd0e2'], 'Rises, gathers into clouds, beads under ceilings.'],
+  ['SMOKE', C_GAS, -1, 0, 0, 0, 0, ['#55555e', '#4a4a53', '#616169', '#414148'], 'Drifts up and fades.'],
+  ['CLOUD', C_GAS, -1, 0, 0, 0, 0, ['#f3f6fb', '#e5eaf3', '#ffffff', '#d6dde9'], 'Holds water, drifts with the wind and rains it back down.'],
+  ['FIRE', C_GAS, -1, 0, 0, 1, 1, ['#ffd23f', '#ff9a1f', '#ff6a1a', '#fff3a8'], 'Climbs and spreads to anything that burns.'],
+  ['EMBER', C_POWDER, 40, 0, 0, 1, 1, ['#ff7a1a', '#ffae3a', '#e04c18', '#ffcf5a'], 'A falling coal. Kindles what it lands on.'],
+  ['WOOD', C_STATIC, 255, 0.03, 120, 0, 0, ['#8c5c2e', '#7c5027', '#9a6936', '#6c4421'], 'Builds, and burns slowly down to ash.'],
+  ['VINE', C_STATIC, 255, 0.25, 30, 0, 0, ['#2f8a3c', '#3a9a46', '#287a34', '#45a852'], 'Living plant. Drinks water and sprouts new growth.'],
+  ['LEAF', C_STATIC, 255, 0.35, 14, 0, 0, ['#3fa83a', '#34953a', '#4fb944', '#2c8030'], 'Leaves. Tree canopies drop seeds now and then.'],
+  ['FLOWER', C_STATIC, 255, 0.35, 10, 0, 0, ['#e8413c', '#ffd23f', '#ff7ab8', '#9a5cf0'], 'Drops seeds. Bees make it drop more.'],
+  ['SEED', C_POWDER, 33, 0.2, 6, 0, 0, ['#c9a46a', '#b08a52', '#ddbc84', '#9c7845'], 'Sprouts in damp soil: grass, flowers, trees. Cactus on sand, kelp underwater.'],
+  ['MOSS', C_STATIC, 255, 0.15, 18, 0, 0, ['#4f8a3a', '#5f9c45', '#427a32', '#6dae4f'], 'Creeps over damp stone and wood.'],
+  ['ASH', C_POWDER, 12, 0, 0, 0, 0, ['#a9a6a0', '#bcb9b2', '#96938c', '#cdc9c1'], 'Floats on water and turns back into soil.'],
+  ['GLASS', C_STATIC, 255, 0, 0, 0, 0, ['#c8f0ff', '#b8e6fa', '#d8f6ff', '#a8dcf2'], 'Clear and acid-proof. Bombs shatter it to sand.'],
+  ['BLAST', C_POWDER, 48, 1, 0, 0, 0, ['#3d3d44', '#33333a', '#47474f', '#2b2b31'], 'Blasting powder. One spark sets it off.'],
+  ['FISH', C_LIFE, 30, 0, 0, 0, 0, ['#ff8a2a', '#ffb03a', '#f2652a', '#dfe5ee'], 'Swims and breeds in water, flops on land.'],
+  ['BEE', C_LIFE, 1, 0, 0, 0, 0, ['#ffd23f', '#ffc020', '#ffe070', '#f5b51a'], 'Wanders between flowers and pollinates them.'],
+  ['GEN', C_STATIC, 255, 0, 0, 0, 0, ['#f5cf5b', '#c88f2a', '#f5cf5b', '#c88f2a'], 'Generator. Pours its element forever.'],
+  ['DRAIN', C_STATIC, 255, 0, 0, 0, 0, ['#0b0712', '#140b20', '#0e0918', '#1b1029'], 'Swallows any loose mote that touches it.'],
+];
+const LABEL = DEF.map(d => d[0]);
+const CAT = Uint8Array.from(DEF.map(d => d[1]));
+const DENS = Int16Array.from(DEF.map(d => d[2]));
+const FLAM = Float32Array.from(DEF.map(d => d[3]));
+const FUEL = Uint8Array.from(DEF.map(d => d[4]));
+const HOT = Uint8Array.from(DEF.map(d => d[5]));
+const EMIS = Uint8Array.from(DEF.map(d => d[6]));
+const DESC = DEF.map(d => d[8]);
+function hex(h) { h = h.replace('#', ''); if (h.length === 3) h = h.replace(/./g, c => c + c); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+const BASE = DEF.map(d => d[7].map(hex));
+const ACIDPROOF = new Uint8Array(NT); [WALL, GLASS, GEN, VOID, ACID, STEAM, SMOKE, CLOUD, FIRE, WATER].forEach(t => ACIDPROOF[t] = 1);
+const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS].forEach(t => ACTIVE[t] = 0);
+const SPECIAL = new Uint8Array(NT);
+[WATER, FIRE, LAVA, EMBER, PLANT, LEAF, FLOWER, CLOUD, STEAM, SMOKE, GLASS, GEN, VOID, WALL, WOOD, ICE, FISH, BEE, ACID].forEach(t => SPECIAL[t] = 1);
+
+// plant species
+const SP_GRASS = 0, SP_FLOWER = 1, SP_TREE = 2, SP_VINE = 3, SP_CACTUS = 4, SP_KELP = 5;
+const SP_NAME = ['GRASS', 'FLOWER STEM', 'TREE', 'VINE', 'CACTUS', 'KELP'];
+const SP_RATE = [0.09, 0.05, 0.045, 0.035, 0.014, 0.05];
+const SP_SPROUT = [0.25, 0.08, 0.12, 0.5, 0.03, 0];
+const SP_EN = [[3, 7], [6, 14], [15, 30], [16, 36], [8, 17], [12, 40]];
+const BR = 0x08, DIRR = 0x10;
+const SPCOL = [
+  ['#5cc23a', '#4aac30', '#6fd448', '#3f9a2a'],
+  ['#3f9a34', '#4aa83c', '#358a2e', '#52b244'],
+  ['#6e4a2a', '#5e3e22', '#7a5532', '#533720'],
+  ['#2f8a3c', '#3a9a46', '#287a34', '#45a852'],
+  ['#3f9e4c', '#4cb05a', '#358a42', '#5ac268'],
+  ['#5c8c2a', '#6a9c34', '#4e7c22', '#78ac3e'],
+].map(a => a.map(hex));
+const FLCOL = ['#e8413c', '#ffd23f', '#ff7ab8', '#a066f2', '#f6f3ea', '#ff8a2a'].map(hex);
+const WATERCOL = [
+  ['#4589e6', '#3f83e3', '#4b90ea', '#3a7ee2'],
+  ['#2f6fd6', '#2b68cf', '#3474da', '#2864cb'],
+  ['#2558b8', '#2252b0', '#2a5fbf', '#1f4ea8'],
+].map(a => a.map(hex));
+const FIRECOL = ['#fff3a8', '#ffd23f', '#ff9a1f', '#ff6a1a', '#c8321a'].map(hex);
+
+/* =====================================================================
+   GRID
+   ===================================================================== */
+let W = 0, H = 0, N = 0;
+let type, life, aux, shade, vel, stamp, bg, bgv, stars;
+let tick = 0, tk = 1;
+const counts = new Uint32Array(NT), lastCounts = new Uint32Array(NT);
+let world = { id: 'blank', seed: 0, name: 'BLANK SLATE', cold: false };
+
+function alloc(w, h) {
+  W = w; H = h; N = w * h;
+  type = new Uint8Array(N); life = new Uint8Array(N); aux = new Uint8Array(N); shade = new Uint8Array(N);
+  vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N); stars = new Uint8Array(N);
+  bgv = new Uint8Array(N);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) bgv[y * w + x] = BGPAT[(hash2(x >> 1, y >> 1) >>> 5) % 9];
+}
+function inb(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
+function hash2(a, b) { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
+const BGPAT = [0, 0, 0, 1, 1, 1, 0, 2, 3];
+
+function spawn(i, t) {
+  type[i] = t; life[i] = 0; aux[i] = 0; vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
+  switch (t) {
+    case WATER: case OIL: case ACID: case LAVA: aux[i] = ri(2); break;
+    case FIRE: life[i] = 8 + ri(16); break;
+    case STEAM: life[i] = 130 + ri(120); break;
+    case SMOKE: life[i] = 30 + ri(60); break;
+    case CLOUD: life[i] = 10 + ri(14); break;
+    case EMBER: life[i] = 50 + ri(90); break;
+    case SEED: life[i] = 255; aux[i] = 255; break;
+    case ICE: life[i] = 5; break;
+    case MOSS: life[i] = 40; break;
+    case FISH: life[i] = 255; aux[i] = ri(2); break;
+    case BEE: life[i] = 140 + ri(110); break;
+    case PLANT: aux[i] = SP_VINE | (rnd() < 0.5 ? DIRR : 0); life[i] = rnd() < 0.12 ? 3 + ri(6) : 0; break;
+    case FLOWER: aux[i] = ri(6); life[i] = 2; break;
+  }
+}
+function swap(a, b) {
+  let t = type[a]; type[a] = type[b]; type[b] = t;
+  t = life[a]; life[a] = life[b]; life[b] = t;
+  t = aux[a]; aux[a] = aux[b]; aux[b] = t;
+  t = shade[a]; shade[a] = shade[b]; shade[b] = t;
+  t = vel[a]; vel[a] = vel[b]; vel[b] = t;
+  stamp[a] = tk; stamp[b] = tk;
+}
+const NX = [-1, 0, 1, -1, 1, -1, 0, 1], NY = [-1, -1, -1, 0, 0, 1, 1, 1];
+function rn(x, y) {
+  const k = (rnd() * 8) | 0, nx = x + NX[k], ny = y + NY[k];
+  if (nx < 0 || ny < 0 || nx >= W || ny >= H) return -1;
+  return ny * W + nx;
+}
+
+/* =====================================================================
+   ENVIRONMENT
+   ===================================================================== */
+const DAY_TICKS = 7200;
+let dayT = 0.3, dayN = 1, sunAlt = 1, sun = 1, light = 1, nightK = 0, wind = 0, windBase = 0, windPh = 0;
+let cycleOn = true, growBoost = 1, cloudLine = 12;
+function env() {
+  if (cycleOn) { dayT += 1 / DAY_TICKS; if (dayT >= 1) { dayT -= 1; dayN++; } }
+  sunAlt = Math.sin((dayT - 0.25) * Math.PI * 2);
+  sun = sstep(-0.14, 0.28, sunAlt);
+  light = 0.2 + 0.8 * sun;
+  nightK = 1 - sstep(-0.3, 0.06, sunAlt);
+  wind = clamp(windBase + 0.5 * Math.sin(tick / 1900 + windPh) + 0.22 * Math.sin(tick / 430 + windPh * 3), -1, 1);
+}
+
+/* =====================================================================
+   MOVEMENT
+   ===================================================================== */
+function canFall(j, d) {
+  const t = type[j];
+  if (t === 0) return 2;
+  return (CAT[t] >= C_LIQUID && DENS[t] < d) ? 1 : 0;
+}
+function freeFall(i, j) {
+  let v = vel[i]; if (v < 12) v++;
+  vel[i] = v;
+  let k = j, s = v >> 2;
+  while (s-- > 0 && k + W < N && type[k + W] === 0) k += W;
+  swap(i, k);
+}
+function powder(x, y, i, d, slip) {
+  if (y + 1 >= H) { vel[i] = 0; return; }
+  const j = i + W, f = canFall(j, d);
+  if (f === 2) { freeFall(i, j); return; }
+  if (f === 1) { if (rnd() < 0.6) { vel[i] = 0; swap(i, j); } return; }
+  vel[i] = 0;
+  if (rnd() > slip) return;
+  let dx = rnd() < 0.5 ? -1 : 1;
+  for (let a = 0; a < 2; a++, dx = -dx) {
+    const nx = x + dx;
+    if (nx < 0 || nx >= W) continue;
+    if (canFall(j + dx, d) && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
+  }
+}
+function liquid(x, y, i, d, disp) {
+  if (y + 1 < H) {
+    const j = i + W, f = canFall(j, d);
+    if (f === 2) { freeFall(i, j); return; }
+    if (f === 1 && rnd() < 0.35) { vel[i] = 0; swap(i, j); return; }
+    vel[i] = 0;
+    let dx = (aux[i] & 1) ? 1 : -1;
+    for (let a = 0; a < 2; a++, dx = -dx) {
+      const nx = x + dx;
+      if (nx < 0 || nx >= W) continue;
+      if (canFall(j + dx, d) === 2 && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
+    }
+  } else vel[i] = 0;
+  const dx = (aux[i] & 1) ? 1 : -1;
+  let k = i, nx = x;
+  for (let s = 0; s < disp; s++) {
+    nx += dx;
+    if (nx < 0 || nx >= W) break;
+    const kk = k + dx, t = type[kk];
+    if (t === 0 || CAT[t] === C_GAS) { k = kk; if (y + 1 < H && type[kk + W] === 0) break; }
+    else break;
+  }
+  if (k !== i) swap(i, k); else aux[i] ^= 1;
+}
+function gas(x, y, i) {
+  if (y > 0) {
+    const j = i - W, t = type[j];
+    if (t === 0) {
+      if (rnd() < 0.85) {
+        const r = rnd();
+        const dx = r < 0.22 + wind * 0.22 ? 1 : r > 0.78 + wind * 0.22 ? -1 : 0;
+        if (dx) { const nx = x + dx; if (nx >= 0 && nx < W && type[j + dx] === 0) { swap(i, j + dx); return; } }
+        swap(i, j); return;
+      }
+    } else if (CAT[t] === C_LIQUID && rnd() < 0.3) { swap(i, j); return; }
+    else if (CAT[t] === C_GAS && t !== type[i] && t !== CLOUD && rnd() < 0.1) { swap(i, j); return; }
+  }
+  const nx = x + (rnd() < 0.5 + wind * 0.35 ? 1 : -1);
+  if (nx >= 0 && nx < W && type[y * W + nx] === 0) swap(i, y * W + nx);
+}
+
+/* =====================================================================
+   FIRE, EXPLOSIONS, FREE PARTICLES
+   ===================================================================== */
+const ANCH = 0x80, ASHY = 0x40, OILY = 0x20;
+function ignite(j) {
+  const t = type[j];
+  if (t === POWDER) {
+    spawn(j, FIRE); life[j] = 5 + ri(8);
+    if (rnd() < 0.12) boom(j % W, (j / W) | 0, 4 + ri(3));
+    return;
+  }
+  const f = FUEL[t] || 8;
+  const a = ANCH | ((t === WOOD || t === PLANT || t === LEAF) ? ASHY : 0) | (t === OIL ? OILY : 0);
+  type[j] = FIRE; life[j] = Math.min(255, f + ri(f + 1)); aux[j] = a; vel[j] = 0; stamp[j] = tk;
+}
+function fireUpd(x, y, i) {
+  const a = aux[i];
+  const n = rn(x, y);
+  if (n >= 0) {
+    const nt = type[n];
+    if ((nt === WATER && !(a & OILY)) || nt === SNOW || nt === ICE) {
+      if (nt === WATER) { if (rnd() < 0.35) spawn(n, STEAM); } else spawn(n, WATER);
+      spawn(i, rnd() < 0.3 ? STEAM : SMOKE);
+      return;
+    }
+    if (FLAM[nt] && rnd() < FLAM[nt]) ignite(n);
+  }
+  if (a & ANCH) {
+    if (y > 0 && rnd() < 0.3) {
+      const nx = x + ri(3) - 1;
+      if (nx >= 0 && nx < W && type[i - W + nx - x] === 0) spawn(i - W + nx - x, FIRE);
+    }
+    if (--life[i] === 0) spawn(i, (a & ASHY) ? (rnd() < 0.75 ? ASH : EMBER) : (rnd() < 0.4 ? SMOKE : 0));
+    return;
+  }
+  if (--life[i] === 0) { spawn(i, rnd() < 0.25 ? SMOKE : 0); return; }
+  if (y > 0 && rnd() < 0.7) {
+    let dx = ri(3) - 1;
+    if (rnd() < Math.abs(wind) * 0.5) dx = wind > 0 ? 1 : -1;
+    const nx = x + dx;
+    if (nx >= 0 && nx < W) {
+      const j = i - W + dx, tj = type[j];
+      if (tj === 0 || (CAT[tj] === C_GAS && tj !== FIRE && tj !== CLOUD)) swap(i, j);
+    }
+  }
+}
+
+const boomQ = [];
+function boom(x, y, r) { if (boomQ.length < 72) boomQ.push(x, y, r); }
+let lastShake = 0;
+function explode(cx, cy, r) {
+  const r2 = r * r;
+  for (let dy = -r; dy <= r; dy++) {
+    const y = cy + dy; if (y < 0 || y >= H) continue;
+    for (let dx = -r; dx <= r; dx++) {
+      const x = cx + dx; if (x < 0 || x >= W) continue;
+      const d2 = dx * dx + dy * dy; if (d2 > r2) continue;
+      const i = y * W + x, t = type[i];
+      const d = Math.sqrt(d2) || 0.5, k = 1 - d / (r + 0.5);
+      if (t === 0) { if (k > 0.25 && rnd() < 0.5) { spawn(i, FIRE); life[i] = 4 + ri(10); } continue; }
+      if (t === WALL || t === GEN || t === VOID) continue;
+      if (t === POWDER) { spawn(i, FIRE); life[i] = 3 + ri(5); if (rnd() < 0.06) boom(x, y, 3 + ri(3)); continue; }
+      let lt = t;
+      if (CAT[t] === C_STATIC) {
+        if (k < 0.35) continue;
+        if (t === ROCK) { if (rnd() < 0.45) continue; lt = SAND; }
+        else if (t === GLASS) lt = SAND;
+        else if (t === ICE) lt = SNOW;
+        else if (FLAM[t]) lt = rnd() < 0.5 ? FIRE : EMBER;
+        else continue;
+      } else if (FLAM[t] && rnd() < 0.5) lt = FIRE;
+      const sp = k * 4.2 + rnd() * 1.2;
+      const vx = dx / d * sp + (rnd() - 0.5) * 0.6, vy = dy / d * sp - 1.3 * k - rnd() * 0.6;
+      if (launch(x + 0.5, y + 0.5, vx, vy, lt, life[i], shade[i])) spawn(i, 0);
+    }
+  }
+  const now = performance.now();
+  if (now - lastShake > 110) { lastShake = now; shake(r); Sfx.boom(r); }
+  dirty = true;
+}
+
+const MAXF = 6000;
+const fx = new Float32Array(MAXF), fy = new Float32Array(MAXF), fvx = new Float32Array(MAXF), fvy = new Float32Array(MAXF);
+const ft = new Uint8Array(MAXF), fl = new Uint8Array(MAXF), fs = new Uint8Array(MAXF);
+let nf = 0;
+function launch(x, y, vx, vy, t, l, s) {
+  if (nf >= MAXF) return false;
+  fx[nf] = x; fy[nf] = y; fvx[nf] = vx; fvy[nf] = vy; ft[nf] = t; fs[nf] = s;
+  fl[nf] = t === FIRE ? 10 + ri(22) : l;
+  nf++; return true;
+}
+function settle(t, x, y) {
+  const cx = clamp(Math.floor(x), 0, W - 1);
+  let cy = clamp(Math.floor(y), 0, H - 1);
+  for (let k = 0; k < 4 && cy - k >= 0; k++) {
+    const j = (cy - k) * W + cx;
+    if (type[j] === 0) { spawn(j, t); return; }
+  }
+}
+function updateFree() {
+  let w = 0;
+  for (let k = 0; k < nf; k++) {
+    let x = fx[k], y = fy[k], vx = fvx[k], vy = fvy[k];
+    const t = ft[k], g = CAT[t] === C_GAS ? -0.03 : 0.16;
+    vy += g; vx *= 0.99; if (vy > 7) vy = 7;
+    if (t === FIRE && fl[k]-- === 0) continue;
+    const m = Math.max(Math.abs(vx), Math.abs(vy)), n = Math.ceil(m) || 1;
+    const sx = vx / n, sy = vy / n;
+    let alive = true;
+    for (let s = 0; s < n; s++) {
+      const nx = x + sx, ny = y + sy;
+      if (nx < 0 || nx >= W) { vx = -vx * 0.4; break; }
+      if (ny >= H) { if (t !== FIRE) settle(t, x, y); alive = false; break; }
+      if (ny < 0) { if (vy < 0) vy *= 0.5; x = nx; y = ny; continue; }
+      const j = (ny | 0) * W + (nx | 0), tj = type[j];
+      if (tj !== 0 && CAT[tj] !== C_GAS) {
+        if (t === FIRE) { if (FLAM[tj]) ignite(j); }
+        else settle(t, x, y);
+        alive = false; break;
+      }
+      x = nx; y = ny;
+    }
+    if (!alive) continue;
+    fx[w] = x; fy[w] = y; fvx[w] = vx; fvy[w] = vy; ft[w] = t; fl[w] = fl[k]; fs[w] = fs[k]; w++;
+  }
+  nf = w;
+}
+
+/* =====================================================================
+   LIFE: PLANTS, SEEDS, MOSS, FISH, BEES
+   ===================================================================== */
+function pickSpecies() { const r = rnd(); return r < 0.45 ? SP_GRASS : r < 0.75 ? SP_FLOWER : r < 0.95 ? SP_TREE : SP_VINE; }
+function sapling(i, sp, k) {
+  const e = SP_EN[sp];
+  type[i] = PLANT; aux[i] = sp | (rnd() < 0.5 ? DIRR : 0);
+  life[i] = Math.max(1, Math.round((e[0] + rnd() * (e[1] - e[0])) * k));
+  vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
+}
+function setCell(k, t, a, l) { type[k] = t; aux[k] = a; life[k] = l; shade[k] = ri(256); vel[k] = 0; stamp[k] = tk; }
+function leafNear(x, y, treeLeaf, wet) {
+  const k = (rnd() * 8) | 0, nx = x + NX[k], ny = y + NY[k];
+  if (!inb(nx, ny)) return;
+  const j = ny * W + nx;
+  if (wet ? type[j] === WATER : type[j] === 0) setCell(j, LEAF, treeLeaf, 0);
+}
+function canopy(cx, cy, r) {
+  for (let dy = -r; dy <= Math.ceil(r * 0.6); dy++) for (let dx = -r - 1; dx <= r + 1; dx++) {
+    const x = cx + dx, y = cy + dy;
+    if (!inb(x, y)) continue;
+    const q = (dx * dx) / ((r + 1) * (r + 1)) + (dy * dy) / (r * r);
+    if (q > 1) continue;
+    const k = y * W + x;
+    if (type[k] === 0 && rnd() < (q > 0.7 ? 0.6 : 0.95)) setCell(k, LEAF, 1, 0);
+  }
+}
+function finishTip(x, y, j, a, sp) {
+  if (sp === SP_FLOWER) setCell(j, FLOWER, ri(6), 1 + ri(2));
+  else if (sp === SP_TREE) canopy(x, y, (a & BR) ? 2 + ri(2) : 4 + ri(3));
+  else if (sp === SP_VINE) { if (rnd() < 0.35) setCell(j, FLOWER, ri(6), 1); }
+  else if (sp === SP_CACTUS) { if (!(a & BR) && rnd() < 0.7) setCell(j, FLOWER, rnd() < 0.5 ? 2 : 1, 1); }
+}
+function growTip(x, y, i, a, sp) {
+  const e = life[i];
+  let dx = 0, dy = -1, na = a;
+  const r = rnd();
+  switch (sp) {
+    case SP_GRASS: if (r < 0.18) dx = r < 0.09 ? -1 : 1; break;
+    case SP_FLOWER: if (r < 0.22) dx = r < 0.11 ? -1 : 1; break;
+    case SP_TREE:
+      if (a & BR) { const d = (a & DIRR) ? 1 : -1; if (r < 0.5) dx = d; else if (r < 0.78) { dx = d; dy = 0; } }
+      else if (r < 0.05) dx = r < 0.025 ? -1 : 1;
+      break;
+    case SP_VINE: {
+      const d = (a & DIRR) ? 1 : -1;
+      if (r < 0.42) dy = 1; else if (r < 0.64) { dx = d; dy = 0; } else if (r < 0.82) { dx = d; dy = 1; } else if (r < 0.9) dy = -1; else { dx = -d; dy = 0; }
+      break;
+    }
+    case SP_CACTUS: if (a & BR) { dx = (a & DIRR) ? 1 : -1; dy = 0; na = a & ~BR; } break;
+    case SP_KELP: if (r < 0.3) dx = r < 0.15 ? -1 : 1; break;
+  }
+  const nx = x + dx, ny = y + dy;
+  if (nx < 0 || nx >= W || ny < 0 || ny >= H) { if (sp === SP_VINE || (a & BR)) aux[i] ^= DIRR; return; }
+  const j = ny * W + nx, tt = type[j];
+  if (sp === SP_KELP) { if (tt !== WATER) { if (tt === 0 || ny === 0) life[i] = 0; return; } }
+  else if (tt !== 0) { if (sp === SP_VINE || (a & BR)) aux[i] ^= DIRR; return; }
+  if (dx && dy && CAT[type[i + dx]] === C_STATIC && type[i + dx] !== PLANT && CAT[type[y * W + x + dx]] === C_STATIC && CAT[type[ny * W + x]] === C_STATIC) return;
+  setCell(j, PLANT, na, e - 1);
+  life[i] = 0;
+  if (sp === SP_TREE && !(a & BR)) {
+    if (e > 10 && x + 1 < W && type[i + 1] === 0) setCell(i + 1, PLANT, a, 0);
+    if (e > 7 && rnd() < 0.13) {
+      const d = rnd() < 0.5 ? -1 : 1;
+      const bx = x + d + (d > 0 && type[i + 1] === PLANT ? 1 : 0), by = y - 1;
+      if (inb(bx, by) && type[by * W + bx] === 0) setCell(by * W + bx, PLANT, SP_TREE | BR | (d > 0 ? DIRR : 0), Math.max(3, (e * 0.45) | 0));
+    }
+  } else if (sp === SP_CACTUS && !(a & BR)) {
+    if (x + 1 < W && type[i + 1] === 0) setCell(i + 1, PLANT, a, 0);
+    if (e > 4 && e < 12 && rnd() < 0.2) {
+      const d = rnd() < 0.5 ? -1 : 2;
+      if (x + d >= 0 && x + d < W && type[i + d] === 0) setCell(i + d, PLANT, SP_CACTUS | BR | (d > 0 ? DIRR : 0), 2 + ri(3));
+    }
+  }
+  if ((sp === SP_FLOWER && rnd() < 0.2) || (sp === SP_VINE && rnd() < 0.3) || (sp === SP_TREE && (a & BR) && rnd() < 0.4))
+    leafNear(nx, ny, sp === SP_TREE ? 1 : 0, false);
+  else if (sp === SP_KELP && rnd() < 0.15) leafNear(nx, ny, 0, true);
+  if (e - 1 <= 0) finishTip(nx, ny, j, a, sp);
+}
+function plantUpd(x, y, i) {
+  const a = aux[i], sp = a & 7;
+  if (life[i] > 0) {
+    let p = SP_RATE[sp] * light * growBoost;
+    if (bg[i]) p *= 0.35;
+    if (rnd() < p) { growTip(x, y, i, a, sp); return; }
+  }
+  if (sp !== SP_KELP && life[i] === 0 && rnd() < 0.03) {
+    const n = rn(x, y);
+    if (n >= 0) {
+      const nt = type[n];
+      if (nt === MUD || (nt === WATER && sp === SP_VINE)) {
+        if (rnd() < (nt === WATER ? SP_SPROUT[sp] * 0.4 : SP_SPROUT[sp])) {
+          if (nt === WATER) spawn(n, 0); else type[n] = SOIL;
+          life[i] = 2 + ri(4);
+          if (sp === SP_TREE) aux[i] = (a & ~DIRR) | BR | (rnd() < 0.5 ? DIRR : 0);
+        }
+      }
+    }
+  }
+}
+const DROP = [[0, 1], [-1, 1], [1, 1], [-1, 0], [1, 0]];
+function dropSeed(x, y, sp) {
+  const o = ri(5);
+  for (let k = 0; k < 5; k++) {
+    const d = DROP[(o + k) % 5], nx = x + d[0], ny = y + d[1];
+    if (!inb(nx, ny)) continue;
+    const j = ny * W + nx;
+    if (type[j] === 0) { spawn(j, SEED); aux[j] = sp; return true; }
+  }
+  return false;
+}
+function seedUpd(x, y, i) {
+  if ((tick & 15) === (i & 15) && --life[i] === 0) { spawn(i, 0); return; }
+  if (y + 1 < H) {
+    const b = type[i + W], above = y > 0 ? type[i - W] : 0;
+    if (b === SOIL || b === MUD) {
+      if (above === WATER) { if (rnd() < 0.008 * growBoost) { sapling(i, SP_KELP, 1); return; } }
+      else if (rnd() < (b === MUD ? 0.02 : 0.0025) * light * growBoost) {
+        let sp = aux[i];
+        if (sp > 5) sp = pickSpecies();
+        if (sp === SP_KELP || sp === SP_CACTUS) sp = SP_GRASS;
+        if (b === MUD) type[i + W] = SOIL;
+        sapling(i, sp, b === MUD ? 1 : 0.6); return;
+      }
+    } else if (b === SAND) {
+      if (above === WATER) { if (rnd() < 0.008 * growBoost) { sapling(i, SP_KELP, 1); return; } }
+      else if (rnd() < 0.0015 * light * growBoost) { sapling(i, SP_CACTUS, 1); return; }
+    } else if ((b === ROCK || b === WALL || b === WOOD) && rnd() < 0.0006 * growBoost) {
+      sapling(i, SP_VINE, 0.7); return;
+    }
+  }
+  powder(x, y, i, 33, 0.5);
+}
+const ORTHO = [1, 3, 4, 6], MOSSY = new Uint8Array(NT);
+[ROCK, WALL, WOOD, SOIL, GLASS, ICE].forEach(t => MOSSY[t] = 1);
+function mossUpd(x, y, i) {
+  if (rnd() < 0.05) {
+    const n = rn(x, y);
+    if (n < 0) return;
+    const nt = type[n];
+    if (nt === WATER || nt === MUD || nt === STEAM) {
+      if (nt === MUD) type[n] = SOIL; else spawn(n, 0);
+      life[i] = Math.min(255, life[i] + 40);
+    } else if (nt === 0 && life[i] > 8 && rnd() < 0.3) {
+      const ny = (n / W) | 0, nx = n - ny * W;
+      let anchored = false;
+      for (const k of ORTHO) {
+        const ax = nx + NX[k], ay = ny + NY[k];
+        if (inb(ax, ay) && MOSSY[type[ay * W + ax]]) { anchored = true; break; }
+      }
+      if (anchored) { setCell(n, MOSS, 0, life[i] >> 1); life[i] >>= 1; }
+    }
+  }
+  if (life[i] > 0 && rnd() < 0.004) life[i]--;
+}
+function fishUpd(x, y, i) {
+  let wet = 0;
+  if (y > 0 && type[i - W] === WATER) wet++;
+  if (y + 1 < H && type[i + W] === WATER) wet++;
+  if (x > 0 && type[i - 1] === WATER) wet++;
+  if (x + 1 < W && type[i + 1] === WATER) wet++;
+  if (!wet) {
+    if (life[i] <= 3) { spawn(i, rnd() < 0.5 ? SMOKE : 0); return; }
+    life[i] -= 3;
+    powder(x, y, i, 29, 0.3);
+    return;
+  }
+  if (life[i] < 250) life[i] += 2;
+  if (rnd() < 0.3) {
+    const d = (aux[i] & 1) ? 1 : -1;
+    const dy = rnd() < 0.25 ? (rnd() < 0.5 ? -1 : 1) : 0;
+    const nx = x + d, ny = y + dy;
+    if (nx >= 0 && nx < W && ny >= 0 && ny < H && type[ny * W + nx] === WATER) swap(i, ny * W + nx);
+    else aux[i] ^= 1;
+    if (rnd() < 0.01) aux[i] ^= 1;
+  }
+  if (lastCounts[FISH] < 70 && rnd() < 0.0004) {
+    const n = rn(x, y);
+    if (n >= 0 && type[n] === WATER) spawn(n, FISH);
+  }
+}
+function beeSeek(x, y, i) {
+  for (let s = 0; s < 10; s++) {
+    const tx = x + ri(25) - 12, ty = y + ri(25) - 12;
+    if (!inb(tx, ty)) continue;
+    if (type[ty * W + tx] === FLOWER) {
+      const dx = Math.sign(tx - x), dy = Math.sign(ty - y);
+      aux[i] = 0x10 | (dx + 1) | ((dy + 1) << 2);
+      return;
+    }
+  }
+  if (rnd() < 0.3) aux[i] = 0;
+}
+function beeUpd(x, y, i) {
+  if ((tick & 7) === 0 && --life[i] === 0) { spawn(i, 0); return; }
+  if (rnd() < 0.25) {
+    const n = rn(x, y);
+    if (n >= 0) {
+      const nt = type[n];
+      if (nt === FLOWER) {
+        if (life[n] < 4) life[n]++;
+        if (rnd() < 0.08) { const fy0 = (n / W) | 0; if (dropSeed(n - fy0 * W, fy0, rnd() < 0.6 ? SP_FLOWER : SP_GRASS) && life[n] > 0) life[n]--; }
+        aux[i] = 0;
+      } else if (nt === FIRE || nt === LAVA || nt === ACID) { spawn(i, 0); return; }
+    }
+  }
+  if (rnd() < 0.05) beeSeek(x, y, i);
+  if (rnd() < 0.55) {
+    const a = aux[i];
+    let dx, dy;
+    if ((a & 0x10) && rnd() < 0.55) { dx = (a & 3) - 1; dy = ((a >> 2) & 3) - 1; }
+    else { dx = ri(3) - 1; dy = ri(3) - 1; }
+    const nx = x + dx, ny = y + dy;
+    if (nx >= 0 && nx < W && ny >= 0 && ny < H) {
+      const j = ny * W + nx;
+      if (type[j] === 0) swap(i, j);
+      else if (type[j] === WATER && rnd() < 0.1) spawn(i, 0);
+    }
+  }
+}
+
+/* =====================================================================
+   PER-ELEMENT UPDATES
+   ===================================================================== */
+const EVAP = 0.00025;
+function waterUpd(x, y, i) {
+  if (rnd() < 0.06) {
+    const n = rn(x, y);
+    if (n >= 0) {
+      const nt = type[n];
+      if (nt === SOIL && rnd() < 0.3) { type[n] = MUD; spawn(i, 0); return; }
+      if (nt === ASH && rnd() < 0.08) spawn(n, SOIL);
+    }
+  }
+  if (y > 0 && type[i - W] === 0 && !bg[i] && rnd() < EVAP * sun) { spawn(i, STEAM); return; }
+  if (y + 2 < H && (type[i + W] === LEAF || type[i + W] === FLOWER) && rnd() < 0.25) {
+    for (let k = i + 2 * W, n = 0; k < N && n < 5; k += W, n++) {
+      const t = type[k];
+      if (t === 0) { swap(i, k); return; }
+      if (t !== LEAF && t !== FLOWER && t !== PLANT) break;
+    }
+  }
+  liquid(x, y, i, 30, 5);
+}
+function acidUpd(x, y, i) {
+  if (rnd() < 0.25) {
+    const n = rn(x, y);
+    if (n >= 0) {
+      const nt = type[n];
+      if (nt === WATER) { if (rnd() < 0.02) { spawn(i, WATER); return; } }
+      else if (nt && !ACIDPROOF[nt] && rnd() < (nt === ROCK ? 0.06 : 0.3)) {
+        spawn(n, rnd() < 0.25 ? SMOKE : 0);
+        if (rnd() < 0.35) { spawn(i, 0); return; }
+      }
+    }
+  }
+  liquid(x, y, i, 31, 3);
+}
+function lavaUpd(x, y, i) {
+  if (rnd() < 0.25) {
+    const n = rn(x, y);
+    if (n >= 0) {
+      const nt = type[n];
+      if (nt === WATER) { spawn(n, STEAM); if (rnd() < 0.45) { spawn(i, ROCK); shade[i] = 3; return; } }
+      else if (nt === ICE || nt === SNOW) spawn(n, rnd() < 0.5 ? WATER : STEAM);
+      else if (nt === SAND && rnd() < 0.04) spawn(n, GLASS);
+      else if (nt === MUD && rnd() < 0.1) type[n] = SOIL;
+      else if (FLAM[nt] && rnd() < 0.6) ignite(n);
+      else if (nt === 0 && n < i - 1 && rnd() < 0.02) { spawn(n, FIRE); life[n] = 4 + ri(6); }
+    }
+  }
+  if (y > 0 && type[i - W] === 0 && rnd() < 0.0004) { spawn(i, ROCK); shade[i] = 3; return; }
+  if (rnd() < 0.45) liquid(x, y, i, 60, 1);
+}
+function steamUpd(x, y, i) {
+  if (--life[i] === 0) { spawn(i, rnd() < 0.5 ? WATER : 0); return; }
+  if (y < cloudLine && rnd() < 0.06) { spawn(i, CLOUD); life[i] = 1; return; }
+  if (y > 0) {
+    const u = type[i - W];
+    if (u === CLOUD) { if (life[i - W] < 250) life[i - W]++; spawn(i, 0); return; }
+    if (CAT[u] === C_STATIC && rnd() < 0.015) { spawn(i, WATER); return; }
+  }
+  gas(x, y, i);
+}
+function cloudUpd(x, y, i) {
+  const l = life[i];
+  if (l > 5) {
+    if (rnd() < 0.003 + l * 0.00006 && y + 1 < H && type[i + W] === 0) {
+      spawn(i + W, world.cold ? SNOW : WATER);
+      life[i] = l - 1;
+    }
+  } else if (rnd() < (l === 0 ? 0.0015 : 0.0002)) spawn(i, 0);
+}
+function iceUpd(x, y, i) {
+  if (rnd() < 0.08) {
+    const n = rn(x, y);
+    if (n < 0) return;
+    const nt = type[n];
+    if (HOT[nt]) { spawn(i, WATER); return; }
+    if (nt === WATER && life[i] > 0 && rnd() < 0.12) { spawn(n, ICE); life[n] = life[i] - 1; }
+  }
+}
+const GEN_OX = [0, 1, -1, 1, -1, 0, 1, -1], GEN_OY = [1, 1, 1, 0, 0, -1, -1, -1];
+function genUpd(x, y, i) {
+  const e = aux[i];
+  if (!e) {
+    const n = rn(x, y);
+    if (n >= 0) { const nt = type[n]; if (nt && CAT[nt] !== C_STATIC) aux[i] = nt; }
+    return;
+  }
+  if (shade[i] === 1 && (tick % 1200) >= 380) return;
+  let rate = life[i] ? life[i] / 256 : 0.2;
+  if (e === FISH || e === BEE) { if (lastCounts[e] > (e === BEE ? 40 : 60)) return; rate *= 0.06; }
+  else if (CAT[e] === C_STATIC) rate *= 0.08;
+  if (rnd() >= rate) return;
+  if (shade[i] === 1 && e === LAVA && rnd() < 0.12) launch(x + 0.5, y - 0.5, (rnd() - 0.5) * 2.4, -2.2 - rnd() * 2.6, LAVA, 0, ri(256));
+  const up = CAT[e] === C_GAS || e === BEE;
+  const s = rnd() < 0.5 ? -1 : 1, dy = up ? -1 : 1;
+  for (let k = 0; k < 8; k++) {
+    const ox = GEN_OX[k] * s, oy = GEN_OY[k] * dy;
+    const nx = x + ox, ny = y + oy;
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+    const j = ny * W + nx, tj = type[j];
+    if (tj === 0 || (e === FISH && tj === WATER)) { spawn(j, e); return; }
+  }
+  if (shade[i] === 1 && e === LAVA && y > 0 && (type[i - W] === ROCK || type[i - W] === LAVA)) {
+    for (let j = i - W, n = 0; j >= 0 && n < 12; j -= W, n++) {
+      if (type[j] === ROCK) { spawn(j, LAVA); return; }
+      if (type[j] !== LAVA) return;
+    }
+  }
+}
+function voidUpd(x, y, i) {
+  if (y > 0) { const t = type[i - W]; if (t && CAT[t] !== C_STATIC) spawn(i - W, 0); }
+  if (y + 1 < H) { const t = type[i + W]; if (t && CAT[t] !== C_STATIC) spawn(i + W, 0); }
+  if (x > 0) { const t = type[i - 1]; if (t && CAT[t] !== C_STATIC) spawn(i - 1, 0); }
+  if (x + 1 < W) { const t = type[i + 1]; if (t && CAT[t] !== C_STATIC) spawn(i + 1, 0); }
+}
+
+function upd(t, x, y, i) {
+  switch (t) {
+    case SAND: powder(x, y, i, 50, 0.9); return;
+    case SOIL: powder(x, y, i, 52, 0.07); return;
+    case MUD:
+      if (y > 0 && type[i - W] === 0 && rnd() < 0.0006 * sun) { type[i] = SOIL; return; }
+      powder(x, y, i, 55, 0.03); return;
+    case ASH: powder(x, y, i, 12, 0.5); return;
+    case POWDER: powder(x, y, i, 48, 0.8); return;
+    case SNOW:
+      if (rnd() < 0.08) {
+        const n = rn(x, y);
+        if (n >= 0 && (HOT[type[n]] || (type[n] === WATER && rnd() < 0.02))) { spawn(i, WATER); return; }
+      }
+      if (rnd() < 0.55) powder(x, y, i, 18, 0.45);
+      return;
+    case EMBER:
+      if (rnd() < 0.6 && --life[i] === 0) { spawn(i, ASH); return; }
+      if (rnd() < 0.15) {
+        const n = rn(x, y);
+        if (n >= 0) {
+          const nt = type[n];
+          if (nt === WATER) { spawn(i, ASH); if (rnd() < 0.5) spawn(n, STEAM); return; }
+          if (FLAM[nt] && rnd() < FLAM[nt] * 0.5) ignite(n);
+        }
+      }
+      powder(x, y, i, 40, 0.6); return;
+    case SEED: seedUpd(x, y, i); return;
+    case WATER: waterUpd(x, y, i); return;
+    case OIL: liquid(x, y, i, 20, 3); return;
+    case ACID: acidUpd(x, y, i); return;
+    case LAVA: lavaUpd(x, y, i); return;
+    case STEAM: steamUpd(x, y, i); return;
+    case SMOKE: if (--life[i] === 0) { spawn(i, 0); return; } if (rnd() < 0.7) gas(x, y, i); return;
+    case CLOUD: cloudUpd(x, y, i); return;
+    case FIRE: fireUpd(x, y, i); return;
+    case ICE: iceUpd(x, y, i); return;
+    case PLANT: plantUpd(x, y, i); return;
+    case LEAF: if ((aux[i] & 1) && rnd() < 0.00003 * light) dropSeed(x, y, SP_TREE); return;
+    case FLOWER: if (life[i] > 0 && rnd() < 0.00035 * light && dropSeed(x, y, rnd() < 0.65 ? SP_FLOWER : SP_GRASS)) life[i]--; return;
+    case MOSS: mossUpd(x, y, i); return;
+    case FISH: fishUpd(x, y, i); return;
+    case BEE: beeUpd(x, y, i); return;
+    case GEN: genUpd(x, y, i); return;
+    case VOID: voidUpd(x, y, i); return;
+  }
+}
+
+function driftClouds() {
+  const d = wind > 0.12 ? 1 : wind < -0.12 ? -1 : 0;
+  if (!d) return;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    let z = -1;
+    for (let x = 0; x < W; x++) if (type[row + x] !== CLOUD) { z = x; break; }
+    if (z < 0) continue;
+    let k = 1;
+    while (k < W) {
+      if (type[row + (z + k) % W] !== CLOUD) { k++; continue; }
+      let len = 0;
+      while (len < W && type[row + (z + k + len) % W] === CLOUD) len++;
+      const s0 = z + k, e0 = s0 + len - 1;
+      const ahead = d > 0 ? (e0 + 1) % W : (s0 - 1) % W;
+      if (type[row + ahead] === 0) {
+        if (d > 0) for (let p = e0; p >= s0; p--) swap(row + p % W, row + (p + 1) % W);
+        else for (let p = s0; p <= e0; p++) swap(row + p % W, row + (p - 1) % W);
+      }
+      k += len + 1;
+    }
+  }
+}
+
+function step() {
+  tick++; tk = (tick % 65535) + 1;
+  env();
+  if (boomQ.length) { const q = boomQ.splice(0, 12); for (let k = 0; k < q.length; k += 3) explode(q[k], q[k + 1], q[k + 2]); }
+  counts.fill(0);
+  for (let y = H - 1; y >= 0; y--) {
+    const row = y * W;
+    if (rnd() < 0.5) {
+      for (let x = 0; x < W; x++) { const i = row + x, t = type[i]; if (t) { counts[t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+    } else {
+      for (let x = W - 1; x >= 0; x--) { const i = row + x, t = type[i]; if (t) { counts[t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+    }
+  }
+  const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
+  if (tick % every === 0) driftClouds();
+  if (nf) updateFree();
+  lastCounts.set(counts);
+}
+
+/* =====================================================================
+   RENDER
+   ===================================================================== */
+const cv = $('#cv'), glowCv = $('#glow'), uiCv = $('#ui');
+const ctx = cv.getContext('2d'), gctx = glowCv.getContext('2d'), uctx = uiCv.getContext('2d');
+let img, px32, gimg, gl32, uimg, ui32;
+const pk = (r, g, b) => ((255 << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0;
+const pkA = (r, g, b, a) => (((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0;
+function mix(c, r, g, b, k) {
+  if (k > 1) k = 1;
+  const cr = c & 255, cg = (c >>> 8) & 255, cb = (c >>> 16) & 255;
+  return pk(cr + (r - cr) * k, cg + (g - cg) * k, cb + (b - cb) * k);
+}
+const LIT = new Uint32Array(NT * 4), SPL = new Uint32Array(24), FLL = new Uint32Array(6), WL = new Uint32Array(12), FIREL = new Uint32Array(5);
+const SKY = new Uint32Array(1024 * 4), BGL = new Uint32Array(3 * 4);
+let litK = 1, litKB = 1, MORTAR = 0, WSURF = 0, CLOUDL = new Uint32Array(6), KELPLEAF = 0, LEAFTOP = 0, FISHTAIL = 0, BEEDARK = 0, WINGC = 0;
+const GLOW_FIRE = pk(255, 140, 40), GLOW_LAVA = pk(235, 80, 20), GLOW_EMBER = pk(220, 90, 20), GLOW_SUN = pk(120, 96, 40);
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+const SKY_K = [
+  [-1.0, [7, 9, 28], [20, 24, 60]],
+  [-0.22, [9, 11, 36], [30, 32, 84]],
+  [-0.02, [44, 40, 110], [236, 120, 86]],
+  [0.12, [70, 108, 198], [250, 188, 122]],
+  [0.35, [52, 112, 212], [160, 214, 245]],
+  [1.0, [44, 104, 206], [150, 208, 242]],
+];
+function skyAt(alt) {
+  for (let k = 0; k < SKY_K.length - 1; k++) {
+    const a = SKY_K[k], b = SKY_K[k + 1];
+    if (alt <= b[0]) {
+      const t = clamp((alt - a[0]) / (b[0] - a[0]), 0, 1);
+      return [a[1].map((v, n) => v + (b[1][n] - v) * t), a[2].map((v, n) => v + (b[2][n] - v) * t)];
+    }
+  }
+  const l = SKY_K[SKY_K.length - 1]; return [l[1], l[2]];
+}
+const lit = (c, k, kb) => pk(c[0] * k, c[1] * k, c[2] * kb);
+function computeLighting() {
+  const k = 0.36 + 0.64 * sun, kb = Math.min(1, k + (1 - k) * 0.45);
+  litK = k; litKB = kb;
+  for (let t = 0; t < NT; t++) for (let s = 0; s < 4; s++) {
+    const c = BASE[t][s];
+    LIT[t * 4 + s] = EMIS[t] ? pk(c[0], c[1], c[2]) : lit(c, k, kb);
+  }
+  for (let s = 0; s < 6; s++) for (let q = 0; q < 4; q++) SPL[s * 4 + q] = lit(SPCOL[s][q], k, kb);
+  for (let s = 0; s < 6; s++) FLL[s] = lit(FLCOL[s], k, kb);
+  for (let d = 0; d < 3; d++) for (let q = 0; q < 4; q++) WL[d * 4 + q] = lit(WATERCOL[d][q], k, kb);
+  for (let s = 0; s < 5; s++) FIREL[s] = pk(FIRECOL[s][0], FIRECOL[s][1], FIRECOL[s][2]);
+  MORTAR = lit([58, 36, 34], k, kb);
+  WSURF = lit([140, 200, 255], k, kb);
+  LEAFTOP = lit([112, 206, 88], k, kb);
+  KELPLEAF = lit([110, 156, 52], k, kb);
+  FISHTAIL = lit([196, 84, 26], k, kb);
+  BEEDARK = pk(34, 28, 24);
+  WINGC = lit([232, 244, 255], k, kb);
+  const cl = [[243, 246, 251], [229, 234, 243], [205, 212, 226], [190, 198, 214], [150, 160, 180], [128, 138, 160]];
+  for (let s = 0; s < 6; s++) CLOUDL[s] = lit(cl[s], k, kb);
+  // sky with ordered dither between quantised bands
+  const sc = skyAt(sunAlt), top = sc[0], bot = sc[1];
+  const bands = 9, band = [];
+  for (let b = 0; b < bands; b++) { const t = b / (bands - 1); band.push(pk(top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t)); }
+  const hh = Math.max(1, H * 0.88);
+  for (let y = 0; y < H; y++) {
+    const g = Math.min(1, y / hh) * (bands - 1), b0 = Math.floor(g), fr = g - b0, b1 = Math.min(bands - 1, b0 + 1);
+    for (let xx = 0; xx < 4; xx++) SKY[y * 4 + xx] = fr * 16 > BAYER[(y & 3) * 4 + xx] + 0.5 ? band[b1] : band[b0];
+  }
+  // backdrops: 1 earth, 2 stone (variation index from bgv)
+  const kk = k * 0.9, kbb = kb * 0.9;
+  const EARTH = [[50, 35, 25], [44, 31, 22], [60, 43, 30], [38, 26, 19]], STONE = [[38, 42, 54], [33, 37, 48], [46, 50, 63], [27, 30, 40]];
+  for (let v = 0; v < 4; v++) { BGL[4 + v] = lit(EARTH[v], kk, kbb); BGL[8 + v] = lit(STONE[v], kk, kbb); }
+}
+function behind(i, x, y) {
+  const b = bg[i];
+  return b ? BGL[b * 4 + bgv[i]] : SKY[y * 4 + (x & 3)];
+}
+function special(t, i, x, y) {
+  switch (t) {
+    case WATER: {
+      if (vel[i] > 1) return WL[(shade[i] & 1) * 2];
+      if (y > 0) { const u = type[i - W]; if (u === 0 || CAT[u] === C_GAS) return WSURF; }
+      const deep = (y > 3 && type[i - 3 * W] === WATER) ? ((y > 7 && type[i - 7 * W] === WATER) ? 2 : 1) : 0;
+      return WL[deep * 4 + ((shade[i] + ((tick + x * 3) >> 5)) & 3)];
+    }
+    case FIRE: {
+      gl32[i] = GLOW_FIRE;
+      const l = life[i];
+      if (aux[i] & ANCH) return FIREL[1 + ri(3)];
+      let k = l > 18 ? 0 : l > 12 ? 1 : l > 7 ? 2 : l > 3 ? 3 : 4;
+      if (rnd() < 0.3 && k < 4) k++;
+      return FIREL[k];
+    }
+    case LAVA: gl32[i] = GLOW_LAVA; return LIT[LAVA * 4 + (((x * 3 + y * 5 + (tick >> 2) + shade[i]) >> 3) & 3)];
+    case EMBER: gl32[i] = GLOW_EMBER; return LIT[EMBER * 4 + ri(4)];
+    case PLANT: {
+      const sp = aux[i] & 7;
+      return SPL[sp * 4 + (life[i] > 0 ? 2 : (shade[i] & 3))];
+    }
+    case LEAF: {
+      if (y > 0 && type[i - W] === 0 && (shade[i] & 1)) return LEAFTOP;
+      return (aux[i] & 1) ? LIT[LEAF * 4 + (shade[i] & 3)] : (bg[i] === 0 && type[i + (y + 1 < H ? W : 0)] === WATER ? KELPLEAF : LIT[LEAF * 4 + ((shade[i] & 1) * 2)]);
+    }
+    case FLOWER: return FLL[aux[i] % 6];
+    case CLOUD: {
+      const l = life[i], s = shade[i] & 1;
+      return CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + s];
+    }
+    case STEAM: return mix(behind(i, x, y), 223, 233, 243, 0.26 + (shade[i] & 3) * 0.05);
+    case SMOKE: return mix(behind(i, x, y), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
+    case GLASS: {
+      const g = ((x + y + (shade[i] & 1)) % 7) === 0;
+      return mix(behind(i, x, y), 210, 244, 255, g ? 0.75 : 0.36);
+    }
+    case GEN: {
+      const e = aux[i];
+      const on = (((tick >> 4) + x + y) & 1) === 0;
+      if (!e) return on ? LIT[GEN * 4] : pk(40, 34, 20);
+      return on ? LIT[GEN * 4 + 1] : (EMIS[e] ? LIT[e * 4] : LIT[e * 4 + 2]);
+    }
+    case VOID: return rnd() < 0.035 ? pk(140, 80, 255) : LIT[VOID * 4 + (shade[i] & 3)];
+    case WALL: {
+      const m = (y & 3) === 0 || ((x + ((y >> 2) & 1) * 4) & 7) === 0;
+      return m ? MORTAR : LIT[WALL * 4 + (shade[i] & 3)];
+    }
+    case WOOD: return LIT[WOOD * 4 + ((y % 3) === 0 ? 3 : (shade[i] & 1) + ((x & 7) === 0 ? 2 : 0))];
+    case ICE: return (((x * 7 + y * 13 + shade[i]) & 31) === 0) ? pk(250, 254, 255) : LIT[ICE * 4 + (shade[i] & 3)];
+    case FISH: if (fishN < 4096) fishSeen[fishN++] = i; return LIT[FISH * 4 + (shade[i] & 3)];
+    case BEE: if (beeN < 4096) beeSeen[beeN++] = i; return (((tick >> 2) + i) & 1) ? LIT[BEE * 4 + (shade[i] & 1)] : BEEDARK;
+    case ACID: return LIT[ACID * 4 + ((shade[i] + (tick >> 3)) & 3)];
+  }
+  return LIT[t * 4 + (shade[i] & 3)];
+}
+const fishSeen = new Int32Array(4096), beeSeen = new Int32Array(4096);
+let fishN = 0, beeN = 0, glowOp = '';
+function render() {
+  computeLighting();
+  const P = px32;
+  gl32.fill(0);
+  fishN = 0; beeN = 0;
+  const nk = nightK;
+  for (let y = 0; y < H; y++) {
+    const row = y * W, s4 = y * 4;
+    for (let x = 0; x < W; x++) {
+      const i = row + x, t = type[i];
+      if (t === 0) {
+        const b = bg[i];
+        if (b) P[i] = BGL[b * 4 + bgv[i]];
+        else {
+          const st = stars[i];
+          if (st && nk > 0.04) {
+            const tw = ((tick >> 3) + i * 7) % 13 === 0 ? 0.35 : 1;
+            P[i] = mix(SKY[s4 + (x & 3)], 255, 250, 235, nk * tw * (0.3 + st * 0.2));
+          } else P[i] = SKY[s4 + (x & 3)];
+        }
+        continue;
+      }
+      P[i] = SPECIAL[t] ? special(t, i, x, y) : LIT[t * 4 + (shade[i] & 3)];
+    }
+  }
+  drawSunMoon();
+  // free particles
+  for (let k = 0; k < nf; k++) {
+    const x = fx[k] | 0, y = fy[k] | 0;
+    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+    const i = y * W + x, t = ft[k];
+    if (t === FIRE) { P[i] = FIREL[fl[k] > 16 ? 1 : fl[k] > 8 ? 2 : 3]; gl32[i] = GLOW_FIRE; }
+    else if (t === LAVA) { P[i] = LIT[LAVA * 4 + (fs[k] & 3)]; gl32[i] = GLOW_LAVA; }
+    else if (t === EMBER) { P[i] = LIT[EMBER * 4 + (fs[k] & 3)]; gl32[i] = GLOW_EMBER; }
+    else if (t === WATER) P[i] = WL[4 + (fs[k] & 3)];
+    else P[i] = LIT[t * 4 + (fs[k] & 3)];
+  }
+  // fish tails and bee wings
+  for (let k = 0; k < fishN; k++) {
+    const i = fishSeen[k], x = i % W, d = (aux[i] & 1) ? 1 : -1, tx = x - d;
+    if (tx >= 0 && tx < W && type[i - d] === WATER) P[i - d] = FISHTAIL;
+  }
+  if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) { const i = beeSeen[k]; if (i >= W && type[i - W] === 0) P[i - W] = mix(P[i - W], 232, 244, 255, 0.6); }
+  ctx.putImageData(img, 0, 0);
+  gctx.putImageData(gimg, 0, 0);
+  const go = (0.5 + 0.45 * (1 - sun)).toFixed(2);
+  if (go !== glowOp) { glowOp = go; glowCv.style.opacity = go; }
+}
+function drawSunMoon() {
+  const r = Math.max(3, Math.round(Math.min(W, H) * 0.035));
+  const path = (u) => [W * (0.06 + 0.88 * u), H * 0.78 - Math.sin(u * Math.PI) * H * 0.66];
+  if (dayT > 0.22 && dayT < 0.78) {
+    const [sx, sy] = path((dayT - 0.22) / 0.56);
+    const red = 1 - sstep(0.05, 0.4, sunAlt);
+    disc(sx, sy, r, (dx, dy) => {
+      const q = (dx * dx + dy * dy) / (r * r);
+      return q < 0.45 ? pk(255, 248 - red * 40, 200 - red * 90) : pk(255, 210 - red * 70, 74 - red * 30);
+    }, true);
+  }
+  const mt = (dayT + 0.5) % 1;
+  if (mt > 0.22 && mt < 0.78) {
+    const [mx, my] = path((mt - 0.22) / 0.56);
+    const k = 0.55 + 0.45 * nightK;
+    disc(mx, my, Math.max(2, r - 1), (dx, dy) => {
+      const crater = (((dx + 7) * 5 + (dy + 7) * 3) % 7) === 0 || (dx === 1 && dy === -1);
+      return crater ? pk(176 * k, 184 * k, 204 * k) : pk(226 * k, 232 * k, 244 * k);
+    }, false);
+  }
+}
+function disc(cx, cy, r, colFn, glow) {
+  const x0 = Math.floor(cx - r), x1 = Math.ceil(cx + r), y0 = Math.floor(cy - r), y1 = Math.ceil(cy + r);
+  for (let y = y0; y <= y1; y++) {
+    if (y < 0 || y >= H) continue;
+    for (let x = x0; x <= x1; x++) {
+      if (x < 0 || x >= W) continue;
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      if (dx * dx + dy * dy > r * r) continue;
+      const i = y * W + x;
+      if (type[i] || bg[i]) continue;
+      px32[i] = colFn(Math.round(dx), Math.round(dy));
+      if (glow) gl32[i] = GLOW_SUN;
+    }
+  }
+}
+
+/* =====================================================================
+   SOUND (tiny, synthesised)
+   ===================================================================== */
+const Sfx = {
+  ctx: null, out: null, on: true, lastBoom: 0,
+  init() {
+    if (this.ctx || !this.on) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.out = this.ctx.createGain(); this.out.gain.value = 0.16; this.out.connect(this.ctx.destination);
+    } catch (e) { this.ctx = null; }
+  },
+  tone(f, d, type = 'square', when = 0, vol = 0.5, slide = 1.5) {
+    if (!this.on || !this.ctx) return;
+    const t = this.ctx.currentTime + when, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * slide, t + d);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    o.connect(g); g.connect(this.out); o.start(t); o.stop(t + d + 0.02);
+  },
+  blip(f = 660) { this.tone(f, 0.05, 'square', 0, 0.35, 1.25); },
+  jingle() { [523, 659, 784, 1047].forEach((f, k) => this.tone(f, 0.08, 'square', k * 0.07, 0.3, 1.0)); },
+  boom(r) {
+    if (!this.on || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBoom < 0.09) return;
+    this.lastBoom = now;
+    const len = 0.25 + Math.min(0.5, r * 0.04);
+    const buf = this.ctx.createBuffer(1, Math.ceil(this.ctx.sampleRate * len), this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    let hold = 0, v = 0;
+    for (let n = 0; n < d.length; n++) { if (hold-- <= 0) { v = Math.random() * 2 - 1; hold = 3 + (n / d.length) * 18; } d[n] = v * (1 - n / d.length); }
+    const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+    src.buffer = buf; f.type = 'lowpass'; f.frequency.setValueAtTime(1600, now); f.frequency.exponentialRampToValueAtTime(70, now + len);
+    g.gain.setValueAtTime(Math.min(1, 0.45 + r * 0.04), now);
+    src.connect(f); f.connect(g); g.connect(this.out); src.start(now);
+  },
+};
+
+/* =====================================================================
+   WORLD GENERATION
+   ===================================================================== */
+function put(x, y, t) { if (!inb(x, y)) return -1; const i = y * W + x; spawn(i, t); return i; }
+function ellipse(cx, cy, rx, ry, fn) {
+  for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+    if (!inb(x, y)) continue;
+    const dx = (x - cx) / rx, dy = (y - cy) / ry;
+    if (dx * dx + dy * dy <= 1) fn(x, y, y * W + x);
+  }
+}
+function noise1(R, len, wl, oct) {
+  const out = new Float32Array(len); let amp = 1, tot = 0;
+  for (let o = 0; o < oct; o++) {
+    const step = Math.max(2, wl >> o), pts = Math.ceil(len / step) + 2, v = [];
+    for (let k = 0; k < pts; k++) v.push(R() * 2 - 1);
+    for (let x = 0; x < len; x++) { const f = x / step, k = f | 0, t = f - k, s = t * t * (3 - 2 * t); out[x] += amp * (v[k] * (1 - s) + v[k + 1] * s); }
+    tot += amp; amp *= 0.5;
+  }
+  for (let x = 0; x < len; x++) out[x] /= tot;
+  return out;
+}
+function noise2(R, w, h, cell) {
+  const gw = Math.ceil(w / cell) + 2, gh = Math.ceil(h / cell) + 2, g = new Float32Array(gw * gh);
+  for (let k = 0; k < g.length; k++) g[k] = R();
+  return (x, y) => {
+    const fx0 = x / cell, fy0 = y / cell, ix = fx0 | 0, iy = fy0 | 0;
+    let tx = fx0 - ix, ty = fy0 - iy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+    const a = g[iy * gw + ix], b = g[iy * gw + ix + 1], c = g[(iy + 1) * gw + ix], d = g[(iy + 1) * gw + ix + 1];
+    return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+  };
+}
+function heights(R, base, amp, wl, oct) {
+  const n = noise1(R, W, Math.max(4, wl | 0), oct), s = new Int16Array(W);
+  for (let x = 0; x < W; x++) s[x] = Math.round(base + n[x] * amp);
+  return s;
+}
+function addGen(x, y, e, rate, size, pulse) {
+  for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) {
+    const i = put(x + dx, y + dy, GEN);
+    if (i >= 0) { aux[i] = e; life[i] = rate || 0; shade[i] = pulse || 0; }
+  }
+}
+function cloudBlob(R, cx, cy, rx, ry, water) {
+  const parts = [[0, 0, 1, 1], [-0.45, -0.55, 0.55, 0.8], [0.35, -0.5, 0.5, 0.75], [0.72, 0.1, 0.45, 0.7], [-0.75, 0.15, 0.4, 0.65]];
+  for (const p of parts) ellipse(cx + p[0] * rx, cy + p[1] * ry, Math.max(1, rx * p[2]), Math.max(1, ry * p[3]), (x, y, i) => {
+    if (type[i] === 0) { spawn(i, CLOUD); life[i] = Math.max(1, water + ((R() * 7) | 0) - 3); }
+  });
+}
+function groundY(x, y0) {
+  let y = Math.max(0, y0);
+  while (y < H && (type[y * W + x] === 0 || type[y * W + x] === CLOUD)) y++;
+  return y;
+}
+function vegetate(R, x0, x1, y0, p) {
+  let lastTree = -99;
+  for (let x = Math.max(1, x0); x < Math.min(W - 1, x1); x++) {
+    if (p.skip && p.skip(x)) continue;
+    const y = groundY(x, y0);
+    if (y >= H || y < 3) continue;
+    const g = type[y * W + x], i = (y - 1) * W + x;
+    if (type[i] !== 0) continue;
+    if (g === SOIL || g === MUD) {
+      const r = R();
+      if (x - lastTree > p.gap && r < p.tree) { sapling(i, SP_TREE, 1); lastTree = x; }
+      else if (r < p.tree + p.flower) sapling(i, SP_FLOWER, 1);
+      else if (r < p.tree + p.flower + p.grass) sapling(i, SP_GRASS, 0.8);
+    } else if (g === SAND && p.cactus && R() < p.cactus) sapling(i, SP_CACTUS, 1);
+  }
+}
+function scatter(R, n, tries, fn) {
+  let made = 0;
+  for (let k = 0; k < tries && made < n; k++) {
+    const x = (R() * W) | 0, y = (R() * H) | 0;
+    if (fn(x, y, y * W + x)) made++;
+  }
+}
+function fishIn(R, n) { scatter(R, n, n * 400, (x, y, i) => { if (type[i] === WATER && y > 0 && type[i - W] === WATER) { spawn(i, FISH); return true; } return false; }); }
+function basin(surf, cx, rw, depth) {
+  for (let x = cx - rw; x <= cx + rw; x++) {
+    if (x < 0 || x >= W) continue;
+    const f = 1 - ((x - cx) / rw) ** 2;
+    surf[x] += Math.round(depth * Math.sqrt(Math.max(0, f)));
+  }
+  const l = Math.max(0, cx - rw - 1), r = Math.min(W - 1, cx + rw + 1);
+  const lvl = Math.min(surf[l], surf[r]) + 1;
+  for (let k = 0; k < 5; k++) {
+    if (l - k >= 0) surf[l - k] = Math.min(surf[l - k], lvl - 1 + k);
+    if (r + k < W) surf[r + k] = Math.min(surf[r + k], lvl - 1 + k);
+  }
+  return lvl;
+}
+function flatValley(surf, a, b) {
+  let m = 0;
+  for (let x = a; x < b; x++) m = Math.max(m, surf[x]);
+  let best = [a, 0], run = -1;
+  for (let x = a; x <= b; x++) {
+    if (x < b && surf[x] >= m - 3) { if (run < 0) run = x; }
+    else if (run >= 0) { if (x - run > best[1] * 2) best = [(run + x - 1) >> 1, (x - run) >> 1]; run = -1; }
+  }
+  return best;
+}
+function fillWater(x0, x1, level, surf) {
+  for (let x = Math.max(0, x0); x <= Math.min(W - 1, x1); x++)
+    for (let y = level; y < surf[x]; y++) if (inb(x, y) && type[y * W + x] === 0) spawn(y * W + x, WATER);
+}
+function lowestIn(surf, a, b) {
+  let best = a;
+  for (let x = a; x < b; x++) if (surf[x] > surf[best]) best = x;
+  return best;
+}
+function layers(surf, soilD, cave, opts) {
+  for (let x = 0; x < W; x++) {
+    const sd = soilD ? soilD(x) : 0;
+    for (let y = Math.max(0, surf[x]); y < H; y++) {
+      const d = y - surf[x], i = y * W + x;
+      if (d < sd) { spawn(i, opts.top || SOIL); bg[i] = d > 0 ? 1 : 0; }
+      else {
+        bg[i] = 2;
+        if (cave && d > sd + 9 && cave(x, y)) continue;
+        spawn(i, opts.deep || ROCK);
+      }
+    }
+  }
+}
+
+function genMeadow(R) {
+  const surf = heights(R, H * 0.57, H * 0.13, W / 3, 3);
+  const ponds = [], np = 1 + (R() < 0.6 ? 1 : 0);
+  for (let p = 0; p < np; p++) {
+    const cx = (W * (0.15 + 0.7 * R())) | 0, rw = (8 + R() * W * 0.07) | 0;
+    ponds.push([cx, rw, basin(surf, cx, rw, (6 + R() * 7) | 0)]);
+  }
+  const sd = noise1(R, W, 20, 2), cn = noise2(R, W, H, 11), cn2 = noise2(R, W, H, 5);
+  layers(surf, x => 6 + Math.round(sd[x] * 3), (x, y) => cn(x, y) * 0.8 + cn2(x, y) * 0.2 > 0.66, {});
+  const sandLens = noise2(R, W, H, 9);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (type[i] === ROCK && y > surf[x] + 16 && sandLens(x, y) > 0.8) spawn(i, SAND); }
+  for (const [cx, rw, lev] of ponds) {
+    for (let x = cx - rw; x <= cx + rw; x++) {
+      if (x < 0 || x >= W || surf[x] <= lev) continue;
+      for (let y = surf[x]; y < surf[x] + 5 && y < H; y++) spawn(y * W + x, y < surf[x] + 3 ? SAND : ROCK);
+    }
+    fillWater(cx - rw, cx + rw, lev, surf);
+  }
+  vegetate(R, 0, W, 0, { tree: 0.09, flower: 0.16, grass: 0.55, gap: 10 });
+  const nc = 2 + ((R() * 2) | 0);
+  for (let c = 0; c < nc; c++) cloudBlob(R, (W * R()) | 0, (H * (0.08 + R() * 0.07)) | 0, (8 + R() * W * 0.05) | 0, (3 + R() * 2) | 0, 10 + ((R() * 6) | 0));
+  if (R() < 0.8) {
+    let hx = (W * (0.1 + R() * 0.8)) | 0;
+    for (let tries = 0; tries < 20 && ponds.some(p => Math.abs(p[0] - hx) < p[1] + 8); tries++) hx = (W * (0.1 + R() * 0.8)) | 0;
+    stampAt('HIVE', hx, groundY(hx, 0) - 1, 1, true);
+  }
+  fishIn(R, 3 + ((R() * 4) | 0));
+}
+
+function genVolcano(R) {
+  const sea = (H * 0.66) | 0;
+  const fn = noise1(R, W, 30, 2), n = noise1(R, W, 14, 3);
+  const cx = (W * (0.38 + R() * 0.24)) | 0, peak = (H * (0.19 + R() * 0.06)) | 0, rad = W * (0.26 + R() * 0.08);
+  const surf = new Int16Array(W);
+  for (let x = 0; x < W; x++) {
+    const fl = Math.round(H * 0.88 + fn[x] * H * 0.05);
+    const d = Math.abs(x - cx) / rad;
+    const s = d < 1.3 ? Math.round(peak + (sea + 10 - peak) * Math.pow(d, 1.35) + n[x] * 3) : 9999;
+    surf[x] = Math.min(fl, s);
+  }
+  const cw = 4 + ((R() * 3) | 0), cd = 5 + ((R() * 3) | 0);
+  for (let x = cx - cw; x <= cx + cw; x++) if (x >= 0 && x < W) surf[x] = Math.max(surf[x], peak + Math.round(cd * (1 - ((x - cx) / cw) ** 2)));
+  for (let x = 0; x < W; x++) for (let y = Math.max(0, surf[x]); y < H; y++) { const i = y * W + x; spawn(i, ROCK); bg[i] = y > surf[x] + 1 ? 2 : 0; }
+  for (let x = 1; x < W - 1; x++) {
+    const s = surf[x], slope = Math.abs(surf[x + 1] - surf[x - 1]);
+    if (s >= sea - 5 && s <= sea + 6) for (let y = s; y < s + 3; y++) spawn(y * W + x, SAND);
+    else if (s < sea - 5 && slope <= 3 && Math.abs(x - cx) > cw + 2) for (let y = s; y < s + 3; y++) { spawn(y * W + x, SOIL); bg[y * W + x] = y > s ? 1 : 0; }
+    else if (s > sea + 6) for (let y = s; y < s + 2 && y < H; y++) spawn(y * W + x, SAND);
+  }
+  for (let x = 0; x < W; x++) for (let y = sea; y < surf[x]; y++) spawn(y * W + x, WATER);
+  const chY = (peak + (sea - peak) * 0.7) | 0, chRx = rad * 0.2, chRy = Math.max(4, H * 0.05);
+  ellipse(cx, chY, chRx, chRy, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
+  for (let y = surf[cx] + 2; y < chY; y++) for (let x = cx - 1; x <= cx + 1; x++) if (inb(x, y)) { spawn(y * W + x, LAVA); bg[y * W + x] = 2; }
+  addGen(cx - 1, surf[cx], LAVA, 90, 2, 1);
+  vegetate(R, 0, W, 0, { tree: 0.1, flower: 0.18, grass: 0.5, gap: 8 });
+  for (let x = 2; x < W - 2; x++) if (surf[x] > sea + 6 && R() < 0.07 && type[(surf[x] - 1) * W + x] === WATER) sapling((surf[x] - 1) * W + x, SP_KELP, 1);
+  fishIn(R, 10 + ((R() * 6) | 0));
+  cloudBlob(R, (W * R()) | 0, (H * 0.08) | 0, (8 + R() * W * 0.05) | 0, 3, 11);
+}
+
+function genGlacier(R) {
+  world.cold = true;
+  const n = noise1(R, W, Math.max(20, (W / 3.2) | 0), 3), n2 = noise1(R, W, 9, 2);
+  const surf = new Int16Array(W);
+  for (let x = 0; x < W; x++) {
+    const r = clamp(1 - Math.abs(n[x] * 2.3), 0, 1);
+    surf[x] = Math.round(H * 0.74 - Math.pow(r, 1.5) * H * 0.5 + n2[x] * 2);
+  }
+  const fv = flatValley(surf, (W * 0.08) | 0, (W * 0.92) | 0);
+  const lx = fv[0], lw = clamp(fv[1] - 2, 8, (W * 0.13) | 0);
+  const lev = basin(surf, lx, lw, (9 + R() * 6) | 0);
+  const inLake = x => x >= lx - lw && x <= lx + lw;
+  const treeLine = H * 0.6;
+  for (let x = 0; x < W; x++) for (let y = Math.max(0, surf[x]); y < H; y++) {
+    const i = y * W + x, d = y - surf[x];
+    if (surf[x] > treeLine && d < 3 && !inLake(x)) { spawn(i, SOIL); bg[i] = d > 0 ? 1 : 0; }
+    else { spawn(i, ROCK); bg[i] = d > 1 ? 2 : 0; }
+  }
+  fillWater(lx - lw, lx + lw, lev, surf);
+  for (let x = lx - lw; x <= lx + lw; x++) for (let y = lev; y < lev + 3; y++) if (inb(x, y) && type[y * W + x] === WATER) { spawn(y * W + x, ICE); life[y * W + x] = 2; }
+  for (let x = 1; x < W - 1; x++) {
+    if (surf[x] >= treeLine || inLake(x)) continue;
+    const steep = Math.abs(surf[x + 1] - surf[x - 1]) > 3;
+    const depth = steep ? 1 : Math.round(2 + (treeLine - surf[x]) / H * 12);
+    for (let y = surf[x] - depth; y < surf[x]; y++) if (inb(x, y) && type[y * W + x] === 0) spawn(y * W + x, SNOW);
+  }
+  const mx = lowestIn(surf.map(v => -v), (W * 0.1) | 0, (W * 0.9) | 0);
+  ellipse(mx, surf[mx] + H * 0.22, 7 + R() * 6, 3 + R() * 2, (x, y, i) => { if (y > surf[x] + 8) { spawn(i, LAVA); bg[i] = 2; } });
+  for (let t = 0; t < 40; t++) {
+    const gx = (W * (0.05 + R() * 0.9)) | 0;
+    if (surf[gx] <= treeLine + 2 || Math.abs(gx - lx) < lw + 8) continue;
+    addGen(gx, surf[gx], STEAM, 9, 1, 0);
+    break;
+  }
+  vegetate(R, 0, W, 0, { tree: 0.16, flower: 0.05, grass: 0.35, gap: 5 });
+  fishIn(R, 3 + ((R() * 3) | 0));
+  const nc = 2 + ((R() * 2) | 0);
+  for (let c = 0; c < nc; c++) cloudBlob(R, (W * R()) | 0, (H * (0.06 + R() * 0.05)) | 0, (9 + R() * W * 0.04) | 0, 3, 9 + ((R() * 5) | 0));
+}
+
+function genCavern(R) {
+  const surf = heights(R, H * 0.13, H * 0.03, 30, 2);
+  layers(surf, () => 4, null, {});
+  const c1 = noise2(R, W, H, 13), c2 = noise2(R, W, H, 6);
+  for (let x = 0; x < W; x++) for (let y = surf[x] + 9; y < H - 2; y++) {
+    if (c1(x, y) * 0.75 + c2(x, y) * 0.25 > 0.57) spawn(y * W + x, 0);
+  }
+  for (let k = 0; k < 3; k++) {
+    let x = W * (0.15 + R() * 0.7), y = surf[x | 0] + 5, ang = Math.PI / 2 + (R() - 0.5);
+    for (let s = 0; s < H * 1.6 && y < H - 4; s++) {
+      x += Math.cos(ang); y += Math.sin(ang) * 0.8; ang += (R() - 0.5) * 0.5;
+      ang = clamp(ang, 0.25, Math.PI - 0.25);
+      if (x < 3 || x > W - 4) ang = Math.PI - ang;
+      const rr = 2 + R() * 1.5;
+      ellipse(x, y, rr, rr, (cx, cy, i) => { if (type[i] === ROCK || type[i] === SOIL) { spawn(i, 0); bg[i] = cy > surf[cx] + 3 ? 2 : 1; } });
+    }
+  }
+  const wl = (H * 0.7) | 0, ll = (H * 0.9) | 0;
+  for (let y = wl; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (type[i] === 0 && bg[i]) spawn(i, y >= ll ? LAVA : WATER); }
+  const drips = [];
+  scatter(R, 9, 4000, (x, y, i) => {
+    if (y < surf[x] + 10 || y > H * 0.62 || type[i] !== 0 || type[i - W] !== ROCK) return false;
+    addGen(x, y - 1, WATER, 4, 1, 0); drips.push([x, y]); return true;
+  });
+  for (const [dx0, dy0] of drips) scatter(R, 14, 160, (x, y, i) => {
+    x = dx0 + ((R() * 13) | 0) - 6; y = dy0 + ((R() * 13) | 0) - 6;
+    if (!inb(x, y)) return false; i = y * W + x;
+    if (type[i] !== 0) return false;
+    if (!(type[i + 1] === ROCK || type[i - 1] === ROCK || type[i + W] === ROCK || type[i - W] === ROCK)) return false;
+    spawn(i, MOSS); life[i] = 70; return true;
+  });
+  scatter(R, 9, 3000, (x, y, i) => {
+    if (y < surf[x] + 10 || y > H - 6 || type[i] !== 0 || type[i + W] !== ROCK) return false;
+    const h = 2 + ((R() * 4) | 0);
+    for (let k = 0; k < h; k++) { put(x, y - k, GLASS); if (k < h - 1 && R() < 0.6) put(x + (R() < 0.5 ? -1 : 1), y - k, GLASS); }
+    return true;
+  });
+  for (let k = 0; k < 2; k++) {
+    const x = W * (0.1 + R() * 0.8), y = H * (0.3 + R() * 0.3);
+    ellipse(x, y, 4 + R() * 3, 2 + R() * 1.5, (cx, cy, i) => { if (type[i] === ROCK) spawn(i, POWDER); });
+  }
+  ellipse(W * (0.15 + R() * 0.7), H * (0.45 + R() * 0.15), 7 + R() * 5, 3 + R() * 2, (cx, cy, i) => { if (type[i] === ROCK) spawn(i, OIL); });
+  scatter(R, 7, 4000, (x, y, i) => {
+    if (y < surf[x] + 10 || y > H * 0.6 || type[i] !== 0 || type[i - W] !== ROCK) return false;
+    sapling(i, SP_VINE, 1); return true;
+  });
+  scatter(R, 2, 4000, (x, y, i) => {
+    if (y < H * 0.25 || y > H * 0.65 || type[i] !== 0 || type[i + W] !== ROCK || type[i - W] !== 0) return false;
+    addGen(x, y + 1, FIRE, 40, 1, 0); return true;
+  });
+  vegetate(R, 0, W, 0, { tree: 0.08, flower: 0.15, grass: 0.6, gap: 9 });
+  fishIn(R, 5 + ((R() * 4) | 0));
+}
+
+function genDunes(R) {
+  windBase = (R() < 0.5 ? -1 : 1) * (0.3 + R() * 0.3);
+  const base = heights(R, H * 0.82, H * 0.04, 40, 2), dn = noise1(R, W, W / 4, 2), ph = R() * 6;
+  const surf = new Int16Array(W);
+  for (let x = 0; x < W; x++) surf[x] = Math.round(H * 0.58 + dn[x] * H * 0.12 + Math.sin(x * 0.09 + ph) * 2);
+  const ox = lowestIn(surf, (W * 0.15) | 0, (W * 0.85) | 0), ow = (9 + R() * 8) | 0;
+  const lev = basin(surf, ox, ow, (5 + R() * 4) | 0);
+  for (let x = 0; x < W; x++) for (let y = Math.max(0, surf[x]); y < H; y++) {
+    const i = y * W + x;
+    if (y < base[x]) { spawn(i, SAND); bg[i] = y > surf[x] ? 1 : 0; } else { spawn(i, ROCK); bg[i] = 2; }
+  }
+  for (let x = ox - ow - 3; x <= ox + ow + 3; x++) {
+    if (x < 0 || x >= W) continue;
+    for (let y = surf[x]; y < surf[x] + 2; y++) if (inb(x, y) && type[y * W + x] === SAND) spawn(y * W + x, SOIL);
+  }
+  fillWater(ox - ow, ox + ow, lev, surf);
+  for (let x = ox - ow - 3; x <= ox + ow + 3; x++) {
+    if (x < 1 || x >= W - 1 || surf[x] > lev) continue;
+    const i = (surf[x] - 1) * W + x;
+    if (type[i] === 0) { if (x === ox - ow - 2 || x === ox + ow + 2) sapling(i, SP_TREE, 1); else if (R() < 0.6) sapling(i, R() < 0.3 ? SP_FLOWER : SP_GRASS, 1); }
+  }
+  let last = -99;
+  for (let x = 3; x < W - 3; x++) {
+    if (Math.abs(x - ox) < ow + 6) continue;
+    if (x - last > 14 && R() < 0.06) { const i = (surf[x] - 1) * W + x; if (type[i] === 0) { sapling(i, SP_CACTUS, 1); last = x; } }
+  }
+  let lx = (W * (0.1 + R() * 0.8)) | 0;
+  if (Math.abs(lx - ox) < ow + 10) lx = (lx + (W >> 1)) % W;
+  const ly = base[lx] + 6;
+  ellipse(lx, ly, 9 + R() * 4, 3 + R() * 1.5, (x, y, i) => { spawn(i, LAVA); bg[i] = 2; });
+  for (let y = base[lx] - 1; y < ly; y++) for (let x = lx - 1; x <= lx + 1; x++) if (inb(x, y) && type[y * W + x] === ROCK) spawn(y * W + x, 0);
+  let hx = (W * (0.1 + R() * 0.8)) | 0;
+  for (let tries = 0; tries < 20 && (Math.abs(hx - ox) < ow + 14 || Math.abs(hx - lx) < 16); tries++) hx = (W * (0.1 + R() * 0.8)) | 0;
+  ruins(R, hx);
+  fishIn(R, 2);
+  if (R() < 0.5) cloudBlob(R, (W * R()) | 0, (H * 0.07) | 0, 7, 2, 8);
+}
+function ruins(R, cx) {
+  const n = 3 + ((R() * 2) | 0), x0 = cx - n * 3;
+  let prevTop = -1;
+  for (let k = 0; k < n; k++) {
+    const px = x0 + k * 6, base = Math.max(groundY(px, 0), groundY(px + 1, 0));
+    if (px < 1 || px + 2 >= W || base >= H) { prevTop = -1; continue; }
+    const top = base - (5 + ((R() * 11) | 0));
+    for (let y = top; y < Math.min(H, base + 3); y++) { put(px, y, WALL); put(px + 1, y, WALL); }
+    if (prevTop >= 0 && R() < 0.6) { const ly = Math.max(top, prevTop); for (let x = px - 6; x <= px + 1; x++) put(x, ly, WALL); }
+    prevTop = top;
+  }
+}
+
+function genOil(R) {
+  const surf = heights(R, H * 0.6, H * 0.05, W / 3, 2);
+  layers(surf, () => 4, null, {});
+  ellipse(W * (0.3 + R() * 0.4), H * 0.83, W * 0.25, H * 0.07, (x, y, i) => { spawn(i, OIL); bg[i] = 2; });
+  const used = [];
+  const spot = (w) => {
+    for (let t = 0; t < 60; t++) {
+      const x = (4 + R() * (W - w - 8)) | 0;
+      if (used.every(([a, b]) => x + w + 10 < a || x > b + 10)) { used.push([x, x + w]); return x; }
+    }
+    return -1;
+  };
+  // level a pad of ground: rock fill below, air above
+  const pad = (x0, x1, gy) => {
+    for (let x = x0; x <= x1; x++) {
+      if (x < 0 || x >= W) continue;
+      for (let y = gy + 1; y < surf[x]; y++) put(x, y, ROCK);
+      for (let y = surf[x]; y <= gy; y++) if (inb(x, y)) { spawn(y * W + x, 0); bg[y * W + x] = 0; }
+      surf[x] = gy + 1;
+    }
+  };
+  // pump jack: derrick over a glass storage tank
+  const tx = spot(26);
+  if (tx >= 0) {
+    let gy = 0; for (let x = tx; x <= tx + 25; x++) gy = Math.max(gy, surf[x] - 1);
+    pad(tx, tx + 25, gy);
+    for (let y = gy - 10; y <= gy; y++) { put(tx, y, GLASS); put(tx + 13, y, GLASS); }
+    for (let x = tx; x <= tx + 13; x++) put(x, gy, GLASS);
+    const dl = tx + 16, dr = tx + 25, top = gy - 20;
+    for (let y = top; y <= gy; y++) {
+      const k = (y - top) / (gy - top);
+      put(Math.round(dl + 3 - 3 * k), y, WOOD); put(Math.round(dr - 3 + 3 * k), y, WOOD);
+      if ((gy - y) % 6 === 0) for (let x = Math.round(dl + 3 - 3 * k); x <= Math.round(dr - 3 + 3 * k); x++) put(x, y, WOOD);
+    }
+    for (let x = tx + 6; x <= dr - 3; x++) put(x, top, WOOD);
+    addGen(tx + 6, top + 1, OIL, 30, 2, 0);
+  }
+  // gas flare on a brick stack
+  const fxp = spot(3);
+  if (fxp >= 0) {
+    const gy = Math.max(surf[fxp], surf[fxp + 1]) - 1;
+    pad(fxp, fxp + 1, gy);
+    for (let y = gy - 22; y <= gy; y++) { put(fxp, y, WALL); put(fxp + 1, y, WALL); }
+    addGen(fxp, gy - 23, FIRE, 70, 1, 0); addGen(fxp + 1, gy - 23, FIRE, 70, 1, 0);
+  }
+  // powder shed
+  const sx = spot(11);
+  if (sx >= 0) {
+    let gy = 0; for (let x = sx; x <= sx + 10; x++) gy = Math.max(gy, surf[x] - 1);
+    pad(sx, sx + 10, gy);
+    stampAt('SHED', sx + 5, gy, 1, true);
+  }
+  // tar pits
+  for (let k = 0; k < 2; k++) {
+    const pw = (4 + R() * 6) | 0, px = spot(pw * 2 + 1);
+    if (px < 0) continue;
+    const cx = px + pw, old = surf.slice(), lev = basin(surf, cx, pw, 3 + ((R() * 2) | 0));
+    for (let x = cx - pw; x <= cx + pw; x++) {
+      if (x < 0 || x >= W) continue;
+      for (let y = Math.min(lev, old[x]); y < surf[x]; y++) {
+        if (!inb(x, y)) continue;
+        const i = y * W + x;
+        if (y >= lev) { spawn(i, OIL); bg[i] = 0; } else if (y >= old[x]) { spawn(i, 0); bg[i] = 0; }
+      }
+    }
+  }
+  vegetate(R, 0, W, 0, { tree: 0.06, flower: 0.08, grass: 0.5, gap: 12, skip: x => fxp >= 0 && x > fxp - 10 && x < fxp + 12 });
+  cloudBlob(R, (W * R()) | 0, (H * 0.08) | 0, (8 + R() * 10) | 0, 3, 11);
+}
+
+function genIsles(R) {
+  const sea = (H * 0.86) | 0, bed = heights(R, H * 0.95, H * 0.02, 30, 2);
+  for (let x = 0; x < W; x++) for (let y = sea; y < H; y++) spawn(y * W + x, y >= bed[x] ? (y < bed[x] + 2 ? SAND : ROCK) : WATER);
+  const isles = [], n = 3 + ((R() * 3) | 0);
+  for (let t = 0; t < 60 && isles.length < n; t++) {
+    const rx = W * (0.07 + R() * 0.07), cx = rx + 2 + R() * (W - rx * 2 - 4), cy = H * (0.24 + R() * 0.36);
+    if (isles.some(s => Math.abs(s[0] - cx) < s[2] + rx + 6 && Math.abs(s[1] - cy) < H * 0.22)) continue;
+    isles.push([cx, cy, rx]);
+  }
+  for (const [cx, cy, rx] of isles) {
+    const depth = rx * (0.8 + R() * 0.5), nn = noise1(R, W, 8, 2);
+    for (let x = Math.ceil(cx - rx); x <= Math.floor(cx + rx); x++) {
+      if (x < 0 || x >= W) continue;
+      const f = 1 - ((x - cx) / rx) ** 2; if (f <= 0) continue;
+      const top = Math.round(cy - f * 3 + nn[x] * 1.5), bot = Math.round(cy + Math.pow(f, 0.7) * depth);
+      for (let y = top; y <= bot; y++) if (inb(x, y)) spawn(y * W + x, y < top + 3 ? SOIL : ROCK);
+    }
+    vegetate(R, Math.ceil(cx - rx), Math.floor(cx + rx), (cy - 12) | 0, { tree: 0.12, flower: 0.18, grass: 0.55, gap: 8 });
+    for (let v = 0; v < 3; v++) {
+      const x = Math.round(cx + (R() - 0.5) * rx * 1.2);
+      if (x < 0 || x >= W) continue;
+      let y = (cy | 0) + 1; while (y < H - 1 && type[y * W + x] !== 0) y++;
+      if (y < sea - 4 && type[(y - 1) * W + x] === ROCK) sapling(y * W + x, SP_VINE, 1);
+    }
+  }
+  const falls = Math.min(isles.length, 1 + ((R() * 2) | 0));
+  for (let k = 0; k < falls; k++) {
+    const [cx, cy, rx] = isles[k], x = Math.round(cx + (R() < 0.5 ? -1 : 1) * rx * 0.55);
+    if (x >= 0 && x < W) addGen(x, groundY(x, (cy - 12) | 0) - 1, WATER, 6, 1, 0);
+  }
+  if (isles.length) { const [cx, cy] = isles[isles.length - 1]; const x = Math.round(cx); stampAt('HIVE', x, groundY(x, (cy - 12) | 0) - 1, 1, true); }
+  for (let x = 2; x < W - 2; x++) if (R() < 0.06) { const i = (bed[x] - 1) * W + x; if (type[i] === WATER) sapling(i, SP_KELP, 1); }
+  fishIn(R, 8 + ((R() * 5) | 0));
+  for (let c = 0; c < 3; c++) cloudBlob(R, (W * R()) | 0, (H * (0.07 + R() * 0.08)) | 0, (7 + R() * W * 0.04) | 0, 3, 10 + ((R() * 6) | 0));
+}
+
+function genGlasshouse(R) {
+  const gy = (H * 0.8) | 0;
+  const surf = new Int16Array(W).fill(gy);
+  layers(surf, () => 3, null, {});
+  const nb = W < 230 ? 3 : 4, gap = Math.max(6, (W * 0.04) | 0);
+  const bw = Math.floor((W - gap * (nb + 1)) / nb), bh = Math.max(20, (H * 0.44) | 0);
+  const kinds = ['forest', 'desert', 'aquarium', 'grotto'].sort(() => R() - 0.5).slice(0, nb);
+  for (let b = 0; b < nb; b++) {
+    const x0 = gap + b * (bw + gap), x1 = x0 + bw - 1, y1 = gy - 1, y0 = y1 - bh;
+    const kind = kinds[b], mid = (x0 + x1) >> 1;
+    for (let y = y0; y <= y1; y++) { put(x0, y, GLASS); put(x1, y, GLASS); }
+    for (let x = x0; x <= x1; x++) { put(x, y1, GLASS); if (Math.abs(x - mid) > 1) put(x, y0, GLASS); }
+    const fill = (rows, t) => { for (let y = y1 - rows; y < y1; y++) for (let x = x0 + 1; x < x1; x++) put(x, y, t); };
+    if (kind === 'forest') {
+      fill(5, SOIL);
+      for (let x = x0 + 2; x < x1 - 1; x++) { const r = R(); const i = (y1 - 6) * W + x; if (x === mid) sapling(i, SP_TREE, 0.8); else if (r < 0.25) sapling(i, SP_FLOWER, 1); else if (r < 0.75) sapling(i, SP_GRASS, 1); }
+      addGen(mid, y0 + 1, WATER, 8, 1, 0);
+      addGen(x0 + 2, y0 + 1, BEE, 0, 1, 0);
+    } else if (kind === 'desert') {
+      fill(6, SAND);
+      for (let k = 0; k < 3; k++) { const x = x0 + 3 + Math.round((k + 0.5) * (bw - 6) / 3); sapling((y1 - 7) * W + x, SP_CACTUS, 1); }
+    } else if (kind === 'aquarium') {
+      fill(3, SAND);
+      const wl = y0 + Math.round(bh * 0.3);
+      for (let y = wl; y < y1 - 3; y++) for (let x = x0 + 1; x < x1; x++) put(x, y, WATER);
+      for (let x = x0 + 2; x < x1 - 1; x += 3 + ((R() * 3) | 0)) sapling((y1 - 4) * W + x, SP_KELP, 1);
+      let f = 0; for (let t = 0; t < 400 && f < 5; t++) { const x = x0 + 1 + ((R() * (bw - 2)) | 0), y = wl + 2 + ((R() * (y1 - wl - 6)) | 0); if (type[y * W + x] === WATER) { spawn(y * W + x, FISH); f++; } }
+    } else {
+      fill(3, ROCK);
+      const sh = y1 - 3 - Math.round(bh * 0.4);
+      for (let x = x0 + 1; x < x0 + Math.round(bw * 0.55); x++) put(x, sh, ROCK);
+      for (let x = x0 + 1; x < x1; x++) { if (R() < 0.5) { const i = (y1 - 4) * W + x; spawn(i, MOSS); life[i] = 80; } }
+      for (let x = x0 + 1; x < x0 + Math.round(bw * 0.55); x++) if (R() < 0.4) { const i = (sh - 1) * W + x; spawn(i, MOSS); life[i] = 60; }
+      addGen(mid, y0 + 1, WATER, 6, 1, 0);
+      for (let k = 0; k < 3; k++) { const x = x0 + 2 + ((R() * (bw - 4)) | 0); sapling((y0 + 1) * W + x, SP_VINE, 0.8); }
+    }
+  }
+  vegetate(R, 0, W, 0, { tree: 0, flower: 0.2, grass: 0.7, gap: 99 });
+  cloudBlob(R, (W * R()) | 0, (H * 0.08) | 0, (8 + R() * 8) | 0, 3, 13);
+}
+
+const SCN = [
+  { id: 'meadow', name: 'VERDANT VALE', gen: genMeadow },
+  { id: 'volcano', name: 'EMBER ISLE', gen: genVolcano },
+  { id: 'glacier', name: 'FROSTBOUND', gen: genGlacier },
+  { id: 'cavern', name: 'HOLLOW DEEP', gen: genCavern },
+  { id: 'dunes', name: 'GLASS DUNES', gen: genDunes },
+  { id: 'oil', name: 'TAR FLATS', gen: genOil },
+  { id: 'isles', name: 'SKY ISLES', gen: genIsles },
+  { id: 'glass', name: 'GLASSHOUSE', gen: genGlasshouse },
+  { id: 'blank', name: 'BLANK SLATE', gen: () => {} },
+];
+
+/* =====================================================================
+   STAMPS
+   ===================================================================== */
+const STAMPS = {
+  BUCKET: ['W         W', 'W         W', 'W         W', 'W         W', 'WW       WW', ' WWWWWWWWW '],
+  FUNNEL: ['G           G', ' G         G ', '  G       G  ', '   G     G   ', '    G   G    ', '     G G     ', '     G G     '],
+  RAMP: ['WW          ', 'WWWW        ', '  WWWW      ', '    WWWW    ', '      WWWW  ', '        WWWW', '          WW'],
+  PLANTER: ['D s  s  s  sD', 'DSSSSSSSSSSSD', 'DSSSSSSSSSSSD', 'DDDDDDDDDDDDD'],
+  TERRARIUM: ['GGGGGG GGGGGG', 'G     r     G', 'G           G', 'G           G', 'G           G', 'G           G', 'G  s  s  s  G', 'GSSSSSSSSSSSG', 'GSSSSSSSSSSSG', 'GGGGGGGGGGGGG'],
+  HOUSE: ['      D      ', '     DDD     ', '    DDDDD    ', '   DDDDDDD   ', '  DDDDDDDDD  ', ' DDDDDDDDDDD ', '  D       D  ', '  D  GGG  D  ', '  D  GGG  D  ', '  D       D  ', '  D       D  ', '  DDDDDDDDD  '],
+  HIVE: [' DDDDD ', 'DD   DD', 'D  b  D', 'D     D', 'DDD DDD'],
+  BRIDGE: ['D    D    D    D    D', 'DDDDDDDDDDDDDDDDDDDDD', ' D                 D '],
+  SHED: ['  DDDDDDD  ', ' DDDDDDDDD ', 'DDDDDDDDDDD', 'D PPPPPPP D', 'D PPPPPPP D', 'DDDDDDDDDDD'],
+};
+const STAMP_LIST = ['BUCKET', 'FUNNEL', 'RAMP', 'PLANTER', 'TERRARIUM', 'HOUSE', 'HIVE', 'BRIDGE'];
+const STAMP_CH = { W: WALL, G: GLASS, D: WOOD, R: ROCK, S: SOIL, A: SAND, w: WATER, s: SEED, m: MOSS, P: POWDER, r: GEN, b: GEN };
+function stampCells(name, cx, by, sc, fn) {
+  const rows = STAMPS[name], h = rows.length, w = rows[0].length;
+  const x0 = Math.round(cx - (w * sc) / 2), y0 = by - h * sc + 1;
+  for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
+    const ch = rows[r][c];
+    if (ch === ' ') continue;
+    for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) {
+      const x = x0 + c * sc + b, y = y0 + r * sc + a;
+      if (inb(x, y)) fn(x, y, y * W + x, ch);
+    }
+  }
+}
+function stampAt(name, cx, by, sc, force) {
+  stampCells(name, cx, by, sc, (x, y, i, ch) => {
+    const t = STAMP_CH[ch];
+    if (t === undefined) return;
+    const cur = type[i];
+    if (!force && CAT[t] !== C_STATIC && cur !== 0 && CAT[cur] !== C_GAS) return;
+    spawn(i, t);
+    if (ch === 'r') { aux[i] = WATER; life[i] = 8; shade[i] = 0; }
+    else if (ch === 'b') { aux[i] = BEE; life[i] = 0; shade[i] = 0; }
+  });
+}
+
+/* =====================================================================
+   WORLD LIFECYCLE
+   ===================================================================== */
+const stage = $('#stage'), screenEl = $('#screen');
+let prewarm = 0, dirty = true, uiDirty = true, cellCss = 4;
+function measure() {
+  const r = stage.getBoundingClientRect();
+  const aw = Math.max(160, r.width - 16), ah = Math.max(120, r.height - 16);
+  let s = Math.max(2, Math.ceil(Math.sqrt((aw * ah) / 72000)));
+  let w = Math.floor(aw / s), h = Math.floor(ah / s);
+  while (w * h > 92000) { s++; w = Math.floor(aw / s); h = Math.floor(ah / s); }
+  return [Math.max(96, w), Math.max(72, h)];
+}
+function fit() {
+  if (!W) return;
+  const r = stage.getBoundingClientRect();
+  const aw = Math.max(50, r.width - 14), ah = Math.max(50, r.height - 14), dpr = window.devicePixelRatio || 1;
+  let sc = Math.min(aw / W, ah / H);
+  const dev = sc * dpr;
+  if (dev >= 2) { const f = Math.floor(dev); if (f / dev > 0.84) sc = f / dpr; }
+  screenEl.style.width = (W * sc) + 'px';
+  screenEl.style.height = (H * sc) + 'px';
+  screenEl.style.setProperty('--cell', sc + 'px');
+  glowCv.style.filter = 'blur(' + (sc * 2.2).toFixed(1) + 'px)';
+  cellCss = sc;
+}
+function setupCanvases() {
+  for (const c of [cv, glowCv, uiCv]) { c.width = W; c.height = H; }
+  img = ctx.createImageData(W, H); px32 = new Uint32Array(img.data.buffer);
+  gimg = gctx.createImageData(W, H); gl32 = new Uint32Array(gimg.data.buffer);
+  uimg = uctx.createImageData(W, H); ui32 = new Uint32Array(uimg.data.buffer);
+}
+function newWorld(id, seed) {
+  const scn = SCN.find(s => s.id === id) || SCN[0];
+  const [w, h] = measure();
+  alloc(w, h);
+  setupCanvases();
+  fit();
+  nf = 0; boomQ.length = 0; tick = 0; tk = 1; dayN = 1;
+  counts.fill(0); lastCounts.fill(0);
+  if (seed === undefined || seed === null || isNaN(seed)) seed = (Math.random() * 0xffffff) | 0;
+  seed = seed & 0xffffff;
+  const R = mkR((Math.imul(seed, 2654435761) ^ (scn.id.charCodeAt(0) * 40503 + scn.id.length * 97)) >>> 0);
+  world = { id: scn.id, seed, name: scn.name, cold: false };
+  windBase = (R() - 0.5) * 0.6; windPh = R() * 6.28;
+  dayT = 0.29 + R() * 0.07;
+  cloudLine = Math.max(4, (H * 0.07) | 0);
+  scn.gen(R);
+  for (let i = 0; i < N; i++) if (type[i] === 0 && !bg[i] && (i / W) < H * 0.72 && R() < 0.0045) stars[i] = 1 + ((R() * 3) | 0);
+  const wav = noise1(R, W, 36, 2), wob = noise2(R, W, H, 7);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (type[i] !== ROCK || shade[i] === 3) continue;
+    const band = ((y + wav[x] * 7 + wob(x, y) * 5) / 6) | 0;
+    shade[i] = (shade[i] & 0xfc) | (((band & 1) << 1) | ((hash2(x >> 1, y >> 1) >>> 9) & 1));
+  }
+  prewarm = scn.id === 'blank' ? 0 : 150;
+  env();
+  const tag = scn.id + '-' + seed.toString(16).padStart(6, '0');
+  try { history.replaceState(null, '', '#' + tag); } catch (e) { /* sandboxed frames */ }
+  $('#worldName').innerHTML = '<b>' + scn.name + '</b> #' + seed.toString(16).toUpperCase().padStart(6, '0');
+  document.title = scn.name.charAt(0) + scn.name.slice(1).toLowerCase() + ' · Moteworld';
+  showBanner(scn.name, scn.id === 'blank' ? 'PAINT SOMETHING' : 'SEED #' + seed.toString(16).toUpperCase().padStart(6, '0'));
+  dirty = true; uiDirty = true;
+}
+let bannerTimer = 0;
+function showBanner(t, sub) {
+  const b = $('#banner');
+  $('#bannerT').textContent = t; $('#bannerS').textContent = sub;
+  b.classList.add('show');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => b.classList.remove('show'), 2600);
+}
+function rollWorld() {
+  const v = scnSel.value;
+  const pool = SCN.filter(s => s.id !== 'blank');
+  const id = v === 'random' ? pool[(Math.random() * pool.length) | 0].id : v;
+  newWorld(id);
+  running = true; syncTop();
+  Sfx.init(); Sfx.jingle();
+}
+
+/* =====================================================================
+   TOOLS AND INPUT
+   ===================================================================== */
+const TOOLS = [
+  ['paint', 'BRUSH', 'B', 'Paint the selected element. Hold still to pour.'],
+  ['erase', 'ERASE', 'E', 'Remove anything. Right-drag erases with any tool.'],
+  ['line', 'LINE', 'L', 'Drag a straight beam of the selected element.'],
+  ['box', 'BOX', 'R', 'Drag a box outline. Hold Shift, or turn on FILL, for a solid block.'],
+  ['gen', 'GEN', 'G', 'Place a generator that pours the selected element forever.'],
+  ['stamp', 'STAMP', 'T', 'Drop a ready-made structure. Size scales it.'],
+  ['push', 'FLING', 'F', 'Drag through loose motes to throw them.'],
+  ['bomb', 'BOMB', 'X', 'Click to blast a crater. Size sets the radius.'],
+];
+const GROUPS = [
+  ['EARTH', [SAND, SOIL, ROCK, SNOW, ASH]],
+  ['FLUIDS', [WATER, OIL, ACID, LAVA, ICE]],
+  ['FIRE & AIR', [FIRE, EMBER, STEAM, SMOKE, CLOUD, POWDER]],
+  ['LIFE', [SEED, PLANT, MOSS, FISH, BEE]],
+  ['BUILD', [WALL, WOOD, GLASS, VOID]],
+];
+const PAINT_P = new Float32Array(NT).fill(0.5);
+PAINT_P[SEED] = 0.06; PAINT_P[FISH] = 0.02; PAINT_P[BEE] = 0.02; PAINT_P[EMBER] = 0.3; PAINT_P[CLOUD] = 1;
+for (let t = 0; t < NT; t++) if (CAT[t] === C_STATIC) PAINT_P[t] = 1;
+let tool = 'paint', el = SAND, size = 6, fillBox = false, stampIdx = 0;
+const pt = { x: 0, y: 0, lx: 0, ly: 0, sx: 0, sy: 0, down: false, btn: 0, id: -1, inside: false, shift: false };
+function forDisk(fx0, fy0, sz, fn) {
+  if (sz <= 1) { const x = Math.floor(fx0), y = Math.floor(fy0); if (inb(x, y)) fn(x, y, y * W + x); return; }
+  const rad = sz / 2, r2 = rad * rad;
+  for (let y = Math.floor(fy0 - rad); y <= Math.floor(fy0 + rad); y++) for (let x = Math.floor(fx0 - rad); x <= Math.floor(fx0 + rad); x++) {
+    if (!inb(x, y)) continue;
+    const dx = x + 0.5 - fx0, dy = y + 0.5 - fy0;
+    if (dx * dx + dy * dy <= r2) fn(x, y, y * W + x);
+  }
+}
+function paintCell(i, e, p) {
+  const t = type[i];
+  if (e === 0) { if (t) spawn(i, 0); return; }
+  if (p < 1 && rnd() > p) return;
+  if (e === FIRE && FLAM[t]) { ignite(i); return; }
+  if (CAT[e] === C_STATIC) { if (t !== e && (t === 0 || CAT[t] !== C_STATIC)) spawn(i, e); }
+  else if (t === 0 || (CAT[t] === C_GAS && t !== e)) spawn(i, e);
+}
+function effTool() { return pt.btn === 2 ? 'erase' : tool; }
+function brushAt(fx0, fy0) {
+  const erase = effTool() === 'erase', e = erase ? 0 : el, p = erase ? 1 : PAINT_P[el];
+  forDisk(fx0, fy0, size, (x, y, i) => paintCell(i, e, p));
+}
+function strokeSeg(x0, y0, x1, y1, fn) {
+  const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy);
+  const n = Math.max(1, Math.ceil(d / Math.max(0.7, size / 3)));
+  for (let k = 1; k <= n; k++) fn(x0 + dx * k / n, y0 + dy * k / n);
+}
+function lineCells(x0, y0, x1, y1, fn) {
+  const seen = new Set();
+  const d = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(d * 2));
+  for (let k = 0; k <= n; k++) forDisk(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, Math.max(1, size), (x, y, i) => { if (!seen.has(i)) { seen.add(i); fn(x, y, i); } });
+}
+function boxCells(x0, y0, x1, y1, solid, fn) {
+  const ax = Math.floor(Math.min(x0, x1)), bx = Math.floor(Math.max(x0, x1)), ay = Math.floor(Math.min(y0, y1)), by = Math.floor(Math.max(y0, y1));
+  const th = Math.max(1, Math.round(size / 4));
+  for (let y = Math.max(0, ay); y <= Math.min(H - 1, by); y++) for (let x = Math.max(0, ax); x <= Math.min(W - 1, bx); x++) {
+    if (solid || x - ax < th || bx - x < th || y - ay < th || by - y < th) fn(x, y, y * W + x);
+  }
+}
+function genCells(fx0, fy0, fn) {
+  const x0 = Math.floor(fx0) - 1, y0 = Math.floor(fy0) - 1;
+  for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) if (inb(x0 + dx, y0 + dy)) fn(x0 + dx, y0 + dy, (y0 + dy) * W + x0 + dx);
+}
+function stampScale() { return 1 + Math.floor((size - 1) / 8); }
+function placeGen(fx0, fy0) {
+  genCells(fx0, fy0, (x, y, i) => {
+    if (el === VOID) { spawn(i, VOID); return; }
+    spawn(i, GEN); aux[i] = el; life[i] = 0; shade[i] = 0;
+  });
+  Sfx.blip(880);
+}
+function fling(x0, y0, x1, y1) {
+  const vx = clamp((x1 - x0) * 0.6, -6, 6), vy = clamp((y1 - y0) * 0.6, -6, 6);
+  if (Math.abs(vx) + Math.abs(vy) < 0.15) return;
+  strokeSeg(x0, y0, x1, y1, (fx0, fy0) => forDisk(fx0, fy0, size, (x, y, i) => {
+    const t = type[i];
+    if (!t || CAT[t] === C_STATIC) return;
+    if (launch(x + 0.5, y + 0.5, vx + (rnd() - 0.5) * 0.8, vy + (rnd() - 0.5) * 0.8 - 0.3, t, life[i], shade[i])) spawn(i, 0);
+  }));
+}
+function cellOf(e) {
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H];
+}
+screenEl.addEventListener('contextmenu', e => e.preventDefault());
+screenEl.addEventListener('pointerdown', e => {
+  if (pt.down) return;
+  e.preventDefault();
+  Sfx.init();
+  try { screenEl.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
+  const [x, y] = cellOf(e);
+  Object.assign(pt, { x, y, lx: x, ly: y, sx: x, sy: y, down: true, btn: e.button, id: e.pointerId, inside: true, shift: e.shiftKey });
+  const t = effTool();
+  if (t === 'paint' || t === 'erase') brushAt(x, y);
+  else if (t === 'gen') placeGen(x, y);
+  else if (t === 'stamp') { stampAt(STAMP_LIST[stampIdx], Math.floor(x), Math.floor(y), stampScale(), false); Sfx.blip(520); }
+  else if (t === 'bomb') explode(Math.floor(x), Math.floor(y), 3 + Math.round(size * 0.45));
+  dirty = true; uiDirty = true;
+});
+screenEl.addEventListener('pointermove', e => {
+  if (pt.down && e.pointerId !== pt.id) return;
+  const [x, y] = cellOf(e);
+  pt.inside = true; pt.shift = e.shiftKey;
+  if (pt.down) {
+    const t = effTool();
+    if (t === 'paint' || t === 'erase') strokeSeg(pt.x, pt.y, x, y, (a, b) => brushAt(a, b));
+    else if (t === 'push') fling(pt.x, pt.y, x, y);
+    dirty = true;
+  }
+  pt.lx = pt.x; pt.ly = pt.y; pt.x = x; pt.y = y;
+  uiDirty = true;
+});
+function endPointer(e) {
+  if (!pt.down || (e && e.pointerId !== pt.id)) return;
+  const t = effTool();
+  if (t === 'line') { lineCells(pt.sx, pt.sy, pt.x, pt.y, (x, y, i) => paintCell(i, el, 1)); Sfx.blip(440); }
+  else if (t === 'box') { boxCells(pt.sx, pt.sy, pt.x, pt.y, fillBox || pt.shift, (x, y, i) => paintCell(i, el, 1)); Sfx.blip(440); }
+  pt.down = false; pt.btn = 0; dirty = true; uiDirty = true;
+}
+screenEl.addEventListener('pointerup', endPointer);
+screenEl.addEventListener('pointercancel', endPointer);
+screenEl.addEventListener('pointerleave', () => { if (!pt.down) { pt.inside = false; uiDirty = true; } });
+
+function drawUI() {
+  uiDirty = false;
+  ui32.fill(0);
+  if (!pt.inside && !pt.down) { uctx.putImageData(uimg, 0, 0); return; }
+  const t = effTool();
+  const base = t === 'erase' ? [255, 110, 90] : BASE[el][0];
+  const ghost = pkA(base[0], base[1], base[2], 150);
+  const ring = t === 'erase' || t === 'bomb' ? pkA(255, 110, 90, 220) : pkA(255, 255, 255, 190);
+  const mark = (i, c) => { ui32[i] = c; };
+  if (t === 'paint' || t === 'erase' || t === 'push' || t === 'bomb') {
+    const sz = t === 'bomb' ? (3 + Math.round(size * 0.45)) * 2 + 1 : size;
+    const cells = new Set();
+    forDisk(pt.x, pt.y, sz, (x, y, i) => cells.add(i));
+    for (const i of cells) {
+      const x = i % W, y = (i / W) | 0;
+      const edge = !cells.has(i - 1) || !cells.has(i + 1) || !cells.has(i - W) || !cells.has(i + W) || x === 0 || y === 0 || x === W - 1 || y === H - 1;
+      if (edge && ((x + y) & 1) === 0) mark(i, ring);
+      else if (edge || sz <= 2) mark(i, ring);
+    }
+  } else if (t === 'line') {
+    if (pt.down) lineCells(pt.sx, pt.sy, pt.x, pt.y, (x, y, i) => mark(i, ghost));
+    else forDisk(pt.x, pt.y, size, (x, y, i) => mark(i, ghost));
+  } else if (t === 'box') {
+    if (pt.down) boxCells(pt.sx, pt.sy, pt.x, pt.y, fillBox || pt.shift, (x, y, i) => mark(i, ghost));
+    else { const x = Math.floor(pt.x), y = Math.floor(pt.y); if (inb(x, y)) mark(y * W + x, ring); }
+  } else if (t === 'gen') {
+    genCells(pt.x, pt.y, (x, y, i) => mark(i, (x + y) & 1 ? pkA(245, 207, 91, 230) : ghost));
+  } else if (t === 'stamp') {
+    stampCells(STAMP_LIST[stampIdx], Math.floor(pt.x), Math.floor(pt.y), stampScale(), (x, y, i, ch) => {
+      const tt = STAMP_CH[ch]; const c = BASE[tt === GEN ? GEN : tt][0];
+      mark(i, pkA(c[0], c[1], c[2], 170));
+    });
+  }
+  uctx.putImageData(uimg, 0, 0);
+}
+
+/* =====================================================================
+   UI WIRING
+   ===================================================================== */
+function pixIcon(rows) {
+  const h = rows.length, w = rows[0].length;
+  let d = '';
+  rows.forEach((r, y) => { for (let x = 0; x < w; x++) if (r[x] === '#') d += 'M' + x + ' ' + y + 'h1v1h-1z'; });
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="' + w * 2 + '" height="' + h * 2 + '" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="' + d + '"/></svg>';
+}
+const ICON = {
+  play: pixIcon(['.#.....', '.##....', '.###...', '.####..', '.###...', '.##....', '.#.....']),
+  pause: pixIcon(['.##.##.', '.##.##.', '.##.##.', '.##.##.', '.##.##.', '.##.##.', '.##.##.']),
+  step: pixIcon(['#...##.', '##..##.', '###.##.', '######.', '###.##.', '##..##.', '#...##.']),
+  sun: pixIcon(['#..#..#', '.#...#.', '..###..', '#######', '..###..', '.#...#.', '#..#..#']),
+  snd: pixIcon(['...#...', '..##.#.', '####..#', '####..#', '####..#', '..##.#.', '...#...']),
+  mute: pixIcon(['...#...', '..##...', '####.#.', '#####..', '####.#.', '..##...', '...#...']),
+};
+const scnSel = $('#scn');
+scnSel.innerHTML = '<option value="random">? SURPRISE ME</option>' + SCN.map(s => '<option value="' + s.id + '">' + s.name + '</option>').join('');
+const toolsEl = $('#tools');
+toolsEl.innerHTML = TOOLS.map(([id, label, key, tip]) => '<button class="btn tool" data-tool="' + id + '" title="' + tip + ' (' + key + ')"><span>' + label + '</span><kbd>' + key + '</kbd></button>').join('');
+const elsEl = $('#els');
+elsEl.innerHTML = GROUPS.map(([name, ids]) => '<div class="grp"><h2>' + name + '</h2><div class="grid2">' + ids.map(id => {
+  const c = DEF[id][7];
+  return '<button class="btn el" data-el="' + id + '" title="' + LABEL[id] + ': ' + DESC[id] + '"><i style="--a:' + c[0] + ';--b:' + c[1] + '"></i>' + LABEL[id] + '</button>';
+}).join('') + '</div></div>').join('');
+const ctxEl = $('#ctx'), sizeEl = $('#size'), sizeOut = $('#sizeOut');
+function syncUI() {
+  toolsEl.querySelectorAll('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+  elsEl.querySelectorAll('.el').forEach(b => b.classList.toggle('on', +b.dataset.el === el));
+  let html = '';
+  if (tool === 'box') html = '<button class="btn' + (fillBox ? ' on' : '') + '" id="fillBtn" aria-pressed="' + fillBox + '">FILL</button>';
+  else if (tool === 'stamp') html = STAMP_LIST.map((s, k) => '<button class="btn' + (k === stampIdx ? ' on' : '') + '" data-stamp="' + k + '">' + s + '</button>').join('');
+  else if (tool === 'gen') html = '<div class="note">EMITS ' + LABEL[el] + '. PICK AN ELEMENT, THEN CLICK.</div>';
+  else if (tool === 'bomb') html = '<div class="note">SIZE SETS THE BLAST RADIUS.</div>';
+  else if (tool === 'push') html = '<div class="note">DRAG FAST THROUGH SAND OR WATER.</div>';
+  ctxEl.innerHTML = html;
+  sizeEl.value = size; sizeOut.textContent = size;
+  uiDirty = true;
+}
+toolsEl.addEventListener('click', e => { const b = e.target.closest('[data-tool]'); if (!b) return; tool = b.dataset.tool; Sfx.init(); Sfx.blip(760); syncUI(); });
+elsEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-el]'); if (!b) return;
+  el = +b.dataset.el;
+  if (tool === 'erase' || tool === 'push' || tool === 'bomb') tool = 'paint';
+  Sfx.init(); Sfx.blip(620); syncUI();
+});
+ctxEl.addEventListener('click', e => {
+  const s = e.target.closest('[data-stamp]');
+  if (s) { stampIdx = +s.dataset.stamp; syncUI(); return; }
+  if (e.target.closest('#fillBtn')) { fillBox = !fillBox; syncUI(); }
+});
+sizeEl.addEventListener('input', () => { size = +sizeEl.value; sizeOut.textContent = size; uiDirty = true; });
+
+const btnPlay = $('#btnPlay'), btnSpeed = $('#btnSpeed'), btnSound = $('#btnSound'), btnCycle = $('#btnCycle');
+const SPEEDS = [0.5, 1, 2, 4];
+let running = true, speedIdx = 1;
+function syncTop() {
+  btnPlay.innerHTML = running ? ICON.pause : ICON.play;
+  btnPlay.setAttribute('aria-label', running ? 'Pause' : 'Play');
+  btnSpeed.textContent = (SPEEDS[speedIdx] === 0.5 ? '1/2' : SPEEDS[speedIdx]) + 'x';
+  btnSound.innerHTML = Sfx.on ? ICON.snd : ICON.mute;
+  btnSound.classList.toggle('on', Sfx.on);
+  btnCycle.classList.toggle('on', cycleOn);
+  btnCycle.setAttribute('aria-pressed', String(cycleOn));
+}
+$('#btnStep').innerHTML = ICON.step;
+btnCycle.innerHTML = ICON.sun;
+btnPlay.addEventListener('click', () => { running = !running; syncTop(); });
+$('#btnStep').addEventListener('click', () => { running = false; step(); dirty = true; syncTop(); });
+btnSpeed.addEventListener('click', () => { speedIdx = (speedIdx + 1) % SPEEDS.length; syncTop(); });
+btnCycle.addEventListener('click', () => { cycleOn = !cycleOn; syncTop(); });
+btnSound.addEventListener('click', () => { Sfx.on = !Sfx.on; try { localStorage.setItem('moteworld.sound', Sfx.on ? '1' : '0'); } catch (e) { /* storage off */ } if (Sfx.on) { Sfx.init(); Sfx.blip(700); } syncTop(); });
+$('#btnCrt').addEventListener('click', e => { const on = screenEl.classList.toggle('crt'); e.currentTarget.classList.toggle('on', on); });
+$('#btnClear').addEventListener('click', () => { newWorld('blank', 0); scnSel.value = 'blank'; running = true; syncTop(); });
+$('#btnNew').addEventListener('click', rollWorld);
+$('#logoLink').addEventListener('click', e => { e.preventDefault(); scnSel.value = 'random'; rollWorld(); });
+scnSel.addEventListener('change', () => { rollWorld(); scnSel.blur(); });
+const help = $('#help');
+function openHelp(v) { help.classList.toggle('open', v); if (v) $('#helpClose').focus(); }
+$('#btnHelp').addEventListener('click', () => openHelp(true));
+$('#helpClose').addEventListener('click', () => openHelp(false));
+help.addEventListener('click', e => { if (e.target === help) openHelp(false); });
+
+window.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
+  if (help.classList.contains('open')) { if (e.key === 'Escape' || e.key === 'h' || e.key === 'H' || e.key === '?') openHelp(false); return; }
+  const k = e.key.toLowerCase();
+  const toolKey = { b: 'paint', e: 'erase', l: 'line', r: 'box', g: 'gen', t: 'stamp', f: 'push', x: 'bomb' };
+  if (k === ' ') { e.preventDefault(); running = !running; syncTop(); }
+  else if (k === '.') { running = false; step(); dirty = true; syncTop(); }
+  else if (k === 'n') rollWorld();
+  else if (k === 'h' || k === '?') openHelp(true);
+  else if (k === 'm') btnSound.click();
+  else if (k === 'd') { cycleOn = !cycleOn; syncTop(); }
+  else if (k === '[') { size = Math.max(1, size - 1); syncUI(); }
+  else if (k === ']') { size = Math.min(24, size + 1); syncUI(); }
+  else if (toolKey[k]) { tool = toolKey[k]; syncUI(); }
+  else return;
+  pt.shift = e.shiftKey;
+});
+window.addEventListener('keyup', e => { if (e.key === 'Shift') { pt.shift = false; uiDirty = true; } });
+
+/* =====================================================================
+   LOOP, HUD, PAUSE ON BLUR
+   ===================================================================== */
+const TICK = 1000 / 60;
+const hudA = $('#hudA'), hudB = $('#hudB'), fpsEl = $('#fps'), chip = $('#chip');
+const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function shake(r) {
+  if (reduceMotion || !screenEl.animate) return;
+  const a = Math.min(6, 1 + r * 0.45);
+  screenEl.animate([{ transform: 'translate(' + a + 'px,' + (-a * 0.6) + 'px)' }, { transform: 'translate(' + (-a * 0.8) + 'px,' + (a * 0.5) + 'px)' }, { transform: 'translate(0,0)' }], { duration: 180, easing: 'steps(3)' });
+}
+const fmt = n => n.toLocaleString('en-US');
+const pad = n => String(n).padStart(2, '0');
+function hoverText() {
+  if (!pt.inside) return '';
+  const x = Math.floor(pt.x), y = Math.floor(pt.y);
+  if (!inb(x, y)) return '';
+  const i = y * W + x, t = type[i];
+  if (!t) return bg[i] ? (bg[i] === 1 ? 'EARTH (BACKDROP)' : 'STONE (BACKDROP)') : 'SKY';
+  if (t === PLANT) return SP_NAME[aux[i] & 7] + (life[i] > 0 ? ' · GROWING' : '');
+  if (t === GEN) return 'GEN → ' + (aux[i] ? LABEL[aux[i]] : 'EMPTY (TOUCH IT WITH SOMETHING)');
+  if (t === CLOUD) return 'CLOUD · ' + life[i] + ' DROPS';
+  if (t === FLOWER) return 'FLOWER · ' + life[i] + ' SEEDS';
+  if (t === FIRE) return (aux[i] & ANCH) ? 'FIRE · BURNING FUEL' : 'FIRE';
+  if (t === ICE) return 'ICE';
+  return LABEL[t];
+}
+let fpsN = 0, fpsT = 0, fps = 0, hudT = 0;
+function updHud(now) {
+  const h = Math.floor(dayT * 24), m = Math.floor((dayT * 24 - h) * 60);
+  const wa = Math.abs(wind) < 0.12 ? '--' : wind > 0 ? (wind > 0.5 ? '>>' : '>') : (wind < -0.5 ? '<<' : '<');
+  let motes = nf, green = lastCounts[PLANT] + lastCounts[LEAF] + lastCounts[FLOWER] + lastCounts[MOSS];
+  for (let t = 1; t < NT; t++) if (CAT[t] !== C_STATIC) motes += lastCounts[t];
+  const state = prewarm > 0 ? 'GROWING...' : running ? '' : 'PAUSED  ';
+  hudA.textContent = state + 'DAY ' + dayN + ' ' + pad(h) + ':' + pad(m) + '  WIND ' + wa + '  ' + fmt(motes) + ' MOTES  ' + fmt(green) + ' GREEN';
+  hudB.textContent = hoverText();
+  if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
+  fpsEl.textContent = running && !suspended ? fps + ' FPS' : '';
+}
+let raf = 0, last = 0, acc = 0;
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  let dt = now - last; last = now;
+  if (dt > 100) dt = 100; else if (dt < 0) dt = 0;
+  let stepped = 0;
+  const t0 = performance.now();
+  if (prewarm > 0) {
+    growBoost = 7;
+    while (prewarm > 0 && performance.now() - t0 < 30) { step(); prewarm--; stepped++; }
+    growBoost = 1;
+  } else if (running) {
+    acc += dt * SPEEDS[speedIdx];
+    while (acc >= TICK) {
+      step(); acc -= TICK; stepped++;
+      if (performance.now() - t0 > 14) { acc = Math.min(acc, TICK); break; }
+    }
+  }
+  if (pt.down) {
+    const t = effTool();
+    if (t === 'paint' || t === 'erase') { brushAt(pt.x, pt.y); dirty = true; }
+    else if (t === 'line' || t === 'box') uiDirty = true;
+  }
+  if (stepped || dirty) { render(); dirty = false; fpsN++; }
+  if (uiDirty) drawUI();
+  if (now - hudT > 200) { updHud(now); hudT = now; }
+}
+const bgRun = new URLSearchParams(location.search).has('bg');
+let suspended = false;
+function suspend() {
+  if (bgRun || suspended) return;
+  suspended = true;
+  cancelAnimationFrame(raf); raf = 0;
+  chip.classList.add('show');
+}
+function resume() {
+  if (!suspended) return;
+  suspended = false;
+  chip.classList.remove('show');
+  last = performance.now(); acc = 0;
+  raf = requestAnimationFrame(frame);
+}
+window.addEventListener('blur', suspend);
+window.addEventListener('focus', resume);
+document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); else if (document.hasFocus()) resume(); });
+window.addEventListener('pointerdown', resume, true);
+window.addEventListener('keydown', resume, true);
+
+if (window.ResizeObserver) new ResizeObserver(() => { fit(); dirty = true; }).observe(stage);
+else window.addEventListener('resize', () => { fit(); dirty = true; });
+
+/* =====================================================================
+   BOOT
+   ===================================================================== */
+try { if (localStorage.getItem('moteworld.sound') === '0') Sfx.on = false; } catch (e) { /* storage off */ }
+syncUI(); syncTop();
+(function boot() {
+  const m = /^#([a-z]+)-([0-9a-f]{1,6})$/i.exec(location.hash || '');
+  if (m && SCN.some(s => s.id === m[1].toLowerCase())) { scnSel.value = m[1].toLowerCase(); newWorld(m[1].toLowerCase(), parseInt(m[2], 16)); scnSel.value = 'random'; }
+  else { const pool = SCN.filter(s => s.id !== 'blank'); newWorld(pool[(Math.random() * pool.length) | 0].id); }
+  let seen = false;
+  try { seen = localStorage.getItem('moteworld.help') === '1'; localStorage.setItem('moteworld.help', '1'); } catch (e) { seen = true; }
+  if (!seen) openHelp(true);
+  last = performance.now(); fpsT = last;
+  raf = requestAnimationFrame(frame);
+})();
+
+window.__mote = {
+  step, render, explode, newWorld, stampAt, launch,
+  get W() { return W; }, get H() { return H; }, get tick() { return tick; }, get nf() { return nf; },
+  get world() { return world; }, get prewarm() { return prewarm; },
+  cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
+  set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; syncUI(); syncTop(); dirty = true; },
+  arrays: () => ({ type, life, aux, bg }), EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
+};
+})();
+</script>
+</body>
+</html>
