@@ -140,6 +140,13 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
 #help .touch { display:none; color:var(--gold); }
 @media (hover: none) and (pointer: coarse) { #help .cols { display:none; } #help .touch { display:block; } }
 #help .close { position:absolute; top:12px; right:12px; }
+#ask { position:fixed; inset:0; z-index:21; display:none; align-items:center; justify-content:center; padding:16px; background:rgba(3,4,9,.72); }
+#ask.open { display:flex; }
+#ask .card { width:min(420px,100%); background:var(--panel); padding:18px; box-shadow: 0 0 0 2px #000, 0 0 0 4px var(--hi), 0 0 0 6px #000; }
+#ask h2 { margin:0 0 10px; font-size:24px; line-height:24px; font-weight:400; color:var(--gold); text-shadow:2px 2px 0 #7a3a12; }
+#ask p { margin:0 0 16px; }
+#ask .askrow { display:flex; gap:8px; justify-content:flex-end; }
+#askYes { color:var(--red); }
 #help .cycle { color:var(--green); }
 
 /* ---------- phones ---------- */
@@ -222,13 +229,21 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
   </aside>
 </div>
 
+<div id="ask" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="askT" aria-describedby="askS">
+  <div class="card">
+    <h2 id="askT"></h2>
+    <p id="askS"></p>
+    <div class="askrow"><button class="btn" id="askNo">KEEP IT</button><button class="btn" id="askYes"></button></div>
+  </div>
+</div>
+
 <div id="help" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
   <div class="card">
     <button class="btn close" id="helpClose" aria-label="Close">X</button>
     <h2 id="helpTitle">MOTEWORLD</h2>
     <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
-    <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone. Flowers seed, bees pollinate. Fire turns a forest to ash, and ash in water becomes soil again.</p>
-    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x for a close-up or out 5x for the landscape. What you change at one scale is still there at the others. Each world is rolled from a seed kept in the address bar.</p>
+    <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone, mushrooms in the dark. Plants need sunlight and something to hold on to; cut loose, they fall as litter and rot into soil. Flowers seed, bees pollinate, fire turns a forest to ash, and ash in water becomes soil again.</p>
+    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x for a close-up or out 5x for the landscape. What you change at one scale is still there at the others. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
     <p class="touch">Drag on the world to use the selected tool. Two fingers pan, a pinch zooms. Swipe the tool and element rows to see them all.</p>
     <div class="cols">
       <div><kbd>DRAG</kbd>paint</div>
@@ -272,8 +287,8 @@ const C_EMPTY = 0, C_STATIC = 1, C_POWDER = 2, C_LIQUID = 3, C_GAS = 4, C_LIFE =
 const EMPTY = 0, WALL = 1, ROCK = 2, SAND = 3, SOIL = 4, MUD = 5, WATER = 6, OIL = 7, ACID = 8, LAVA = 9,
   ICE = 10, SNOW = 11, STEAM = 12, SMOKE = 13, CLOUD = 14, FIRE = 15, EMBER = 16, WOOD = 17, PLANT = 18,
   LEAF = 19, FLOWER = 20, SEED = 21, MOSS = 22, ASH = 23, GLASS = 24, POWDER = 25, FISH = 26, BEE = 27,
-  GEN = 28, VOID = 29, BASALT = 30, CINDER = 31;
-const NT = 32;
+  GEN = 28, VOID = 29, BASALT = 30, CINDER = 31, LITTER = 32;
+const NT = 33;
 
 // label, category, density, flammability, fuel, hot, emissive, colours, description
 const DEF = [
@@ -309,6 +324,7 @@ const DEF = [
   ['DRAIN', C_STATIC, 255, 0, 0, 0, 0, ['#0b0712', '#140b20', '#0e0918', '#1b1029'], 'Swallows any loose mote that touches it.'],
   ['BASALT', C_STATIC, 255, 0, 0, 0, 0, ['#3c3b44', '#35343d', '#45444e', '#2e2d35'], 'Set lava. Glows while hot and melts back into fresh lava.'],
   ['CINDER', C_POWDER, 54, 0, 0, 0, 0, ['#2f2d35', '#3b3842', '#26242b', '#4a4652'], 'Black sand. Lava shatters into it when water quenches it.'],
+  ['LITTER', C_POWDER, 14, 0.3, 12, 0, 0, ['#6e5c30', '#7c6936', '#5e4e28', '#8a7640'], 'Dead plant matter. Plants cut loose from the ground fall as litter, which burns and rots into soil.'],
 ];
 const LABEL = DEF.map(d => d[0]);
 const CAT = Uint8Array.from(DEF.map(d => d[1]));
@@ -326,11 +342,11 @@ const SPECIAL = new Uint8Array(NT);
 [WATER, FIRE, LAVA, EMBER, PLANT, LEAF, FLOWER, CLOUD, STEAM, SMOKE, GLASS, GEN, VOID, WALL, WOOD, ICE, FISH, BEE, ACID, SAND].forEach(t => SPECIAL[t] = 1);
 
 // plant species
-const SP_GRASS = 0, SP_FLOWER = 1, SP_TREE = 2, SP_VINE = 3, SP_CACTUS = 4, SP_KELP = 5;
-const SP_NAME = ['GRASS', 'FLOWER STEM', 'TREE', 'VINE', 'CACTUS', 'KELP'];
-const SP_RATE = [0.09, 0.05, 0.045, 0.035, 0.014, 0.05];
-const SP_SPROUT = [0.25, 0.08, 0.12, 0.5, 0.03, 0];
-const SP_EN = [[3, 7], [6, 14], [15, 30], [16, 36], [8, 17], [12, 40]];
+const SP_GRASS = 0, SP_FLOWER = 1, SP_TREE = 2, SP_VINE = 3, SP_CACTUS = 4, SP_KELP = 5, SP_MUSH = 6;
+const SP_NAME = ['GRASS', 'FLOWER STEM', 'TREE', 'VINE', 'CACTUS', 'KELP', 'MUSHROOM'];
+const SP_RATE = [0.09, 0.05, 0.045, 0.035, 0.014, 0.05, 0.03];
+const SP_SPROUT = [0.25, 0.08, 0.12, 0.5, 0.03, 0, 0];
+const SP_EN = [[3, 7], [6, 14], [15, 30], [16, 36], [8, 17], [12, 40], [2, 5]];
 const BR = 0x08, DIRR = 0x10;
 const SPCOL = [
   ['#5cc23a', '#4aac30', '#6fd448', '#3f9a2a'],
@@ -339,6 +355,7 @@ const SPCOL = [
   ['#2f8a3c', '#3a9a46', '#287a34', '#45a852'],
   ['#3f9e4c', '#4cb05a', '#358a42', '#5ac268'],
   ['#5c8c2a', '#6a9c34', '#4e7c22', '#78ac3e'],
+  ['#d9cfb8', '#c8bca4', '#e6ddc9', '#b9ab92'],
 ].map(a => a.map(hex));
 const FLCOL = ['#e8413c', '#ffd23f', '#ff7ab8', '#a066f2', '#f6f3ea', '#ff8a2a'].map(hex);
 const WATERCOL = [
@@ -369,7 +386,7 @@ const NONE = -1e9;
   [WOOD, 0.03, 0.6, NaN, NONE, 300], [PLANT, 0.1, 0.5, NaN, NONE, 220], [LEAF, 0.1, 0.8, NaN, NONE, 190], [FLOWER, 0.1, 0.8, NaN, NONE, 190],
   [SEED, 0.1, 0.8, NaN, NONE, 200], [MOSS, 0.12, 0.6, NaN, NONE, 160], [ASH, 0.06, 1], [GLASS, 0.15, 0.6, NaN, NONE, 350],
   [POWDER, 0.12, 0.8, NaN, NONE, 170], [FISH, 0.2, 0.5, NaN, NONE, 42], [BEE, 0.1, 1, NaN, -3, 55], [GEN, 0.15, 0.5], [VOID, 0, 0],
-  [BASALT, 0.12, 0.5, NaN, NONE, 1000], [CINDER, 0.12, 0.6, NaN, NONE, 1000],
+  [BASALT, 0.12, 0.5, NaN, NONE, 1000], [CINDER, 0.12, 0.6, NaN, NONE, 1000], [LITTER, 0.06, 1, NaN, NONE, 210],
 ].forEach(([t, c, k, t0, lo, hi]) => { COND[t] = c; ICAP[t] = k; if (t0 !== undefined) TFIX[t] = t0; if (lo !== undefined) LO[t] = lo; if (hi !== undefined) HI[t] = hi; });
 const AIR_RELAX = 0.02, GROUND_RELAX = 0.0004, CONVECT = 0.12;
 // rock (and lava inside a hot zone) drifts toward the ground's warmth at its spot: gref[]
@@ -468,7 +485,9 @@ function freeFall(i, j) {
   swap(i, k);
 }
 function powder(x, y, i, d, slip) {
-  if (y + 1 >= H) { vel[i] = 0; exportCell(i, x, 1); return; }
+  if (y + 1 >= H) { vel[i] = 0; exportCell(i, x, y, 0, 1); return; }
+  // sliding off the side of the window: carries on down the slope out there
+  if ((x === 0 || x === W - 1) && type[i + W] !== 0 && rnd() < slip && exportCell(i, x, y, x === 0 ? -1 : 1, 1)) return;
   const j = i + W, f = canFall(j, d);
   if (f === 2) { freeFall(i, j); return; }
   if (f === 1) { if (rnd() < SINK[type[j]]) { vel[i] = 0; swap(i, j); } return; }
@@ -481,17 +500,26 @@ function powder(x, y, i, d, slip) {
     if (canFall(j + dx, d) && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
   }
 }
-// leaves, flowers, grass, stems, vines and kelp: liquids run through them rather than pool on them
-const SOFT_SP = (1 << SP_GRASS) | (1 << SP_FLOWER) | (1 << SP_VINE) | (1 << SP_KELP);
-function soft(k) { const t = type[k]; return t === LEAF || t === FLOWER || (t === PLANT && ((SOFT_SP >> (aux[k] & 7)) & 1) === 1); }
+// Living things slow a liquid but never stop it: leaves and flowers barely, grass, stems,
+// vines and moss more, a tree trunk or cactus most of all; generators of plants or animals
+// too. Wood, walls and rock hold it. perm(k) is the chance per try of getting through cell k.
+const LIVING_GEN = new Uint8Array(NT); [SEED, PLANT, LEAF, FLOWER, MOSS, FISH, BEE, LITTER].forEach(t => LIVING_GEN[t] = 1);
+function perm(k) {
+  const t = type[k];
+  if (t === LEAF || t === FLOWER) return 0.75;
+  if (t === PLANT) { const sp = aux[k] & 7; return sp === SP_TREE || sp === SP_CACTUS ? 0.3 : 0.6; }
+  if (t === MOSS) return 0.5;
+  if (t === GEN && LIVING_GEN[aux[k]]) return 0.5;
+  return 0;
+}
 function liquid(x, y, i, d, disp) {
   if (y + 1 < H) {
     const j = i + W, f = canFall(j, d);
     if (f === 2) { freeFall(i, j); return; }
-    if (f === 0 && soft(j) && rnd() < 0.6) {
+    if (f === 0 && rnd() < perm(j)) {
       for (let k = j + W, n = 0; k < N && n < 8; k += W, n++) {
         if (type[k] === 0) { swap(i, k); return; }
-        if (!soft(k)) break;
+        if (!(rnd() < perm(k))) break;
       }
     }
     if (vel[i] > 7 && d < 40 && splash(x, y, i)) return;
@@ -503,8 +531,10 @@ function liquid(x, y, i, d, disp) {
       if (nx < 0 || nx >= W) continue;
       if (canFall(j + dx, d) === 2 && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
     }
-  } else { vel[i] = 0; if (exportCell(i, x, 1)) return; }
+  } else { vel[i] = 0; if (exportCell(i, x, y, 0, 1)) return; }
   const dx = (aux[i] & 1) ? 1 : -1;
+  // at the side of the window the flow carries on out into the world beyond
+  if ((dx < 0 ? x === 0 : x === W - 1) && exportCell(i, x, y, dx, 0)) return;
   // a heavier liquid slides under a lighter one beside it, so layers sort sideways too
   if (x + dx >= 0 && x + dx < W) {
     const s = type[i + dx];
@@ -516,7 +546,7 @@ function liquid(x, y, i, d, disp) {
     if (nx < 0 || nx >= W) break;
     const kk = i + nx - x, t = type[kk];
     if (t === 0 || CAT[t] === C_GAS) { k = kk; s++; if (y + 1 < H && type[kk + W] === 0) break; }
-    else if (!soft(kk)) break;
+    else if (!(rnd() < perm(kk))) break;
   }
   if (k !== i) swap(i, k); else aux[i] ^= 1;
 }
@@ -544,7 +574,8 @@ function gas(x, y, i) {
     else if (CAT[t] === C_GAS && t !== type[i] && t !== CLOUD && rnd() < 0.1) { swap(i, j); return; }
   }
   const nx = x + (rnd() < 0.5 + wind * 0.35 ? 1 : -1);
-  if (nx >= 0 && nx < W && type[y * W + nx] === 0) swap(i, y * W + nx);
+  if (nx < 0 || nx >= W) { if (type[i] === STEAM) cloudBank++; spawn(i, 0); return; } // drifts out of the window
+  if (type[y * W + nx] === 0) swap(i, y * W + nx);
 }
 
 /* =====================================================================
@@ -667,8 +698,10 @@ function updateFree() {
     let alive = true;
     for (let s = 0; s < n; s++) {
       const nx = x + sx, ny = y + sy;
-      if (nx < 0 || nx >= W) { vx = -vx * 0.4; break; }
-      if (ny >= H) { if (t !== FIRE) settle(t, x, y); alive = false; break; }
+      if (nx < 0 || nx >= W || ny >= H) { // out of the window: lands in the world beyond
+        if (t !== FIRE && CAT[t] !== C_GAS && !stash(wox + Math.floor(nx), woy + Math.floor(ny), t, fl[k], 0, fs[k], TFIX[t] === TFIX[t] ? TFIX[t] : 20, true)) settle(t, clamp(x, 0, W - 1), Math.min(y, H - 1));
+        alive = false; break;
+      }
       if (ny < 0) { if (vy < 0) vy *= 0.5; x = nx; y = ny; continue; }
       const j = (ny | 0) * W + (nx | 0), tj = type[j];
       if (tj !== 0 && CAT[tj] !== C_GAS) {
@@ -711,7 +744,15 @@ function canopy(cx, cy, r) {
     if (type[k] === 0 && rnd() < (q > 0.7 ? 0.6 : 0.95)) setCell(k, LEAF, 1, 0);
   }
 }
+// a mushroom cap: a small dome over the stalk; one in eight glows
+function cap(x, y) {
+  const glow = hash2(x, y + tick) % 8 === 0 ? 4 : 0, col = (hash2(y, x) >>> 3) & 1;
+  const put = (dx, dy) => { const nx = x + dx, ny = y + dy; if (inb(nx, ny) && type[ny * W + nx] === 0) setCell(ny * W + nx, LEAF, 2 | glow | (col << 3), 0); };
+  for (let dx = -1; dx <= 1; dx++) put(dx, -1);
+  for (let dx = -2; dx <= 2; dx++) put(dx, 0);
+}
 function finishTip(x, y, j, a, sp) {
+  if (sp === SP_MUSH) { cap(x, y - 1); return; }
   if (sp === SP_FLOWER) setCell(j, FLOWER, ri(6), 1 + ri(2));
   else if (sp === SP_TREE) canopy(x, y, (a & BR) ? 2 + ri(2) : 4 + ri(3));
   else if (sp === SP_VINE) { if (rnd() < 0.35) setCell(j, FLOWER, ri(6), 1); }
@@ -735,6 +776,7 @@ function growTip(x, y, i, a, sp) {
     }
     case SP_CACTUS: if (a & BR) { dx = (a & DIRR) ? 1 : -1; dy = 0; na = a & ~BR; } break;
     case SP_KELP: if (r < 0.3) dx = r < 0.15 ? -1 : 1; break;
+    case SP_MUSH: break;
   }
   const nx = x + dx, ny = y + dy;
   if (nx < 0 || nx >= W || ny < 0 || ny >= H) { if (sp === SP_VINE || (a & BR)) aux[i] ^= DIRR; return; }
@@ -770,6 +812,11 @@ function warmth(i) {
 }
 function plantUpd(x, y, i) {
   const a = aux[i], sp = a & 7;
+  if (sp === SP_MUSH) { // mushrooms need no light, only a little warmth
+    if (life[i] > 0 && rnd() < SP_RATE[sp] * growBoost * warmth(i)) growTip(x, y, i, a, sp);
+    return;
+  }
+  if (dark(x, y)) { if (rnd() < 0.0004) wither(i); return; } // no sunlight: green plants starve
   if (life[i] > 0) {
     let p = SP_RATE[sp] * light * growBoost * warmth(i);
     if (bg[i]) p *= 0.35;
@@ -800,9 +847,13 @@ function dropSeed(x, y, sp) {
   }
   return false;
 }
+// what a mushroom will root in, in the dark
+const MUSHBED = new Uint8Array(NT); [SOIL, MUD, ROCK, WOOD, BASALT, CINDER, ASH, LITTER, MOSS, SAND].forEach(t => MUSHBED[t] = 1);
 function seedUpd(x, y, i) {
   if ((tick & 15) === (i & 15) && --life[i] === 0) { spawn(i, 0); return; }
-  if (y + 1 < H && rnd() < warmth(i)) {
+  if (y + 1 < H && dark(x, y)) { // no sunlight: only mushrooms take
+    if (MUSHBED[type[i + W]] && rnd() < 0.004 * growBoost * warmth(i)) { sapling(i, SP_MUSH, 1); return; }
+  } else if (y + 1 < H && rnd() < warmth(i)) {
     const b = type[i + W], above = y > 0 ? type[i - W] : 0;
     if (b === SOIL || b === MUD || b === CINDER) {
       if (above === WATER) { if (rnd() < 0.008 * growBoost) { sapling(i, SP_KELP, 1); return; } }
@@ -1055,6 +1106,65 @@ function voidUpd(x, y, i) {
   if (x + 1 < W) { const t = type[i + 1]; if (t && CAT[t] !== C_STATIC) spawn(i + 1, 0); }
 }
 
+/* ---------- plants: what holds them up, and where the sun reaches ---------- */
+// Plants hang together through each other, but something that is not a plant has to hold
+// them: soil, rock, wood, a wall, a floating island. Every so often a flood fill from every
+// rooted plant cell marks what is held; the rest falls as litter. The window's own edges
+// count as holding, since the plant may be rooted just past them.
+const PLANTISH = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS].forEach(t => PLANTISH[t] = 1);
+const HOLDS = new Uint8Array(NT).fill(1);
+[EMPTY, PLANT, LEAF, FLOWER, MOSS, WATER, OIL, ACID, LAVA, STEAM, SMOKE, CLOUD, FIRE, FISH, BEE, SEED].forEach(t => HOLDS[t] = 0);
+let held = new Uint32Array(0), heldQ = new Int32Array(0), heldGen = 0;
+function wither(i) { type[i] = LITTER; aux[i] = 0; life[i] = 0; vel[i] = 0; stamp[i] = tk; }
+function plantSupport() {
+  if (held.length !== N) { held = new Uint32Array(N); heldQ = new Int32Array(N); }
+  const g = ++heldGen;
+  let qn = 0;
+  for (let i = 0; i < N; i++) {
+    if (!PLANTISH[type[i]]) continue;
+    const y = (i / W) | 0, x = i - y * W;
+    let ok = x === 0 || y === 0 || x === W - 1 || y === H - 1;
+    for (let k = 0; k < 8 && !ok; k++) { const nx = x + NX[k], ny = y + NY[k]; if (nx >= 0 && ny >= 0 && nx < W && ny < H && HOLDS[type[ny * W + nx]]) ok = true; }
+    if (ok) { held[i] = g; heldQ[qn++] = i; }
+  }
+  for (let q = 0; q < qn; q++) {
+    const i = heldQ[q], y = (i / W) | 0, x = i - y * W;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + NX[k], ny = y + NY[k];
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const j = ny * W + nx;
+      if (PLANTISH[type[j]] && held[j] !== g) { held[j] = g; heldQ[qn++] = j; }
+    }
+  }
+  for (let i = 0; i < N; i++) if (PLANTISH[type[i]] && held[i] !== g) wither(i);
+}
+// Sunlight comes from above: a column is lit down to its first opaque cell (leaves, water,
+// glass and ice let light through). From there it spreads sideways through open air for up
+// to LIGHT_REACH cells, so the ground under a platform or just inside a cave mouth is lit and
+// an enclosed cave is not. A column whose top edge is already underground starts dark.
+const OPAQUE = new Uint8Array(NT); [ROCK, SOIL, MUD, SAND, WALL, WOOD, BASALT, CINDER, SNOW, ASH, LITTER, GEN, VOID, POWDER].forEach(t => OPAQUE[t] = 1);
+const LIGHT_REACH = 24;
+let litTo = new Int16Array(0), lightMap = new Uint8Array(0), surfY = new Float32Array(0);
+function updateLight() {
+  if (litTo.length !== W) litTo = new Int16Array(W);
+  if (lightMap.length !== N) lightMap = new Uint8Array(N);
+  const topY = (woy + 0.5) * scaleOf(level);
+  for (let x = 0; x < W; x++) {
+    if (topY > surfY[x] + 2 && woy > 0) { litTo[x] = -1; continue; }
+    let y = 0;
+    while (y < H && !OPAQUE[type[y * W + x]]) y++;
+    litTo[x] = y;
+  }
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    let c = 0;
+    for (let x = 0; x < W; x++) { const i = row + x; c = y < litTo[x] ? LIGHT_REACH : OPAQUE[type[i]] ? 0 : c > 0 ? c - 1 : 0; lightMap[i] = c > 0 ? 1 : 0; }
+    c = 0;
+    for (let x = W - 1; x >= 0; x--) { const i = row + x; c = y < litTo[x] ? LIGHT_REACH : OPAQUE[type[i]] ? 0 : c > 0 ? c - 1 : 0; if (c > 0) lightMap[i] = 1; }
+  }
+}
+function dark(x, y) { return lightMap[y * W + x] === 0; }
+
 /* ---------- heat flow and phase changes ---------- */
 // bank latent heat (deg of excess x units per degree) in life[]; true once 255 is reached
 function bank(i, deg, per) {
@@ -1181,8 +1291,21 @@ function upd(t, x, y, i) {
     case FIRE: fireUpd(x, y, i); return;
     case ICE: iceUpd(x, y, i); return;
     case PLANT: plantUpd(x, y, i); return;
-    case LEAF: if ((aux[i] & 1) && rnd() < 0.00003 * light) dropSeed(x, y, SP_TREE); return;
-    case FLOWER: if (life[i] > 0 && rnd() < 0.00035 * light && dropSeed(x, y, rnd() < 0.65 ? SP_FLOWER : SP_GRASS)) life[i]--; return;
+    case LEAF:
+      if (aux[i] & 2) { if (rnd() < 0.00025) dropSeed(x, y, SP_MUSH); return; } // mushroom cap: spores
+      if ((tick & 7) === (i & 7) && dark(x, y) && rnd() < 0.003) { wither(i); return; }
+      if ((aux[i] & 1) && rnd() < 0.00003 * light) dropSeed(x, y, SP_TREE);
+      return;
+    case FLOWER:
+      if ((tick & 7) === (i & 7) && dark(x, y) && rnd() < 0.003) { wither(i); return; }
+      if (life[i] > 0 && rnd() < 0.00035 * light && dropSeed(x, y, rnd() < 0.65 ? SP_FLOWER : SP_GRASS)) life[i]--;
+      return;
+    case LITTER: { // rots into soil, faster when damp
+      if (rnd() < 0.0006) { type[i] = SOIL; aux[i] = 0; return; }
+      if (rnd() < 0.004) { const n = rn(x, y); if (n >= 0 && (type[n] === WATER || type[n] === MUD)) { type[i] = SOIL; aux[i] = 0; return; } }
+      powder(x, y, i, 14, 0.45);
+      return;
+    }
     case MOSS: mossUpd(x, y, i); return;
     case FISH: fishUpd(x, y, i); return;
     case BEE: beeUpd(x, y, i); return;
@@ -1248,6 +1371,8 @@ function step() {
   }
   heatPass();
   releaseBank();
+  if (tick % 20 === 0) updateLight();
+  if (tick % 30 === 15) plantSupport();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
@@ -1267,10 +1392,13 @@ function mix(c, r, g, b, k) {
   const cr = c & 255, cg = (c >>> 8) & 255, cb = (c >>> 16) & 255;
   return pk(cr + (r - cr) * k, cg + (g - cg) * k, cb + (b - cb) * k);
 }
-const LIT = new Uint32Array(NT * 4), SPL = new Uint32Array(24), FLL = new Uint32Array(6), WL = new Uint32Array(12), FIREL = new Uint32Array(5);
+const LIT = new Uint32Array(NT * 4), SPL = new Uint32Array(28), FLL = new Uint32Array(6), WL = new Uint32Array(12), FIREL = new Uint32Array(5);
 const SKY = new Uint32Array(1024 * 4), BGL = new Uint32Array(3 * 4);
 let litK = 1, litKB = 1, MORTAR = 0, WSURF = 0, CLOUDL = new Uint32Array(6), KELPLEAF = 0, LEAFTOP = 0, FISHTAIL = 0, BEEDARK = 0, WINGC = 0;
 const WETSAND = new Uint32Array(4), WETSANDC = ['#b8954c', '#aa8843', '#c4a25a', '#9a7a3a'].map(hex);
+// mushroom caps: brown, brown, red, red with a white fleck; the glowing kind is unlit
+const CAPL = new Uint32Array(6), CAPCOL = ['#8a5a36', '#a26c42', '#c8402e', '#de5a3c', '#f2ece0', '#6a4428'].map(hex);
+const GLOWCAP = [pk(110, 240, 226), pk(70, 200, 210)], GLOW_CAP = pk(40, 150, 150);
 const GLOW_FIRE = pk(255, 140, 40), GLOW_LAVA = pk(235, 80, 20), GLOW_EMBER = pk(220, 90, 20), GLOW_SUN = pk(120, 96, 40);
 // lava from crusting to fresh, and its glow
 const LAVAC = ['#5e1c10', '#8c2a14', '#c43c18', '#ff6a1f', '#ff8c2a', '#ffb43a'].map(h => { const c = hex(h); return pk(c[0], c[1], c[2]); });
@@ -1329,7 +1457,8 @@ function computeLighting() {
     const c = BASE[t][s];
     LIT[t * 4 + s] = EMIS[t] ? pk(c[0], c[1], c[2]) : lit(c, k, kb);
   }
-  for (let s = 0; s < 6; s++) for (let q = 0; q < 4; q++) SPL[s * 4 + q] = lit(SPCOL[s][q], k, kb);
+  for (let s = 0; s < 7; s++) for (let q = 0; q < 4; q++) SPL[s * 4 + q] = lit(SPCOL[s][q], k, kb);
+  for (let q = 0; q < 6; q++) CAPL[q] = lit(CAPCOL[q], k, kb);
   for (let s = 0; s < 6; s++) FLL[s] = lit(FLCOL[s], k, kb);
   for (let d = 0; d < 3; d++) for (let q = 0; q < 4; q++) WL[d * 4 + q] = lit(WATERCOL[d][q], k, kb);
   for (let s = 0; s < 5; s++) FIREL[s] = pk(FIRECOL[s][0], FIRECOL[s][1], FIRECOL[s][2]);
@@ -1396,6 +1525,11 @@ function special(t, i, x, y, p) {
       return SPL[sp * 4 + (life[i] > 0 ? 2 : (shade[i] & 3))];
     }
     case LEAF: {
+      if (aux[i] & 2) { // mushroom cap
+        if (aux[i] & 4) { gl32[p] = GLOW_CAP; return GLOWCAP[shade[i] & 1]; }
+        const red = (aux[i] >> 3) & 1;
+        return red && (shade[i] & 7) === 0 ? CAPL[4] : CAPL[red * 2 + (shade[i] & 1)];
+      }
       if (i >= W && type[i - W] === 0 && (shade[i] & 1)) return LEAFTOP;
       return (aux[i] & 1) ? LIT[LEAF * 4 + (shade[i] & 3)] : (bg[i] === 0 && i + W < N && type[i + W] === WATER ? KELPLEAF : LIT[LEAF * 4 + ((shade[i] & 1) * 2)]);
     }
@@ -2010,7 +2144,8 @@ function structure(X, Y, s, R) {
   if (R.tank) {
     const tx = X - R.tank.x, tb = R.tank.base;
     if (tx >= 0 && tx < 14 && Y < tb && Y >= tb - 10 && (tx < 1 || tx >= 13 || Y >= tb - 1)) { OT = GLASS; return true; }
-    if (tx >= 6 && tx < 8 && Y >= tb - 14 && Y < tb - 12) { OT = GEN; OA = OIL; OL = 30; OSH = 0; return true; }
+    // the pump sits just inside the rim, so a full tank chokes it instead of flooding the flats
+    if (tx >= 6 && tx < 8 && Y >= tb - 9 && Y < tb - 7) { OT = GEN; OA = OIL; OL = 30; OSH = 0; return true; }
   }
   if (R.ruins) for (const p of R.ruins) if (X >= p.x && X < p.x + 2 && Y >= p.top) { OT = WALL; return true; }
   return false;
@@ -2030,13 +2165,28 @@ const mapOf = L => MAPS[L - LV_MIN];
 function newChunk(L, cx, cy) {
   const n = S * S;
   return { L, cx, cy, type: new Uint8Array(n), life: new Uint8Array(n), aux: new Uint8Array(n), shade: new Uint8Array(n), edit: new Uint8Array(n),
-    bg: new Uint8Array(n), hz: new Uint8Array(n), temp: new Float32Array(n), sig: new Uint16Array(CB * CB), stored: false, dirty: false, win: false, base: 0 };
+    bg: new Uint8Array(n), hz: new Uint8Array(n), temp: new Float32Array(n), colT: new Float32Array(S), sig: new Uint16Array(CB * CB),
+    stored: false, dirty: false, win: false, base: 0, enc: null };
 }
-function genChunk(L, cx, cy) {
+// what a chunk holds as generated (cells plus the cave-mushroom pass), cached briefly so the
+// 25 finer chunks under one coarse chunk can share it as their starting signature
+const procCache = new Map();
+function procTypes(L, cx, cy) {
+  const k = ckey(cx, cy) * 4 + (L - LV_MIN);
+  let t = procCache.get(k);
+  if (!t) {
+    t = genChunk(L, cx, cy, true).type;
+    if (procCache.size > 48) procCache.delete(procCache.keys().next().value);
+    procCache.set(k, t);
+  }
+  return t;
+}
+function genChunk(L, cx, cy, raw) {
   const c = newChunk(L, cx, cy), s = scaleOf(L);
   for (let u = 0; u < S; u++) {
     const X = (cx * S + u + 0.5) * s;
     colAt(X, COL);
+    c.colT[u] = COL.temp;
     for (let v = 0; v < S; v++) {
       const Y = (cy * S + v + 0.5) * s, j = v * S + u;
       cellAt(X, Y, s, COL);
@@ -2044,15 +2194,31 @@ function genChunk(L, cx, cy) {
       c.temp[j] = genTemp(OT, Y, COL.temp, OHZ);
     }
   }
-  if (L < LV_MAX) { // what the coarser level holds here, as generated
-    const sp = scaleOf(L + 1);
-    for (let u = 0; u < CB; u++) {
-      const X = (cx * CB + u + 0.5) * sp;
-      colAt(X, COLP);
-      for (let v = 0; v < CB; v++) { cellAt(X, (cy * CB + v + 0.5) * sp, sp, COLP); c.sig[v * CB + u] = OT; }
-    }
+  if (L <= 0) caveMushrooms(c, s);
+  if (L < LV_MAX && !raw) { // what the coarser level holds here, as generated
+    const pcx = Math.floor(cx / 5), pcy = Math.floor(cy / 5), pt = procTypes(L + 1, pcx, pcy);
+    const ox = cx * CB - pcx * S, oy = cy * CB - pcy * S;
+    for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) c.sig[v * CB + u] = pt[(oy + v) * S + ox + u];
   }
   return c;
+}
+// on a cave floor (stone backdrop, air with solid ground under it), now and then a mushroom
+function caveMushrooms(c, s) {
+  const T = c.type;
+  for (let v = 6; v < S - 1; v++) for (let u = 2; u < S - 2; u++) {
+    const j = v * S + u;
+    if (T[j] !== 0 || c.bg[j] !== 2 || !MUSHBED[T[j + S]] || T[j + S] === MOSS) continue;
+    const gx = c.cx * S + u, gy = c.cy * S + v, hsh = h3(gx, gy, 777);
+    if (hsh % 34 !== 0) continue;
+    const ht = 1 + (hsh >>> 8) % 3, glow = ((hsh >>> 12) & 7) === 0 ? 4 : 0, col = (hsh >>> 16) & 1;
+    let ok = true;
+    for (let k = 0; k <= ht; k++) if (T[(v - k) * S + u] !== 0) ok = false;
+    if (!ok) continue;
+    for (let k = 0; k < ht; k++) { const q = (v - k) * S + u; T[q] = PLANT; c.aux[q] = SP_MUSH; c.life[q] = 0; }
+    const top = v - ht;
+    for (let du = -2; du <= 2; du++) { const q = top * S + u + du; if (T[q] === 0) { T[q] = LEAF; c.aux[q] = 2 | glow | (col << 3); c.life[q] = 0; } }
+    for (let du = -1; du <= 1; du++) { const q = (top - 1) * S + u + du; if (T[q] === 0) { T[q] = LEAF; c.aux[q] = 2 | glow | (col << 3); c.life[q] = 0; } }
+  }
 }
 function getChunk(L, cx, cy) {
   const m = mapOf(L), k = ckey(cx, cy);
@@ -2076,6 +2242,7 @@ function reconcile(c) {
       c.shade[j] = pt === GEN ? p.shade[pj] : h3(c.cx * S + u * 5 + a, c.cy * S + v * 5 + b, 6) & 255;
     }
     c.sig[k] = now;
+    c.enc = null;
   }
 }
 // fold a changed chunk into the coarser level above it
@@ -2105,7 +2272,8 @@ function pushUp(c) {
     }
     c.sig[v * CB + u] = p.type[pj] | (p.edit[pj] << 8);
   }
-  if (changed) { p.stored = true; p.dirty = true; }
+  if (changed) { p.stored = true; p.dirty = true; p.enc = null; }
+  c.enc = null;
 }
 function foldUp(L) {
   if (L >= LV_MAX) return;
@@ -2121,7 +2289,11 @@ function storedChunks() { let n = 0; for (const m of MAPS) for (const c of m.val
 let level = 0, camX = 0, camY = 0, VW = 0, VH = 0, wcx0 = 0, wcy0 = 0, wcw = 0, wch = 0, wox = 0, woy = 0, offX = 0, offY = 0;
 let winChunks = [], colAmb = new Float32Array(0), rowLapse = new Float32Array(0), cloudRow = new Uint8Array(0);
 function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit]; }
-function colEnv(x) { blendAt((wox + x + 0.5) * scaleOf(level)); colAmb[x] = BIOMES[biomeOf(bRA)].temp * (1 - bW) + BIOMES[biomeOf(bRB)].temp * bW; }
+function colEnv(x) {
+  const X = (wox + x + 0.5) * scaleOf(level);
+  blendAt(X); colAmb[x] = BIOMES[biomeOf(bRA)].temp * (1 - bW) + BIOMES[biomeOf(bRB)].temp * bW;
+  surfY[x] = heightAt(X);
+}
 function rowEnv(y) { const Y = (woy + y + 0.5) * scaleOf(level); rowLapse[y] = LAPSE * (SEA - Y); cloudRow[y] = Y < CLOUD_BASE ? 1 : 0; }
 function airAt(i) { const y = (i / W) | 0; return colAmb[i - y * W] - rowLapse[y] + dayVar; }
 function blockSum(bx, by) {
@@ -2179,13 +2351,14 @@ function buildWindow() {
   wcy0 = clamp(Math.floor((camY + VH / 2) / S - wch / 2), 0, LCH - wch);
   alloc(wcw * S, wch * S);
   wox = wcx0 * S; woy = wcy0 * S;
-  colAmb = new Float32Array(W); rowLapse = new Float32Array(H); cloudRow = new Uint8Array(H); quiet = new Uint8Array(H);
+  colAmb = new Float32Array(W); surfY = new Float32Array(W); rowLapse = new Float32Array(H); cloudRow = new Uint8Array(H); quiet = new Uint8Array(H);
   for (let x = 0; x < W; x++) colEnv(x);
   for (let y = 0; y < H; y++) rowEnv(y);
   winChunks = new Array(wcw * wch).fill(null);
   for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) loadSlot(bx, by);
   nf = 0; boomQ.length = 0; counts.fill(0); lastCounts.fill(0); cloudBank = 0;
   offX = camX - wox; offY = camY - woy;
+  updateLight();
   dropLoose();
   dirty = true; uiDirty = true;
 }
@@ -2196,7 +2369,7 @@ function shiftWindow(dx, dy) {
     const leave = dx > 0 ? 0 : wcw - 1, enter = dx > 0 ? wcw - 1 : 0;
     for (let by = 0; by < wch; by++) saveSlot(leave, by);
     for (const a of A) for (let y = 0; y < H; y++) { const r = y * W; if (dx > 0) a.copyWithin(r, r + S, r + W); else a.copyWithin(r + S, r, r + W - S); }
-    if (dx > 0) colAmb.copyWithin(0, S); else colAmb.copyWithin(S, 0, W - S);
+    for (const a of [colAmb, surfY]) { if (dx > 0) a.copyWithin(0, S); else a.copyWithin(S, 0, W - S); }
     for (let by = 0; by < wch; by++) { const row = winChunks.slice(by * wcw, by * wcw + wcw); if (dx > 0) { row.shift(); row.push(null); } else { row.pop(); row.unshift(null); } for (let bx = 0; bx < wcw; bx++) winChunks[by * wcw + bx] = row[bx]; }
     wcx0 += dx; wox = wcx0 * S;
     for (let x = enter * S; x < enter * S + S; x++) colEnv(x);
@@ -2223,20 +2396,26 @@ function shiftWindow(dx, dy) {
   boomQ.length = 0;
   pt.x -= sx; pt.y -= sy; pt.lx -= sx; pt.ly -= sy; pt.sx -= sx; pt.sy -= sy;
   quiet.fill(0);
+  updateLight();
   dropLoose();
 }
-// A mote falling out through the bottom of the window (not the world) carries on into the
-// stored chunk below, dropping to where it would land in that chunk's column.
-function exportCell(i, x, dy) {
-  const ly = dy > 0 ? woy + H : woy - 1;
+// The window is not a wall. A mote leaving it (falling out of the bottom, flowing or sliding
+// out of a side, thrown out by a blast) carries on into the stored world beyond: it goes into
+// the cell just past the edge, dropping down that chunk's column to where it would land,
+// and waits there until the window comes back over it.
+function stash(lx, ly, t, l, a, sh, T, drop) {
   if (ly < 0 || ly >= rowsOf(level)) return false;
-  const lx = wox + x, c = getChunk(level, Math.floor(lx / S), Math.floor(ly / S)), u = lx - c.cx * S;
-  let v = dy > 0 ? 0 : S - 1;
+  const c = getChunk(level, Math.floor(lx / S), Math.floor(ly / S)), u = lx - c.cx * S;
+  let v = ly - c.cy * S;
   if (c.type[v * S + u] !== 0) return false;
-  if (dy > 0) while (v + 1 < S && c.type[(v + 1) * S + u] === 0) v++;
+  if (drop) while (v + 1 < S && c.type[(v + 1) * S + u] === 0) v++;
   const j = v * S + u;
-  c.type[j] = type[i]; c.life[j] = life[i]; c.aux[j] = aux[i]; c.shade[j] = shade[i]; c.temp[j] = temp[i]; c.edit[j] = 0;
-  c.stored = true; c.dirty = true;
+  c.type[j] = t; c.life[j] = l; c.aux[j] = a; c.shade[j] = sh; c.temp[j] = T; c.edit[j] = 0;
+  c.stored = true; c.dirty = true; c.enc = null;
+  return true;
+}
+function exportCell(i, x, y, dx, dy) {
+  if (!stash(wox + x + dx, woy + y + dy, type[i], life[i], aux[i], shade[i], temp[i], CAT[type[i]] !== C_GAS)) return false;
   spawn(i, 0);
   return true;
 }
@@ -2257,6 +2436,102 @@ function ensureView() {
   dirty = true; uiDirty = true;
 }
 function panBy(dx, dy) { camX += dx; camY += dy; ensureView(); }
+
+/* ---------- saving to this browser ----------
+   Each world (biome + seed) is saved under its own key, the four most recent kept. Only
+   stored chunks go in, run-length encoded; what can be regenerated (shading, backdrops,
+   everyday temperatures) is rebuilt from the seed on load. */
+const SAVE_KEY = 'moteworld.w.', SAVE_INDEX = 'moteworld.saves', SAVE_LAST = 'moteworld.last', SAVE_MAX = 4;
+let saveWarned = false, lastSave = 0;
+const worldTag = () => world.id + '-' + world.seed.toString(16).padStart(6, '0');
+function rle(a) {
+  let out = '';
+  for (let i = 0; i < a.length;) { const v = a[i]; let n = 1; while (i + n < a.length && a[i + n] === v && n < 255) n++; out += String.fromCharCode(v, n); i += n; }
+  return btoa(out);
+}
+function unrle(b64, a) { const str = atob(b64); for (let k = 0, i = 0; k < str.length; k += 2) { const n = str.charCodeAt(k + 1); a.fill(str.charCodeAt(k), i, i + n); i += n; } }
+const bytes = a => btoa(String.fromCharCode.apply(null, Array.from(a)));
+const unbytes = (b64, a) => { const str = atob(b64); for (let k = 0; k < str.length; k++) a[k] = str.charCodeAt(k); };
+const LIQ = new Uint8Array(NT); [WATER, OIL, ACID, LAVA].forEach(t => LIQ[t] = 1);
+function encodeChunk(c) {
+  const n = S * S, s = scaleOf(c.L), aux2 = new Uint8Array(n), hot = [], gens = [];
+  for (let j = 0; j < n; j++) {
+    const t = c.type[j];
+    aux2[j] = LIQ[t] ? 0 : c.aux[j];
+    const v = (j / S) | 0, u = j - v * S, d = c.temp[j] - genTemp(t, (c.cy * S + v + 0.5) * s, c.colT[u], c.hz[j]);
+    if (d > 8 || d < -8) hot.push(j, Math.round(c.temp[j]));
+    if (t === GEN) gens.push(j, c.shade[j]);
+  }
+  return [c.L, c.cx, c.cy, c.dirty ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), bytes(new Uint8Array(c.sig.buffer)), hot.join(','), gens.join(',')];
+}
+function decodeChunk(r) {
+  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens] = r;
+  const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
+  unrle(t, c.type); unrle(l, c.life); unrle(a, c.aux); unrle(e, c.edit); unbytes(g, new Uint8Array(c.sig.buffer));
+  for (let j = 0; j < n; j++) {
+    const tt = c.type[j], v = (j / S) | 0, u = j - v * S;
+    if (LIQ[tt]) c.aux[j] = j & 1;
+    if (tt !== proc[j]) c.shade[j] = h3(cx * S + u, cy * S + v, 6) & 255;
+    c.temp[j] = genTemp(tt, (cy * S + v + 0.5) * s, c.colT[u], c.hz[j]);
+  }
+  if (hot) { const h = hot.split(',').map(Number); for (let k = 0; k < h.length; k += 2) c.temp[h[k]] = h[k + 1]; }
+  if (gens) { const q = gens.split(',').map(Number); for (let k = 0; k < q.length; k += 2) c.shade[q[k]] = q[k + 1]; }
+  c.stored = true; c.dirty = !!dirty; c.enc = r;
+  return c;
+}
+// copy the live window back into its chunks without letting go of them
+function syncWindow() {
+  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
+    const c = winChunks[by * wcw + bx];
+    if (!c) continue;
+    const x0 = bx * S, y0 = by * S;
+    for (let v = 0; v < S; v++) {
+      const wrow = (y0 + v) * W + x0, cr = v * S;
+      c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
+      c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
+    }
+    const sum = blockSum(bx, by);
+    if (sum !== c.base) { c.stored = true; c.dirty = true; c.base = sum; }
+    c.enc = null;
+  }
+}
+function saveIndex() { try { return JSON.parse(localStorage.getItem(SAVE_INDEX)) || []; } catch (e) { return []; } }
+function persist() {
+  if (!VW) return;
+  lastSave = performance.now();
+  syncWindow();
+  const chunks = [];
+  for (const m of MAPS) for (const c of m.values()) if (c.stored) { if (!c.enc) c.enc = encodeChunk(c); chunks.push(c.enc); }
+  const tag = worldTag();
+  const data = JSON.stringify({ v: 1, id: world.id, seed: world.seed, start: world.start, blank: world.blank, level, camX, camY, dayT, dayN, edits: world.edits, zoomMemo, chunks });
+  try {
+    let idx = saveIndex().filter(t => t !== tag);
+    for (;;) {
+      try { localStorage.setItem(SAVE_KEY + tag, data); break; }
+      catch (e) { if (!idx.length) throw e; localStorage.removeItem(SAVE_KEY + idx.pop()); } // full: drop the oldest other world
+    }
+    idx.unshift(tag);
+    while (idx.length > SAVE_MAX) localStorage.removeItem(SAVE_KEY + idx.pop());
+    localStorage.setItem(SAVE_INDEX, JSON.stringify(idx));
+    localStorage.setItem(SAVE_LAST, tag);
+  } catch (e) {
+    if (!saveWarned) { saveWarned = true; showBanner('NOT SAVED', 'THIS BROWSER WILL NOT KEEP IT'); }
+  }
+}
+function forgetWorld() {
+  try {
+    const tag = worldTag();
+    localStorage.removeItem(SAVE_KEY + tag);
+    localStorage.setItem(SAVE_INDEX, JSON.stringify(saveIndex().filter(t => t !== tag)));
+  } catch (e) { /* storage off */ }
+}
+function loadSaved(tag) {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(SAVE_KEY + tag)); } catch (e) { return false; }
+  if (!d || d.v !== 1) return false;
+  try { newWorld(d.blank ? 'blank' : d.id, d.seed, d); } catch (e) { forgetWorld(); return false; }
+  return true;
+}
 
 /* =====================================================================
    WORLD LIFECYCLE, CAMERA AND ZOOM
@@ -2291,28 +2566,43 @@ function setupCanvases() {
   uimg = uctx.createImageData(VW, VH); ui32 = new Uint32Array(uimg.data.buffer);
 }
 const hex6 = n => n.toString(16).toUpperCase().padStart(6, '0');
-function newWorld(id, seed) {
+function newWorld(id, seed, saved, drop) {
+  if (VW && !saved && !drop) persist(); // keep the world being left (unless it is being cleared)
   if (seed === undefined || seed === null || isNaN(seed)) seed = (Math.random() * 0xffffff) | 0;
   seed &= 0xffffff;
   const blank = id === 'blank';
   let bi = BIOMES.findIndex(b => b.id === id);
   if (bi < 0 || bi >= NBIO) bi = 0;
-  world = { id: blank ? 'blank' : BIOMES[bi].id, seed, start: bi, blank };
-  regionCache.clear(); treeCache.clear(); zoomMemo = {};
+  world = { id: blank ? 'blank' : BIOMES[bi].id, seed, start: bi, blank, edits: 0 };
+  regionCache.clear(); treeCache.clear(); procCache.clear(); zoomMemo = {};
   MAPS = [new Map(), new Map(), new Map()];
   windBase = (hf(1, 2, 3) - 0.5) * 0.6; windPh = hf(4, 5, 6) * 6.28; dayT = 0.29 + hf(7, 8, 9) * 0.07;
   tick = 0; tk = 1; dayN = 1; nf = 0; boomQ.length = 0;
   [VW, VH] = measure();
   setupCanvases(); fit();
   level = 0;
-  const X0 = spawnX();
-  camX = Math.round(X0 - VW / 2); camY = Math.round(spawnY(X0) - VH * (blank ? 0.92 : 0.62));
+  if (saved) {
+    for (const r of saved.chunks) { const c = decodeChunk(r); mapOf(c.L).set(ckey(c.cx, c.cy), c); }
+    level = clamp(saved.level | 0, LV_MIN, LV_MAX); camX = saved.camX | 0; camY = saved.camY | 0;
+    dayT = +saved.dayT || dayT; dayN = saved.dayN | 0 || 1; world.edits = saved.edits | 0; zoomMemo = saved.zoomMemo || {};
+  } else {
+    forgetWorld();
+    const X0 = spawnX();
+    camX = Math.round(X0 - VW / 2); camY = Math.round(spawnY(X0) - VH * (blank ? 0.92 : 0.62));
+  }
   clampCam(); weather(); buildWindow();
   try { history.replaceState(null, '', '#' + world.id + '-' + seed.toString(16).padStart(6, '0')); } catch (e) { /* sandboxed frames */ }
   const name = blank ? 'BLANK SLATE' : BIOMES[bi].name;
   document.title = 'Moteworld · ' + name.charAt(0) + name.slice(1).toLowerCase();
-  showBanner(name, blank ? 'PAINT SOMETHING' : 'SEED #' + hex6(seed));
-  hudPlace = '';
+  showBanner(saved ? 'WELCOME BACK' : name, saved ? name + ' · ' + LEVEL_NAME[level] : blank ? 'PAINT SOMETHING' : 'SEED #' + hex6(seed));
+  hudPlace = ''; syncTop();
+  if (!saved) persist();
+}
+// clearing starts a blank slate and wipes this world's save; after a few changes, ask first
+function clearWorld() {
+  const go = () => { forgetWorld(); newWorld('blank', 0, null, true); running = true; syncTop(); };
+  if ((world.edits | 0) >= 6) askFirst('CLEAR EVERYTHING?', 'You have made ' + world.edits + ' changes to this world. Clearing wipes them and starts a blank slate. This cannot be undone.', 'CLEAR', go);
+  else go();
 }
 let bannerTimer = 0;
 function showBanner(t, sub) {
@@ -2385,7 +2675,7 @@ const GROUPS = [
   ['EARTH', [SAND, SOIL, ROCK, SNOW, ASH, BASALT]],
   ['FLUIDS', [WATER, OIL, ACID, LAVA, ICE]],
   ['FIRE & AIR', [FIRE, EMBER, STEAM, SMOKE, CLOUD, POWDER]],
-  ['LIFE', [SEED, PLANT, MOSS, FISH, BEE]],
+  ['LIFE', [SEED, PLANT, MOSS, FISH, BEE, LITTER]],
   ['BUILD', [WALL, WOOD, GLASS, VOID]],
 ];
 const PAINT_P = new Float32Array(NT).fill(0.5);
@@ -2482,6 +2772,7 @@ screenEl.addEventListener('pointerdown', e => {
   const [x, y] = cellOf(e);
   Object.assign(pt, { x, y, lx: x, ly: y, sx: x, sy: y, down: true, btn: e.button, id: e.pointerId, inside: true, shift: e.shiftKey });
   const t = effTool();
+  if (t !== 'pan') world.edits = (world.edits | 0) + 1;
   if (t === 'pan') Object.assign(panSt, { sx: e.clientX, sy: e.clientY, cx: camX, cy: camY });
   else if (t === 'paint' || t === 'erase') brushAt(x, y);
   else if (t === 'gen') placeGen(x, y);
@@ -2669,7 +2960,7 @@ $('#btnCrt').addEventListener('click', e => { const on = screenEl.classList.togg
 const btnHeat = $('#btnHeat');
 function setHeatView(v) { heatView = v; btnHeat.classList.toggle('on', v); btnHeat.setAttribute('aria-pressed', String(v)); dirty = true; }
 btnHeat.addEventListener('click', () => setHeatView(!heatView));
-$('#btnClear').addEventListener('click', () => { newWorld('blank', 0); running = true; syncTop(); });
+$('#btnClear').addEventListener('click', clearWorld);
 $('#btnZoomIn').innerHTML = ICON.zin; $('#btnZoomOut').innerHTML = ICON.zout;
 $('#btnZoomIn').addEventListener('click', () => zoomBy(1));
 $('#btnZoomOut').addEventListener('click', () => zoomBy(-1));
@@ -2678,10 +2969,20 @@ $('#logoLink').addEventListener('click', e => { e.preventDefault(); scnSel.value
 scnSel.addEventListener('change', () => {
   const v = scnSel.value;
   if (v === 'random') rollWorld();
-  else if (v === 'blank') { newWorld('blank', 0); running = true; syncTop(); }
+  else if (v === 'blank') clearWorld();
   else travelTo(v);
   hudPlace = ''; scnSel.blur();
 });
+const askEl = $('#ask');
+let askYes = null;
+function askFirst(title, text, yes, fn) {
+  $('#askT').textContent = title; $('#askS').textContent = text; $('#askYes').textContent = yes;
+  askYes = fn; askEl.classList.add('open'); $('#askNo').focus();
+}
+function closeAsk() { askEl.classList.remove('open'); askYes = null; }
+$('#askNo').addEventListener('click', closeAsk);
+$('#askYes').addEventListener('click', () => { const f = askYes; closeAsk(); if (f) f(); });
+askEl.addEventListener('click', e => { if (e.target === askEl) closeAsk(); });
 const help = $('#help');
 function openHelp(v) { help.classList.toggle('open', v); if (v) $('#helpClose').focus(); }
 $('#btnHelp').addEventListener('click', () => openHelp(true));
@@ -2691,6 +2992,7 @@ help.addEventListener('click', e => { if (e.target === help) openHelp(false); })
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
+  if (askEl.classList.contains('open')) { if (e.key === 'Escape') closeAsk(); return; }
   if (help.classList.contains('open')) { if (e.key === 'Escape' || e.key === 'h' || e.key === 'H' || e.key === '?') openHelp(false); return; }
   const k = e.key.toLowerCase();
   const toolKey = { b: 'paint', e: 'erase', l: 'line', r: 'box', g: 'gen', t: 'stamp', f: 'push', x: 'bomb', p: 'pan' };
@@ -2745,6 +3047,7 @@ function hoverName(i) {
   if (t === FLOWER) return 'FLOWER · ' + life[i] + ' SEEDS';
   if (t === FIRE) return (aux[i] & ANCH) ? 'FIRE · BURNING FUEL' : 'FIRE';
   if (t === SAND && aux[i]) return 'WET SAND';
+  if (t === LEAF && (aux[i] & 2)) return (aux[i] & 4) ? 'GLOWCAP' : 'MUSHROOM CAP';
   if (t === WATER && temp[i] >= 100) return 'WATER · BOILING';
   if ((t === ICE || t === SNOW) && life[i] > 0 && temp[i] >= 0) return LABEL[t] + ' · MELTING';
   return LABEL[t];
@@ -2791,9 +3094,12 @@ function frame(now) {
   if (stepped || dirty) { render(); dirty = false; fpsN++; }
   if (uiDirty) drawUI();
   if (now - hudT > 200) { updHud(now); hudT = now; }
+  if (now - lastSave > 10000) persist();
 }
 const bgRun = new URLSearchParams(location.search).has('bg');
 let suspended = false;
+window.addEventListener('pagehide', () => persist());
+document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 function suspend() {
   if (bgRun || suspended) return;
   suspended = true;
@@ -2824,8 +3130,12 @@ syncUI(); syncTop();
 (function boot() {
   const m = /^#([a-z]+)-([0-9a-f]{1,6})$/i.exec(location.hash || '');
   const ids = BIOMES.map(b => b.id).concat(['glass']);
-  if (m && ids.includes(m[1].toLowerCase())) { const id = m[1].toLowerCase(); newWorld(id === 'glass' ? 'meadow' : id, parseInt(m[2], 16)); }
-  else newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
+  let last = null;
+  try { last = localStorage.getItem(SAVE_LAST); } catch (e) { /* storage off */ }
+  if (m && ids.includes(m[1].toLowerCase())) {
+    const id = m[1].toLowerCase() === 'glass' ? 'meadow' : m[1].toLowerCase(), seed = parseInt(m[2], 16) & 0xffffff;
+    if (!loadSaved(id + '-' + seed.toString(16).padStart(6, '0'))) newWorld(id, seed);
+  } else if (!(last && loadSaved(last))) newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
   let seen = false;
   try { seen = localStorage.getItem('moteworld.help') === '1'; localStorage.setItem('moteworld.help', '1'); } catch (e) { seen = true; }
   if (!seen) openHelp(true);
@@ -2843,7 +3153,7 @@ window.__mote = {
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
   set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; syncUI(); syncTop(); dirty = true; },
-  arrays: () => ({ type, life, aux, bg, temp }), EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
+  arrays: () => ({ type, life, aux, bg, temp, edit }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
   heatPass, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },

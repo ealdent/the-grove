@@ -130,3 +130,40 @@ arcade/ as a simulation.
   phone 390x844 and 844x390: no overflow, header two rows.
 - Not done yet: more scales (planet, solar system, galaxy, microscopic) with their own materials
   and generators; persistence across page reloads; Safari/Firefox untested.
+
+## Plants that hold on, mushrooms, saves, open edges (2026-12-05)
+Request: plants must be held by soil or another non-plant solid (else fall and decay; floating
+plants were appearing); plants in sunless caves are mushrooms; save to localStorage; Clear
+confirms after 6+ changes; living things and plant/animal generators slow water but never
+block it (wood still does); water reaching the window edge keeps flowing out instead of piling.
+
+- [x] Support: every 30 ticks a flood fill from plant cells touching a non-plant solid (or the
+      window edge) marks what is held; the rest withers into LITTER (new powder: falls, burns,
+      rots into soil, faster when damp).
+- [x] Light: a column is lit to its first opaque cell, then light spreads 24 cells sideways
+      through open air; columns whose window top is underground start dark. Green plants in the
+      dark stop growing and slowly wither; seeds in the dark sprout mushrooms (new species: stalk
+      plus a cap, one in eight glowing) that shed spores. Generated caves get mushrooms.
+- [x] Permeability: leaves and flowers 0.75, grass/stems/vines/kelp 0.6, moss 0.5, trunks and
+      cactus 0.3, generators of living things 0.5 chance per try; wood, walls, rock hold.
+- [x] Window edges: liquids flowing out a side and powders sliding off one carry on into the
+      stored world; thrown motes land out there; vapour drifting out joins the cloud bank.
+- [x] Saves: per world (biome + seed), the 4 most recent kept, only stored chunks, run-length
+      encoded; restored on reload (camera, scale, day, change count). Bare address reopens the
+      last world. Saved every 10 s, on hide and on leave; quota errors drop older worlds.
+- [x] Clear asks (KEEP IT focused) after 6+ changes; clearing deletes that world's save.
+- [x] Tar Flats pump moved inside its tank (with open edges it would pour forever).
+
+### Review
+- newfeat.mjs 14/14 (3 runs): vine held by a beam and by the floor, floating vine falls, cut
+  beam drops it as litter, litter rots to soil; dark box grows mushrooms (124 stalks) and no
+  green plants deeper than the skylight reach, open ground grows green; generated caves have
+  mushrooms; 401 water cells seep through a trunk, 0 through a wooden wall; water leaves past
+  the window edge with 1 cell left in the edge column.
+- savetest.mjs 9/9 real clicks: 7 changes counted, walls/camera/count back after reload, bare
+  address reopens the last world at its scale, Clear asks at 7 (Keep it keeps), clears and
+  deletes the save, 2 changes clear without asking. A modified meadow saves in ~5 KB.
+- soak bounded in all biomes (worst tick 1.5 ms); interact 21/21, zoomui 12/12, touch 4/4,
+  persist 5/5, phones and night clean.
+- Bug found by looking: cave mushrooms reappeared 5x-scaled at close-up because child
+  signatures skipped the mushroom pass; signatures now come from the coarse chunk as generated.
