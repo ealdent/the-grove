@@ -258,3 +258,19 @@ bombed crests are bites out of the dunes with sky behind (dusk and noon). Stock 
 opens almost nothing unprompted (Ember Isle's lava-filled throat, 0-15 cells elsewhere). Stored
 chunks after panning match HEAD; saves 5-60% larger (backdrop field). openSky ~0.045 ms/tick.
 physics, newfeat 14/14, savetest 9/9, persist 5/5, zoomui 12/12, interact 21/21, soak all clean.
+
+## A cloud stuck on a tree (2026-12-05)
+Report (Hollow Deep, night): a cloud pinned against a tree trunk. Cause: wind drift moved a row of
+cloud one cell only if the cell ahead was empty, and nothing else ever moves a cloud, so any
+obstacle (a trunk, a canopy, a cliff) held that row for as long as the wind blew that way.
+
+- [x] Clouds pass through trees, flowers, seeds and bees: the front cell hops to the first open
+      cell past them (up to 12 cells, a canopy's width). Steam and smoke trade places with them.
+- [x] Against anything solid the front cell is pushed up (diagonally ahead, else straight up),
+      so a cloud climbs a cliff or a mountainside and goes over.
+- [x] Debug hook: __mote.set('windBase', v) to hold the wind for tests.
+
+### Review
+cloudtest.mjs (blank world, steady west wind, 1,500 ticks): clouds end up past the tree (HEAD:
+48 cells still pinned) and over a 30-cell cliff (HEAD: 24 pinned); the tree's trunk matches a
+control tree's (52/52). physics, newfeat 14/14, interact 21/21, skytest 9/9, soak all biomes clean.

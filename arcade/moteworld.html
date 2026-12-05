@@ -1382,6 +1382,12 @@ function releaseBank() {
   if (cloudRow[2]) { if (cloudBank > 40 && rnd() < 0.05) seedCloud(wind >= 0 ? 1 : -1); }
   else if (rnd() < Math.min(0.5, cloudBank / 300)) { const x = ri(W); if (type[x] === 0) { spawn(x, airAt(x) < 1 ? SNOW : WATER); cloudBank--; } }
 }
+// Clouds are vapour. They drift through trees, flowers, seeds and bees: the front cell hops to
+// the first open cell past them, up to a canopy's width. Steam and smoke trade places with them.
+// Against rock or anything else solid, the wind pushes them up the face and over rather than
+// pinning them there.
+const CLOUDTHRU = new Uint8Array(NT); [PLANT, LEAF, FLOWER, SEED, BEE].forEach(t => CLOUDTHRU[t] = 1);
+const CLOUDSWAP = new Uint8Array(NT); [0, STEAM, SMOKE].forEach(t => CLOUDSWAP[t] = 1);
 function driftClouds() {
   const d = wind > 0.12 ? 1 : wind < -0.12 ? -1 : 0;
   if (!d) return;
@@ -1394,7 +1400,21 @@ function driftClouds() {
       while (x >= 0 && x < W && type[row + x] === CLOUD) x -= d;
       const tail = x + d, ahead = lead + d;
       if (ahead < 0 || ahead >= W) { cloudBank += life[row + lead]; spawn(row + lead, 0); }
-      else if (type[row + ahead] !== 0) continue;
+      else if (!CLOUDSWAP[type[row + ahead]]) {
+        let dest = -1;
+        if (CLOUDTHRU[type[row + ahead]]) {
+          for (let k = ahead + d, n = 0; k >= 0 && k < W && n < 12; k += d, n++) {
+            const t = type[row + k];
+            if (t === 0) { dest = row + k; break; }
+            if (!CLOUDTHRU[t]) break;
+          }
+        }
+        if (dest < 0 && y > 0) { if (type[row - W + ahead] === 0) dest = row - W + ahead; else if (type[row - W + lead] === 0) dest = row - W + lead; }
+        if (dest < 0) continue;
+        swap(row + lead, dest);
+        for (let p = lead - d; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
+        continue;
+      }
       for (let p = ahead < 0 || ahead >= W ? lead - d : lead; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
     }
   }
@@ -3212,7 +3232,7 @@ window.__mote = {
   zoom: (d, x, y) => zoomBy(d, x, y), pan: panBy, travel: travelTo, stored: storedChunks,
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
-  set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; syncUI(); syncTop(); dirty = true; },
+  set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; else if (k === 'windBase') windBase = v; syncUI(); syncTop(); dirty = true; },
   arrays: () => ({ type, life, aux, bg, temp, edit }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
