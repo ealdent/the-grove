@@ -220,3 +220,18 @@ shelf, no snowfall, one day from dawn): mild site (+1.2 noon) 198 cells -> 54 (H
 block in warm air melts in ~450 ticks (was 2,400-4,400); 30 flakes dropped through 7-16 air land
 as 28 water (HEAD: 30 snow). Glacier soak keeps its cover (snow 1,140, ice 263 vs 955/450 on HEAD).
 persist 5/5 (glacier), savetest 9/9, newfeat 14/14, interact 21/21, soak all biomes bounded.
+
+## Black hills behind the dunes (2026-12-05)
+Report (Glass Dunes, landscape scale, dusk, BOMB tool at radius 24): black hill shapes above the sand.
+Cause: bomb craters in dune crests. Empty cells below the generated surface draw the underground
+backdrop, and the only two backdrops were near-black earth and stone. A crater therefore showed
+a black patch with the dune's old outline on top and the slumped sand's V below.
+
+- [x] Third backdrop, sand (bg 3) at about 58% of the sand's colour, used for the top layer
+      wherever that layer is sand (dunes, beaches, sandy lake beds). Hover says SAND (BACKDROP).
+- Backdrops are generated, never saved, so existing saves pick it up with nothing to migrate.
+
+### Review
+dunes.mjs: two craters blasted into dune crests at landscape scale, shot at dusk and noon. On
+HEAD they are near-black hills; now they are the dune in shadow (dusk) or a darker sand wall
+(noon). persist 5/5 (dunes), short soak of dunes/isles/meadow clean.
