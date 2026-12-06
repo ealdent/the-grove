@@ -417,5 +417,30 @@ Causes found:
       eating detritus release them, crumbs of soil leach them; algae need them to divide, age
       and die into detritus. Bacteria starve into detritus too.
 - [x] Palettes, hover names, help text; saves keep borrowed fish.
-- [ ] Verify: repro of both shots, lifetest, a fish ledger across zooms, micro soaks (populations
+- [x] Bees carry nectar home; a hive that gets nectar raises more bees (beetest: 35 bees by a
+      meadow of flowers vs 26 with none).
+- [x] Found on the way: an OPEN SEA picked on raised ground (macro E 30..120) was dry rock under
+      the sky; sea and sky-isle floors now lie below the real sea there. GEN_V 5.
+- [x] Verify: repro of both shots, lifetest, a fish ledger across zooms, micro soaks (populations
       persist, no runaway), ground fish soak, perf at each micro scale, persist suites.
+
+### Review
+- Repro (Jason's world oil-20f803, Glass Dunes): the 25x slab was a generated cactus drawn at true
+  size as a flat rectangle; it is now a domed, ribbed cactus with spines (pz-sheet.jpg). Plant
+  growth at 1x no longer pastes into 5x/25x. Threads no longer grow into open water (lifetest:
+  12 in soil, 0 in the water over it, 5,000 ticks).
+- fishtest.mjs 4/4: ground fish lay roe that hatches and level off (8 -> peak 44-73 in a tank,
+  plankton shared); big fish up close graze algae and bacteria and leave droppings; five 25x fish
+  zoomed in on are 12-cell fish at 125x and five fish again at 25x; fish up close survive a reload.
+- lifetest.mjs 7/7 (algae now need nutrients: 25-232 with them, 6 in clean water, 0 in the dark).
+- ecosoak.mjs, 18,000 ticks with the day cycle: 125x pond, algae bloom to ~1,700 and ease to
+  ~550 as nutrients return, fish fed 0.8-0.96, 3.8-4.3 ms a tick; 3125x, algae 480-710, bacteria
+  ~1,000, nutrients ~400, a passing 150-cell fish fed, 2.9-3.2 ms.
+- seafish.mjs: open sea at 1x, generated fish 52 -> ~100 and steady over 18,000 ticks.
+- panperf.mjs at 125x, 625x, 3125x: p95 5.4-5.8 ms, worst 7.6 ms, no frame over 16 ms.
+- Suites: persist11 8/8, persist, zoomui, newfeat, physics, savetest, interact, skytest,
+  cloudtest, cloudisle, genmig all pass; soak of every biome at 1x (worst step 1.1-2.3 ms).
+- Not fixed (pre-existing): a coarse level's sim change comes down as a block 5x per level, so a
+  cell of sand that slid at 1x is a 125-cell cliff at 125x (seen at a pond bank after running 1x,
+  5x and 25x). Smoothing it needs shape-aware pasting of ground blocks.
+- Not checked: Safari and Firefox; a phone in the hand.
