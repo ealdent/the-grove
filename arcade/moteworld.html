@@ -480,8 +480,12 @@ function swap(a, b) {
   t = vel[a]; vel[a] = vel[b]; vel[b] = t;
   t = temp[a]; temp[a] = temp[b]; temp[b] = t;
   stamp[a] = tk; stamp[b] = tk;
-  wake(a); wake(b);
+  // an animal swimming or flying about is not news: off-screen it does not keep its chunk awake
+  // (there it moves on the chunk's dozing beat), though the chunk's heat is not "at rest" either
+  if (ROAMS[type[a]] | ROAMS[type[b]]) slotStir[SLOTOF[a]] = slotStir[SLOTOF[b]] = tick;
+  else { wake(a); wake(b); }
 }
+const ROAMS = new Uint8Array(NT); [FISH, BEE, MICROBE, ALGA].forEach(t => ROAMS[t] = 1);
 // something changed at cell i: its chunk is awake (see schedule), and so is the chunk next door
 // when the cell is on the edge between them (what was leaning on it may move now)
 function wake(i) {
@@ -546,13 +550,11 @@ function powder(x, y, i, d, slip) {
   if (f === 2) { freeFall(i, j); return; }
   if (f === 1) { if (rnd() < SINK[type[j]]) { vel[i] = 0; swap(i, j); } return; }
   vel[i] = 0;
-  if (rnd() > slip) return;
-  let dx = rnd() < 0.5 ? -1 : 1;
-  for (let a = 0; a < 2; a++, dx = -dx) {
-    const nx = x + dx;
-    if (nx < 0 || nx >= W) continue;
-    if (canFall(j + dx, d) && CAT[type[i + dx]] !== C_STATIC) { swap(i, j + dx); return; }
-  }
+  // sliding: is there room down to the left or the right? (looked at before the dice are rolled,
+  // so a buried grain, which is most of them, costs two reads and no random numbers)
+  const l = x > 0 && canFall(j - 1, d) !== 0 && CAT[type[i - 1]] !== C_STATIC, r = x + 1 < W && canFall(j + 1, d) !== 0 && CAT[type[i + 1]] !== C_STATIC;
+  if (!(l || r) || rnd() > slip) return;
+  swap(i, j + (l && r ? (rnd() < 0.5 ? -1 : 1) : l ? -1 : 1));
 }
 // Living things slow a liquid but never stop it: leaves and flowers barely, grass, stems,
 // vines and moss more, a tree trunk or cactus most of all; generators of plants or animals
@@ -566,6 +568,8 @@ function perm(k) {
   if (t === GEN && LIVING_GEN[aux[k]]) return 0.5;
   return 0;
 }
+// a cell of liquid with the same liquid on all four sides has nowhere to go: seven ticks in eight it is left be
+const pooled = (i, x, y, t) => ((i + tick) & 7) !== 0 && y > 0 && y + 1 < H && x > 0 && x + 1 < W && type[i - W] === t && type[i + W] === t && type[i - 1] === t && type[i + 1] === t;
 function liquid(x, y, i, d, disp) {
   if (y + 1 < H) {
     const j = i + W, f = canFall(j, d);
@@ -646,12 +650,13 @@ function ignite(j) {
   const f = FUEL[t] || 8;
   const a = ANCH | ((t === WOOD || t === PLANT || t === LEAF) ? ASHY : 0) | (t === OIL ? OILY : 0);
   type[j] = FIRE; life[j] = Math.min(255, f + ri(f + 1)); aux[j] = a; vel[j] = 0; stamp[j] = tk;
+  wake(j); slotHeat[SLOTOF[j]] = tick;
 }
 function fireUpd(x, y, i) {
   const a = aux[i];
   // a flame is a heat source: burning fuel holds its own temperature, loose flames fade
   const ht = (a & ANCH) ? ((a & OILY) ? 950 : 760) : 380 + life[i] * 18;
-  if (temp[i] < ht) temp[i] = ht;
+  if (temp[i] < ht) { temp[i] = ht; slotHeat[SLOTOF[i]] = tick; }
   const n = rn(x, y);
   if (n >= 0) {
     const nt = type[n];
@@ -700,7 +705,7 @@ function explode(cx, cy, r) {
       const d = Math.sqrt(d2) || 0.5, k = 1 - d / (r + 0.5);
       if (t === 0) { if (k > 0.25 && rnd() < 0.5) { spawn(i, FIRE); life[i] = 4 + ri(10); } continue; }
       const hot = 40 + 520 * k;
-      if (temp[i] < hot && t !== GEN) temp[i] = hot;
+      if (temp[i] < hot && t !== GEN) { temp[i] = hot; slotHeat[SLOTOF[i]] = tick; }
       if (t === WALL || t === GEN || t === VOID) continue;
       if (t === POWDER) { spawn(i, FIRE); life[i] = 3 + ri(5); if (rnd() < 0.06) boom(x, y, 3 + ri(3)); continue; }
       let lt = t;
@@ -785,6 +790,7 @@ function updateFree() {
 function pickSpecies() { const r = rnd(); return r < 0.45 ? SP_GRASS : r < 0.75 ? SP_FLOWER : r < 0.95 ? SP_TREE : SP_VINE; }
 function sapling(i, sp, k) {
   const e = SP_EN[sp];
+  wake(i);
   type[i] = PLANT; aux[i] = sp | (rnd() < 0.5 ? DIRR : 0);
   life[i] = Math.max(1, Math.round((e[0] + rnd() * (e[1] - e[0])) * k));
   vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
@@ -890,7 +896,7 @@ function plantUpd(x, y, i) {
       const nt = type[n];
       if (nt === MUD || (nt === WATER && sp === SP_VINE)) {
         if (rnd() < (nt === WATER ? SP_SPROUT[sp] * 0.4 : SP_SPROUT[sp])) {
-          if (nt === WATER) spawn(n, 0); else type[n] = SOIL;
+          if (nt === WATER) spawn(n, 0); else { type[n] = SOIL; wake(n); }
           life[i] = 2 + ri(4);
           if (sp === SP_TREE) aux[i] = (a & ~DIRR) | BR | (rnd() < 0.5 ? DIRR : 0);
         }
@@ -924,7 +930,7 @@ function seedUpd(x, y, i) {
         if (sp === SP_MUSH) { powder(x, y, i, 33, 0.5); return; } // a mushroom spore takes only in the dark
         if (sp > 5) sp = pickSpecies();
         if (sp === SP_KELP || sp === SP_CACTUS) sp = SP_GRASS;
-        if (b === MUD) type[i + W] = SOIL;
+        if (b === MUD) { type[i + W] = SOIL; wake(i + W); }
         sapling(i, sp, b === MUD ? 1 : 0.6); return;
       }
     } else if (b === SAND) {
@@ -944,7 +950,7 @@ function mossUpd(x, y, i) {
     if (n < 0) return;
     const nt = type[n];
     if (nt === WATER || nt === MUD || nt === STEAM) {
-      if (nt === MUD) type[n] = SOIL; else spawn(n, 0);
+      if (nt === MUD) { type[n] = SOIL; wake(n); } else spawn(n, 0);
       life[i] = Math.min(255, life[i] + 40);
     } else if (nt === 0 && life[i] > 8 && rnd() < 0.3) {
       const ny = (n / W) | 0, nx = n - ny * W;
@@ -1048,7 +1054,7 @@ function detritusUpd(x, y, i) {
     const n = rn(x, y);
     if (n >= 0 && type[n] === WATER) { spawn(i, WATER); aux[i] |= NUTR; return; }
   }
-  if (!microTier && rnd() < 0.0004 && y + 1 < H && type[i + W] !== WATER && type[i + W] !== 0 && !(y > 0 && type[i - W] === WATER)) { type[i] = SOIL; aux[i] = 0; return; }
+  if (!microTier && rnd() < 0.0004 && y + 1 < H && type[i + W] !== WATER && type[i + W] !== 0 && !(y > 0 && type[i - W] === WATER)) { type[i] = SOIL; aux[i] = 0; wake(i); return; }
   powder(x, y, i, 34, 0.3);
 }
 /* ---------- fish up close ----------
@@ -1514,7 +1520,7 @@ function waterUpd(x, y, i) {
     const n = rn(x, y);
     if (n >= 0) {
       const nt = type[n];
-      if (nt === SOIL && rnd() < 0.3) { type[n] = MUD; spawn(i, 0); return; }
+      if (nt === SOIL && rnd() < 0.3) { type[n] = MUD; wake(n); spawn(i, 0); return; }
       if (nt === CLAY && rnd() < 0.05) aux[i] |= NUTR; // crumbs of soil leach nutrients
       else if (nt === WATER && ((aux[i] ^ aux[n]) & NUTR)) { aux[i] ^= NUTR; aux[n] ^= NUTR; } // and they spread through still water
       if (nt === ASH && rnd() < 0.08) spawn(n, SOIL);
@@ -1540,7 +1546,7 @@ function acidUpd(x, y, i) {
       }
     }
   }
-  liquid(x, y, i, 31, 3);
+  if (!pooled(i, x, y, ACID)) liquid(x, y, i, 31, 3);
 }
 // Lava does most of its work through heat (boiling, melting, fusing sand). Its glare
 // lights anything burnable it touches outright; otherwise it only flows, runny when fresh
@@ -1549,7 +1555,7 @@ function lavaUpd(x, y, i) {
   const T = temp[i], f = T >= 1180 ? 1 : T <= 720 ? 0 : (T - 720) / 460;
   if (T > 800 && rnd() < 0.25) { const n = rn(x, y); if (n >= 0 && FLAM[type[n]] && rnd() < 0.6) ignite(n); }
   if (y > 0 && T > 950 && rnd() < 0.003 && type[i - W] === 0) { spawn(i - W, FIRE); life[i - W] = 3 + ri(5); }
-  if (rnd() < 0.1 + 0.75 * f) liquid(x, y, i, 60, f > 0.7 ? 3 : f > 0.35 ? 2 : 1);
+  if (!pooled(i, x, y, LAVA) && rnd() < 0.1 + 0.75 * f) liquid(x, y, i, 60, f > 0.7 ? 3 : f > 0.35 ? 2 : 1);
 }
 function steamUpd(x, y, i) {
   if (--life[i] === 0) { spawn(i, rnd() < 0.5 ? WATER : 0); return; }
@@ -1591,8 +1597,10 @@ const GEN_OX = [0, 1, -1, 1, -1, 0, 1, -1], GEN_OY = [1, 1, 1, 0, 0, -1, -1, -1]
 function genUpd(x, y, i) {
   const e = aux[i];
   // a generator of something hot or cold holds that temperature, so a lava vent keeps its throat open
-  if (e === LAVA) temp[i] = shade[i] === 1 ? 1250 : 1180;
-  else if (e === FIRE || e === ICE || e === SNOW || e === STEAM || e === EMBER) temp[i] = TFIX[e];
+  if (e === LAVA || e === FIRE || e === ICE || e === SNOW || e === STEAM || e === EMBER) {
+    const T = e === LAVA ? (shade[i] === 1 ? 1250 : 1180) : TFIX[e];
+    if (temp[i] !== T) { temp[i] = T; slotHeat[SLOTOF[i]] = tick; }
+  }
   if (!e) {
     const n = rn(x, y);
     if (n >= 0) { const nt = type[n]; if (nt && CAT[nt] !== C_STATIC) aux[i] = nt; }
@@ -1829,7 +1837,7 @@ function thermal(i, t, x, y) {
     case ROCK: case BASALT: case CINDER: if (rnd() < 0.02) spawn(i, LAVA, T); return;
     case SAND: if (rnd() < 0.02) spawn(i, GLASS, T); return;
     case GLASS: if (rnd() < 0.05 && chilled(i, x, y)) spawn(i, SAND, T); return; // thermal shock
-    case MUD: type[i] = SOIL; if (y > 0 && type[i - W] === 0) spawn(i - W, STEAM, T + 20); return;
+    case MUD: type[i] = SOIL; wake(i); if (y > 0 && type[i - W] === 0) spawn(i - W, STEAM, T + 20); return;
     case EMBER: spawn(i, ASH, T); return;
     case ACID: spawn(i, SMOKE, T); return;
     case FISH: case EGG: spawn(i, DETRITUS, T); return; // cooked or frozen
@@ -1841,36 +1849,44 @@ function thermal(i, t, x, y) {
   if (FLAM[t] && rnd() < 0.25) ignite(i);
 }
 // One sweep per tick: each cell trades heat with its right and lower neighbours, so every
-// pair is visited once and the heat that leaves one cell arrives in the other. Rows of
-// empty sky already at the air's temperature are skipped, with a full refresh every 8 ticks,
-// and so are chunks off-screen whose temperatures have settled (heatRun, see schedule): a chunk
+// pair is visited once and the heat that leaves one cell arrives in the other. A chunk's row of
+// empty sky already at the air's temperature is skipped (quiet[]), with a full refresh every 8
+// ticks, and so are whole chunks whose temperatures have settled (heatRun, see schedule): a chunk
 // where something warmed or cooled noticeably stays awake, and wakes the chunk it passes heat to.
 let quiet = new Uint8Array(0);
 function heatPass() {
-  const T = temp, ty = type, run = heatRun, HA = slotHeat;
-  if (quiet.length !== H) quiet = new Uint8Array(H);
+  const T = temp, ty = type, run = heatRun, HA = slotHeat, CH = heatChg;
+  if (quiet.length !== H * wcw) quiet = new Uint8Array(H * wcw);
+  CH.fill(0);
   for (let y = 0; y < H; y++) {
-    const row = y * W, down = y + 1 < H, sr = ((y / S) | 0) * wcw, below = y % S === S - 1 && down ? wcw : 0;
-    if (quiet[y] && (!down || quiet[y + 1]) && ((tick + y) & 7) !== 0) {
-      let x = 0;
-      while (x < W && ty[row + x] === 0) x++;
-      if (x === W) continue;
-    }
-    let calm = 1;
+    const row = y * W, down = y + 1 < H, sr = ((y / S) | 0) * wcw, below = y % S === S - 1 && down ? wcw : 0, qr = y * wcw, rest = ((tick + y) & 7) !== 0;
     for (let bx = 0; bx < wcw; bx++) {
-      if (!run[sr + bx]) continue;
-      let warm = 0, side = 0, under = 0;
+      const s = sr + bx;
+      if (!run[s]) continue;
+      // a stretch of empty sky already at the air's temperature (and so the stretches below and
+      // beside it): seven ticks in eight it is passed over
+      if (rest && quiet[qr + bx] && (!down || quiet[qr + wcw + bx]) && (bx + 1 >= wcw || quiet[qr + bx + 1])) {
+        let x = bx * S;
+        const x1 = x + S;
+        while (x < x1 && ty[row + x] === 0) x++;
+        if (x === x1) continue;
+      }
+      let calm = 1;
+      // warm: something here warmed or cooled noticeably; side, under: so did the chunk beside or
+      // below, by heat passed to it. chg, sideAny, underAny: the same for any change at all
+      let warm = 0, side = 0, under = 0, chg = 0, sideAny = 0, underAny = 0;
       const xe = bx + 1 < wcw ? bx * S + S - 1 : -1;
       for (let x = bx * S, x1 = x + S; x < x1; x++) {
-        const i = row + x, a = ty[i], aT = amb[i] + dayVar, was = T[i];
-        let ti = was;
+        const i = row + x, a = ty[i], was = T[i];
+        let ti = was, aT = 0;
         // a cloud is air with droplets in it: it keeps the air's temperature (and leaves it behind as it drifts)
-        if (a === 0 || a === CLOUD) { const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
+        if (a === 0 || a === CLOUD) { aT = amb[i] + dayVar; const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
         else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
         else if (a === LAVA) { const g = gref[i]; if (g > 500) ti += (g - ti) * GROUND_RELAX; }
         else if (a === SNOW) {
           const up = y > 0 && ty[i - W] === 0;
-          if (up || (x > 0 && ty[i - 1] === 0) || (x + 1 < W && ty[i + 1] === 0)) ti += (aT + (up && lightMap[i - W] ? SOLAR * sun : 0) - ti) * SNOW_AIR;
+          // (snow in the open follows the sun on it, which a change of light elsewhere can alter: never "at rest")
+          if (up || (x > 0 && ty[i - 1] === 0) || (x + 1 < W && ty[i + 1] === 0)) { ti += (amb[i] + dayVar + (up && lightMap[i - W] ? SOLAR * sun : 0) - ti) * SNOW_AIR; chg = 1; }
         }
         const ca = COND[a];
         if (ca !== 0) {
@@ -1878,27 +1894,45 @@ function heatPass() {
           // height, steeply per row at the wide scales, and the standing difference is no draught)
           if (x + 1 < W) {
             const j = i + 1, b = ty[j], k = ca * COND[b];
-            if (k !== 0) { let d = ti - T[j]; if (a === 0 && b === 0) d += amb[j] - amb[i]; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; if (x === xe && (q > 0.05 || q < -0.05)) side = 1; } }
+            if (k !== 0) {
+              let d = ti - T[j];
+              if (a === 0 && b === 0) d += amb[j] - amb[i];
+              if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; chg = 1; if (x === xe) { sideAny = 1; if (q > 0.05 || q < -0.05) side = 1; } }
+            }
           }
           if (down) {
             const j = i + W, b = ty[j], tj = T[j];
             let d = ti - tj, k = ca * COND[b];
             // still air barely conducts, but warm air under cooler air rises and carries its heat up
             if (a === 0 && b === 0) { d += amb[j] - amb[i]; if (d < 0) k = CONVECT; }
-            if (k !== 0 && (d > 0.1 || d < -0.1)) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; if (below && (q > 0.05 || q < -0.05)) under = 1; }
+            if (k !== 0 && (d > 0.1 || d < -0.1)) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; chg = 1; if (below) { underAny = 1; if (q > 0.05 || q < -0.05) under = 1; } }
           }
         }
         T[i] = ti;
-        if ((ti - was > 0.05 || was - ti > 0.05) && a !== 0 && a !== CLOUD) warm = 1; // the air's own drift is weather, not news
-        if (a !== 0 || ti - aT > 0.3 || aT - ti > 0.3) calm = 0;
-        if (ti > HI[a] || ti < LO[a]) thermal(i, a, x, y);
+        if (T[i] !== was) { chg = 1; if (a !== 0 && a !== CLOUD && (ti - was > 0.05 || was - ti > 0.05)) warm = 1; } // (the air's own drift is weather, not news)
+        if (a !== 0) { calm = 0; if (ti > HI[a] || ti < LO[a]) { thermal(i, a, x, y); chg = 1; } }
+        else if (ti - aT > 0.3 || aT - ti > 0.3) calm = 0;
       }
-      if (warm) HA[sr + bx] = tick;
-      if (side) HA[sr + bx + 1] = tick;
-      if (under) HA[sr + bx + below] = tick;
+      if (chg) CH[s] = 1;
+      if (warm) HA[s] = tick;
+      if (side) HA[s + 1] = tick;
+      if (under) HA[s + below] = tick;
+      if (sideAny) CH[s + 1] = 1;
+      if (underAny) CH[s + below] = 1;
+      quiet[qr + bx] = calm;
     }
-    quiet[y] = calm;
   }
+  // how many passes running each chunk has gone without a single temperature changing (see schedule)
+  for (let s = 0; s < nS; s++) {
+    if (run[s]) { heatLast[s] = tick; heatDay[s] = dayVar; heatIdle[s] = CH[s] ? 0 : heatIdle[s] < 255 ? heatIdle[s] + 1 : 255; }
+    else if (CH[s]) heatIdle[s] = 0; // heat came into it from next door
+  }
+}
+// is every chunk round this one at rest too (heatChg, as schedule marks it)? One that is not
+// could pass heat in on any tick
+function heatStill(s, bx, by) {
+  for (let dy = by ? -1 : 0; dy <= 1 && by + dy < wch; dy++) for (let dx = bx ? -1 : 0; dx <= 1 && bx + dx < wcw; dx++) if (heatChg[s + dy * wcw + dx]) return false;
+  return true;
 }
 
 function upd(t, x, y, i) {
@@ -1907,7 +1941,7 @@ function upd(t, x, y, i) {
     case CINDER: powder(x, y, i, 54, 0.5); return;
     case SOIL: powder(x, y, i, 52, 0.07); return;
     case MUD:
-      if (y > 0 && type[i - W] === 0 && rnd() < 0.0006 * sun) { type[i] = SOIL; return; }
+      if (y > 0 && type[i - W] === 0 && rnd() < 0.0006 * sun) { type[i] = SOIL; wake(i); return; }
       powder(x, y, i, 55, 0.03); return;
     case ASH: powder(x, y, i, 12, 0.5); return;
     case POWDER: powder(x, y, i, 48, 0.8); return;
@@ -1944,7 +1978,7 @@ function upd(t, x, y, i) {
       powder(x, y, i, 40, 0.6); return;
     case SEED: seedUpd(x, y, i); return;
     case WATER: waterUpd(x, y, i); return;
-    case OIL: liquid(x, y, i, 20, 3); return;
+    case OIL: if (!pooled(i, x, y, OIL)) liquid(x, y, i, 20, 3); return;
     case ACID: acidUpd(x, y, i); return;
     case LAVA: lavaUpd(x, y, i); return;
     case STEAM: steamUpd(x, y, i); return;
@@ -1963,8 +1997,8 @@ function upd(t, x, y, i) {
       if (life[i] > 0 && rnd() < 0.00035 * light && dropSeed(x, y, rnd() < 0.65 ? SP_FLOWER : SP_GRASS)) life[i]--;
       return;
     case LITTER: { // rots into soil, faster when damp
-      if (rnd() < 0.0006) { type[i] = SOIL; aux[i] = 0; return; }
-      if (rnd() < 0.004) { const n = rn(x, y); if (n >= 0 && (type[n] === WATER || type[n] === MUD)) { type[i] = SOIL; aux[i] = 0; return; } }
+      if (rnd() < 0.0006) { type[i] = SOIL; aux[i] = 0; wake(i); return; }
+      if (rnd() < 0.004) { const n = rn(x, y); if (n >= 0 && (type[n] === WATER || type[n] === MUD)) { type[i] = SOIL; aux[i] = 0; wake(i); return; } }
       powder(x, y, i, 14, 0.45);
       return;
     }
@@ -2019,6 +2053,8 @@ function driftClouds() {
   if (!d) return;
   for (let y = 0; y < H; y++) {
     const row = y * W;
+    // (a band of slots with no cloud in it at its last census has none to move)
+    if (y % S === 0) { let any = 0; for (let bx = 0, c0 = ((y / S) | 0) * wcw * NT + CLOUD; bx < wcw && !any; bx++) any = slotCnt[c0 + bx * NT]; if (!any) { y += S - 1; continue; } }
     let x = d > 0 ? W - 1 : 0;
     while (x >= 0 && x < W) {
       if (type[row + x] !== CLOUD) { x -= d; continue; }
@@ -2066,36 +2102,48 @@ function driftVeil(d) {
 // Heat keeps its own clock the same way: a chunk whose temperatures have settled is left be.
 const WAKE = 40, DOZE = 17;
 function schedule() {
+  // heat at rest: a chunk's last eight passes changed no temperature at all (so every row has had
+  // its turn), nothing in it has changed since the last, and the day's swing has not moved
+  for (let s = 0; s < nS; s++) heatChg[s] = winChunks[s] && !(heatIdle[s] >= 8 && slotAct[s] < heatLast[s] && slotHeat[s] < heatLast[s] && slotStir[s] < heatLast[s] && heatDay[s] === dayVar) ? 1 : 0;
   for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
     const s = by * wcw + bx;
     if (!winChunks[s]) { slotRun[s] = heatRun[s] = 0; continue; }
     const on = slotLive[s] || (tick + bx * 7 + by * 5) % DOZE === 0, near = slotDist[s] <= wakeR;
     const r = slotRun[s] = on || (near && tick - slotAct[s] < WAKE) ? 1 : 0;
-    heatRun[s] = on || (near && tick - slotHeat[s] < WAKE) ? 1 : 0;
-    if (r) slotCnt.fill(0, s * NT, s * NT + NT);
+    let h = on || (near && tick - slotHeat[s] < WAKE);
+    // With this chunk at rest and every chunk round it too, a pass over it would do nothing, so
+    // there is none, in view or not (but for one in 61, in case something outside all that has
+    // changed what a pass would do).
+    if (h && !heatChg[s] && (tick + s * 13) % 61 !== 0 && heatStill(s, bx, by)) h = false;
+    heatRun[s] = h ? 1 : 0;
+    if (((tick + s) & 7) === 0) countSlot(s); // the census, a slot at a time: each one tick in eight
   }
+}
+// what a slot holds, by kind (the population caps read the totals)
+function countSlot(s) {
+  const c0 = s * NT, x0 = (s % wcw) * S, y0 = ((s / wcw) | 0) * S, sc = slotCnt;
+  sc.fill(0, c0, c0 + NT);
+  for (let v = 0; v < S; v++) { const r = (y0 + v) * W + x0; for (let u = 0; u < S; u++) sc[c0 + type[r + u]]++; }
 }
 function step() {
   tick++; tk = (tick % 65535) + 1;
   env();
   if (boomQ.length) { const q = boomQ.splice(0, 12); for (let k = 0; k < q.length; k += 3) explode(q[k], q[k + 1], q[k + 2]); }
   schedule();
-  const run = slotRun, sc = slotCnt;
+  const run = slotRun;
   for (let y = H - 1; y >= 0; y--) {
     const row = y * W, sr = ((y / S) | 0) * wcw;
     if (rnd() < 0.5) {
       for (let bx = 0; bx < wcw; bx++) {
         const s = sr + bx;
         if (!run[s]) continue;
-        const c0 = s * NT, x1 = bx * S + S;
-        for (let x = bx * S; x < x1; x++) { const i = row + x, t = type[i]; if (t && stamp[i] !== tk) { sc[c0 + t]++; if (ACTIVE[t]) upd(t, x, y, i); } }
+        for (let x = bx * S, x1 = x + S; x < x1; x++) { const i = row + x, t = type[i]; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); }
       }
     } else {
       for (let bx = wcw - 1; bx >= 0; bx--) {
         const s = sr + bx;
         if (!run[s]) continue;
-        const c0 = s * NT, x0 = bx * S;
-        for (let x = x0 + S - 1; x >= x0; x--) { const i = row + x, t = type[i]; if (t && stamp[i] !== tk) { sc[c0 + t]++; if (ACTIVE[t]) upd(t, x, y, i); } }
+        for (let x0 = bx * S, x = x0 + S - 1; x >= x0; x--) { const i = row + x, t = type[i]; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); }
       }
     }
   }
@@ -2108,9 +2156,9 @@ function step() {
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
   if (microTier) mfStep();
-  // what each chunk held when it last ran (a sleeping chunk has not changed since)
+  // the totals, from each slot's last census
   counts.fill(0);
-  for (let s = 0; s < nS; s++) if (winChunks[s]) { const c0 = s * NT; for (let t = 1; t < NT; t++) counts[t] += sc[c0 + t]; }
+  for (let s = 0; s < nS; s++) if (winChunks[s]) { const c0 = s * NT; for (let t = 1; t < NT; t++) counts[t] += slotCnt[c0 + t]; }
   lastCounts.set(counts);
 }
 
@@ -3711,8 +3759,12 @@ let level = 0, camX = 0, camY = 0, VW = 0, VH = 0, wcx0 = 0, wcy0 = 0, wcw = 0, 
 // or near the view, and its cells' counts by type when it last ran; per cell: its slot, and which
 // of its slot's edges it lies on (bits 1 left, 2 right, 4 top, 8 bottom)
 let nS = 0, SLOTOF = new Uint16Array(0), EDGEOF = new Uint8Array(0), slotAct = new Int32Array(0), slotRun = new Uint8Array(0), slotLive = new Uint8Array(0), slotCnt = new Uint32Array(0);
-// the same for heat: the last tick a temperature in it moved, and whether its heat runs this tick
+// the same for heat: the last tick a temperature in it moved, and whether its heat runs this tick;
+// heatIdle: how many passes in a row changed nothing, heatLast: the tick of its last pass,
+// heatDay: the day's swing at that pass, heatChg: scratch for the pass under way
 let slotHeat = new Int32Array(0), heatRun = new Uint8Array(0);
+let heatIdle = new Uint8Array(0), heatLast = new Int32Array(0), heatDay = new Float64Array(0), heatChg = new Uint8Array(0);
+let slotStir = new Int32Array(0); // the last tick an animal moved in it (see swap)
 // how many slots out from those near the view a slot can be and still wake: it shrinks when ticks
 // run long on this machine and grows back when there is time to spare (see frame)
 let slotDist = new Uint8Array(0), wakeR = 8;
@@ -3733,6 +3785,8 @@ function slotArrays() {
   }
   slotAct = new Int32Array(nS).fill(-1e9); slotRun = new Uint8Array(nS); slotLive = new Uint8Array(nS); slotCnt = new Uint32Array(nS * NT);
   slotHeat = new Int32Array(nS).fill(-1e9); heatRun = new Uint8Array(nS); slotDist = new Uint8Array(nS);
+  heatIdle = new Uint8Array(nS); heatLast = new Int32Array(nS).fill(-1e9); heatDay = new Float64Array(nS); heatChg = new Uint8Array(nS + wcw + 1);
+  slotStir = new Int32Array(nS).fill(-1e9);
   areaK = Math.max(1, N / 128000);
 }
 // the slots in or within MARGIN of the view
@@ -3758,6 +3812,7 @@ function pendSlot(bx, by) {
     if (lightMap.length === N) lightMap.fill(1, r, e); // lit until the next light pass, so nothing withers for it
   }
   slotCnt.fill(0, s * NT, s * NT + NT);
+  heatIdle[s] = 0;
 }
 // slide a per-slot array (per values a slot) one slot sideways or up and down, as the window moves
 function shiftGrid(a, per, dx, dy) {
@@ -3801,7 +3856,7 @@ function loadSlot(bx, by, inPlace) {
   const c = getChunk(level, wcx0 + bx, wcy0 + by), sc = scaleOf(level), s = by * wcw + bx;
   c.win = true;
   winChunks[s] = c;
-  slotAct[s] = tick; slotHeat[s] = tick;
+  slotAct[s] = tick; slotHeat[s] = tick; heatIdle[s] = 0;
   if (skyTop.length === W) skyTop.fill(-1, bx * S, bx * S + S); // its columns' backdrops are back: walk them again
   const x0 = bx * S, y0 = by * S;
   for (let v = 0; v < S; v++) {
@@ -3814,6 +3869,9 @@ function loadSlot(bx, by, inPlace) {
     for (let u = 0; u < S; u++) {
       const i = wrow + u, lx = wox + x0 + u, hz = c.hz[cr + u];
       const Y = (ly + 0.5) * sc, E = c.colE[u], a = amb[i] = airT(c.colT[u], E, Y), alt = SEA - Y - (E > 0 ? E : 0);
+      // open air comes in at today's air temperature (a chunk keeps it without the day's swing),
+      // rather than spending its first few hundred ticks drifting there
+      if ((type[i] === 0 || type[i] === CLOUD) && temp[i] - a < 3 && a - temp[i] < 3) temp[i] = a + dayVar;
       gref[i] = hz ? HZT[hz] : deepT(Y + E, a);
       bgv[i] = BGPAT[(hash2(lx >> 1, ly >> 1) >>> 5) % 9];
       // stars: in the night sky well above the land, and everywhere out in space
@@ -3822,6 +3880,8 @@ function loadSlot(bx, by, inPlace) {
   }
   c.base = blockSum(bx, by, SUMK); c.baseL = blockSum(bx, by, SUML);
   if (slotLive[s]) c.eye = true;
+  c.snap = 0;
+  countSlot(s);
 }
 function saveSlot(bx, by) {
   const c = winChunks[by * wcw + bx], x0 = bx * S, y0 = by * S;
@@ -3861,7 +3921,7 @@ function buildWindow() {
   alloc(wcw * S, wch * S);
   slotArrays();
   wox = wcx0 * S; woy = wcy0 * S;
-  surfY = new Float32Array(W); cbL = new Float32Array(W); quiet = new Uint8Array(H);
+  surfY = new Float32Array(W); cbL = new Float32Array(W); quiet = new Uint8Array(H * wcw);
   for (let x = 0; x < W; x++) colEnv(x);
   winChunks = new Array(nS).fill(null);
   offX = camX - wox; offY = camY - woy;
@@ -3883,11 +3943,14 @@ function shiftWindow(dx, dy) {
   if (dx) {
     const leave = dx > 0 ? 0 : wcw - 1, enter = dx > 0 ? wcw - 1 : 0;
     for (let by = 0; by < wch; by++) saveSlot(leave, by);
-    for (const a of A) for (let y = 0; y < H; y++) { const r = y * W; if (dx > 0) a.copyWithin(r, r + S, r + W); else a.copyWithin(r + S, r, r + W - S); }
+    // (one move for each whole array: what wraps round the row ends lands in the entering column, which is filled afresh below)
+    for (const a of A) { if (dx > 0) a.copyWithin(0, S); else a.copyWithin(S, 0, N - S); }
     for (const a of [cbL, surfY, skyTop]) { if (dx > 0) a.copyWithin(0, S); else a.copyWithin(S, 0, W - S); }
     skyTop.fill(-1, enter * S, enter * S + S);
+    // (which stretches of sky are calm moves with the grid too: one value a row for each slot column)
+    if (quiet.length === H * wcw) for (let y = 0; y < H; y++) { const r = y * wcw; if (dx > 0) quiet.copyWithin(r, r + 1, r + wcw); else quiet.copyWithin(r + 1, r, r + wcw - 1); quiet[r + enter] = 0; }
     for (let by = 0; by < wch; by++) { const row = winChunks.slice(by * wcw, by * wcw + wcw); if (dx > 0) { row.shift(); row.push(null); } else { row.pop(); row.unshift(null); } for (let bx = 0; bx < wcw; bx++) winChunks[by * wcw + bx] = row[bx]; }
-    for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [slotCnt, NT]]) shiftGrid(a, per, dx, 0);
+    for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [heatIdle, 1], [heatLast, 1], [heatDay, 1], [slotStir, 1], [slotCnt, NT]]) shiftGrid(a, per, dx, 0);
     wcx0 += dx; wox = wcx0 * S;
     for (let x = enter * S; x < enter * S + S; x++) colEnv(x);
     for (let by = 0; by < wch; by++) pendSlot(enter, by);
@@ -3897,8 +3960,9 @@ function shiftWindow(dx, dy) {
     for (let bx = 0; bx < wcw; bx++) saveSlot(bx, leave);
     for (const a of A) { if (dy > 0) a.copyWithin(0, S * W); else a.copyWithin(S * W, 0, N - S * W); }
     if (dy > 0) { winChunks.splice(0, wcw); winChunks.push(...new Array(wcw).fill(null)); } else { winChunks.splice(winChunks.length - wcw, wcw); winChunks.unshift(...new Array(wcw).fill(null)); }
-    for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [slotCnt, NT]]) shiftGrid(a, per, 0, dy);
+    for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [heatIdle, 1], [heatLast, 1], [heatDay, 1], [slotStir, 1], [slotCnt, NT]]) shiftGrid(a, per, 0, dy);
     skyTop.fill(-1);
+    if (quiet.length === H * wcw) { const n = S * wcw; if (dy > 0) { quiet.copyWithin(0, n); quiet.fill(0, quiet.length - n); } else { quiet.copyWithin(n, 0, quiet.length - n); quiet.fill(0, 0, n); } }
     wcy0 += dy; woy = wcy0 * S;
     for (let bx = 0; bx < wcw; bx++) pendSlot(bx, enter);
   }
@@ -3918,7 +3982,6 @@ function shiftWindow(dx, dy) {
   pt.x -= sx; pt.y -= sy; pt.lx -= sx; pt.ly -= sy; pt.sx -= sx; pt.sy -= sy;
   for (const f of MF) { f.x -= sx; f.y -= sy; if (f.tx >= 0) { f.tx -= sx; f.ty -= sy; } }
   mfSync();
-  quiet.fill(0);
   dropLoose();
 }
 // The window is not a wall. A mote leaving it (falling out of the bottom, flowing or sliding
@@ -4996,7 +5059,7 @@ window.__mote = {
   arrays: () => ({ type, life, aux, bg, temp, edit, veil }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
-  slots: () => ({ wcw, wch, live: Array.from(slotLive), run: Array.from(slotRun), heat: Array.from(heatRun), act: Array.from(slotAct), loaded: winChunks.map(c => c ? 1 : 0), dist: Array.from(slotDist), areaK, wakeR, tickAvg }), viewCounts: () => Object.fromEntries(LABEL.map((l, t) => [l, viewCounts()[t]]).filter(e => e[1])),
+  slots: () => ({ wcw, wch, live: Array.from(slotLive), run: Array.from(slotRun), heat: Array.from(heatRun), idle: Array.from(heatIdle), act: Array.from(slotAct), loaded: winChunks.map(c => c ? 1 : 0), dist: Array.from(slotDist), areaK, wakeR, tickAvg }), viewCounts: () => Object.fromEntries(LABEL.map((l, t) => [l, viewCounts()[t]]).filter(e => e[1])),
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
 };
 })();

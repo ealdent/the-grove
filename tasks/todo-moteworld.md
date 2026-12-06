@@ -491,3 +491,57 @@ so anything a screen away was frozen (or freshly generated) until it came into v
 - Not fixed: freshly generated ground in some biomes keeps settling for 300-600 ticks (Frostbound
   snow, Sky Isles soil and litter); at a brisk pan it gets about 85 ticks before it is seen, so a
   little of that settling is still visible at the leading edge. Not checked on a phone in the hand.
+
+## Bug hunt and optimization pass (2026-12-06, evening)
+
+Jason: "Look for bugs to fix and things that you can optimize and complete them all. Don't worry
+about real phones, safari or firefox right now."
+
+Method: six independent reviewers, one per section of the file, each told to verify before
+reporting; a fuzz harness (`tmp/moteworld/fuzz.mjs`: random pans, zooms, ticks, paints, bombs,
+travel, save+reload with invariants after every action); and the page's engine run under Node
+with DOM stubs (`tmp/moteworld/nh.mjs`), which gave fast before/after tests for each fix.
+
+### Saves and the window
+- [x] The light map moves with the window (my regression in 200b753: panning withered plants).
+- [x] A chunk leaving the window re-encodes (saves could carry stale cells).
+- [x] Block majorities are saved (an erased block stopped folding up after a reload).
+- [x] Storage full: the oldest other world goes, then this world's far places; the hand-built
+      stays. A world keeps at most 3000 changed chunks / ~1.5M characters.
+- [x] Chunks are kept only for changes that matter (not passing vapour/cloud/flame; in a chunk
+      never looked at, not where its animals happen to be). Compact format (long runs, signature
+      as two run-length planes). Autosave spread over frames, not in mid-stroke.
+- [x] openSky never walks past ground still to load; one damaged record costs one chunk; a save
+      that fails to load is not re-saved as half a world; fish return through a fold; flying
+      motes and queued blasts survive a window shift; hidden cloud in a waiting slot is banked.
+### Generator (GEN_V 6)
+- [x] Snow lies as a surface no steeper than it can hold; island rims and steps are rock; the oil
+      reservoir is rimmed where caves meet it; cave lakes and lava are level each side of a border
+      with a rock curtain between; moss only on walls; drips are the same drip at every scale.
+- [x] Structures before grass and snow (hives 61% -> 100% with bees, island springs 32% -> 100%,
+      tanks 0% -> 100% whole, geysers 64% -> 100%); kept clear of ponds and the sea.
+- [x] Microscopic scales: the 25x cell is worked out with its own column (chunks no longer depend
+      on who asked first); soil pores under the surface show earth, not sky, and are not sunlit.
+- [x] Light reaches the same real distance at every scale; nothing green is generated in an
+      island's shadow.
+- [x] Speedups proven output-identical: column cache, Worley pruning, last-cell memo, relief memo.
+### Simulation
+- [x] Roe/fry born at the water's temperature; fish use their own cell after swimming; burning
+      fuel is solid to falling, flowing and flying things; flying gas leaves by the top; a landing
+      mote is never lost; quenched flame does not make water; detritus on a pond bed does not turn
+      to soil; fish generators up close stop when full; bacteria do not wrap round the window;
+      algae grow by day only; towns build up where crowded; water banks boiling and freezing heat
+      separately; fish keep colour and years across zooms; a grain on a plant does not hold it up;
+      convection ignores the standing lapse rate (wide scales); DOZE 17 (no aliasing with per-cell
+      timers); the census counts each cell once.
+### Interface
+- [x] The pointer follows the camera; strokes do not cross a zoom, a new world or a suspend;
+      keys work after the slider; Back returns to the last world and pasted links load; untouched
+      worlds are not kept (so they cannot push a built one out); the view is laid out again on
+      resize; a two-finger pan does not fire the tool; dialogs make the page behind inert.
+### Speed
+- [x] Heat: a chunk whose passes provably change nothing is skipped, in view too (proven
+      bit-identical against a copy without the rule); calm-sky shortcut per chunk, not per window
+      row; loaded air starts at the day's temperature.
+- [x] Census out of the cell loop; buried grains and pooled liquids exit early; roaming animals
+      do not keep off-screen chunks awake; cloudless bands skipped when drifting clouds.
