@@ -243,7 +243,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
     <h2 id="helpTitle">MOTEWORLD</h2>
     <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
     <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone, mushrooms in the dark. Plants need sunlight and something to hold on to; cut loose, they fall as litter and rot into soil. Flowers seed, bees pollinate, fire turns a forest to ash, and ash in water becomes soil again. Fish graze, lay roe and leave droppings; up close they are big fish chasing algae and bacteria, and what they leave, and their bodies when they die, feeds the bacteria, which free the nutrients the algae need.</p>
-    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x at a time down to 3125x, where sand is a heap of grains with bacteria in the water between them, soil is crumbs threaded with fungus and a leaf is a wall of cells. Zoom out to 1/3125x, past forests, towns and mountain ranges, until the sky turns to space above the land and the crust glows into the mantle below. Each scale has its own elements and life to build with, and what you change at one scale is still there at the others. The world keeps going for about a screen past the edges of the view, so what you look away from carries on. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
+    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x at a time down to 3125x, where sand is a heap of grains with bacteria in the water between them, soil is crumbs threaded with fungus and a leaf is a wall of cells. Zoom out to 1/3125x, past forests, towns and mountain ranges, until the sky turns to space above the land and the crust glows into the mantle below. Each scale has its own elements and life to build with, and what you change at one scale is still there at the others. The world keeps going for about a screen past the edges of the view, so what you look away from carries on. The browser's Back button returns to the world you rolled away from. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
     <p class="touch">Drag on the world to use the selected tool. Two fingers pan, a pinch zooms. Swipe the tool and element rows to see them all.</p>
     <div class="cols">
       <div><kbd>DRAG</kbd>paint</div>
@@ -418,6 +418,9 @@ const SNOW_AIR = 0.02, SOLAR = 3, SETTLE = 0.00006;
 // rock (and lava inside a hot zone) drifts toward the ground's warmth at its spot: gref[]
 const GEO = new Uint8Array(NT); [ROCK, BASALT, CINDER].forEach(t => GEO[t] = 1);
 let dayVar = 0; // the day's swing on top of each place's own climate (see airAt)
+// water and what lives or lies in it: one turning into another keeps its temperature (roe laid
+// in a warm pond under freezing air is as warm as the pond, not as cold as the air)
+const WETBORN = new Uint8Array(NT);
 function t0(t, i) { const f = TFIX[t]; if (f === f) return f; const a = airAt(i); return t === WATER && a < 4 ? 4 : a; }
 // how readily a falling grain sinks through each fluid (viscosity, roughly)
 const SINK = new Float32Array(NT).fill(0.6);
@@ -444,10 +447,12 @@ function hash2(a, b) { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); 
 const BGPAT = [0, 0, 0, 1, 1, 1, 0, 2, 3];
 
 function spawn(i, t, tt) {
+  const was = type[i];
   type[i] = t; life[i] = 0; aux[i] = 0; vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
   wake(i);
   if (TFIX[t] === TFIX[t]) slotHeat[SLOTOF[i]] = tick; // something born hot or cold: its heat has to spread
-  temp[i] = tt === undefined ? t0(t, i) : tt;
+  if (tt !== undefined) temp[i] = tt;
+  else if (!(WETBORN[was] && WETBORN[t])) temp[i] = t0(t, i); // else it keeps the temperature of the water it was (in)
   switch (t) {
     case WATER: case OIL: case ACID: case LAVA: aux[i] = ri(2); break;
     case FIRE: life[i] = 8 + ri(16); break;
@@ -519,10 +524,12 @@ function weather() {
 /* =====================================================================
    MOVEMENT
    ===================================================================== */
+// burning fuel (a plank, a stem, oil alight) is still the thing that burns, not a loose flame
+const burning = j => type[j] === FIRE && (aux[j] & 0x80) !== 0;
 function canFall(j, d) {
   const t = type[j];
   if (t === 0) return 2;
-  return (CAT[t] >= C_LIQUID && DENS[t] < d) ? 1 : 0;
+  return (CAT[t] >= C_LIQUID && DENS[t] < d && !(t === FIRE && (aux[j] & 0x80))) ? 1 : 0;
 }
 function freeFall(i, j) {
   let v = vel[i]; if (v < 12) v++;
@@ -592,7 +599,7 @@ function liquid(x, y, i, d, disp) {
     nx += dx;
     if (nx < 0 || nx >= W) break;
     const kk = i + nx - x, t = type[kk];
-    if (t === 0 || CAT[t] === C_GAS) { k = kk; s++; if (y + 1 < H && type[kk + W] === 0) break; }
+    if (t === 0 || (CAT[t] === C_GAS && !burning(kk))) { k = kk; s++; if (y + 1 < H && type[kk + W] === 0) break; }
     else if (!(rnd() < perm(kk))) break;
   }
   if (k !== i) swap(i, k); else aux[i] ^= 1;
@@ -618,7 +625,7 @@ function gas(x, y, i) {
         swap(i, j); return;
       }
     } else if (CAT[t] === C_LIQUID && rnd() < 0.3) { swap(i, j); return; }
-    else if (CAT[t] === C_GAS && t !== type[i] && t !== CLOUD && rnd() < 0.1) { swap(i, j); return; }
+    else if (CAT[t] === C_GAS && t !== type[i] && t !== CLOUD && !burning(j) && rnd() < 0.1) { swap(i, j); return; }
   }
   const nx = x + (rnd() < 0.5 + wind * 0.35 ? 1 : -1);
   if (nx < 0 || nx >= W) { if (type[i] === STEAM) cloudBank++; spawn(i, 0); return; } // drifts out of the window
@@ -650,7 +657,7 @@ function fireUpd(x, y, i) {
     const nt = type[n];
     if (nt === WATER && !(a & OILY)) {
       if (rnd() < 0.35) spawn(n, STEAM);
-      spawn(i, rnd() < 0.3 ? STEAM : SMOKE);
+      spawn(i, SMOKE);
       return;
     }
     if (FLAM[nt] && rnd() < FLAM[nt] * 0.5) ignite(n);
@@ -727,12 +734,15 @@ function launch(x, y, vx, vy, t, l, s) {
   nf++; return true;
 }
 function settle(t, x, y) {
-  const cx = clamp(Math.floor(x), 0, W - 1);
-  let cy = clamp(Math.floor(y), 0, H - 1);
+  const cx = clamp(Math.floor(x), 0, W - 1), cy = clamp(Math.floor(y), 0, H - 1);
+  let gasAt = -1;
   for (let k = 0; k < 4 && cy - k >= 0; k++) {
-    const j = (cy - k) * W + cx;
-    if (type[j] === 0) { spawn(j, t); return; }
+    const j = (cy - k) * W + cx, tj = type[j];
+    if (tj === 0) { spawn(j, t); return; }
+    if (gasAt < 0 && CAT[tj] === C_GAS && !burning(j)) gasAt = j;
   }
+  // nothing empty there: it takes the place of the vapour, smoke or flame it landed in
+  if (gasAt >= 0) { cloudBank += type[gasAt] === STEAM ? 1 : type[gasAt] === CLOUD ? life[gasAt] : 0; spawn(gasAt, t); }
 }
 function updateFree() {
   let w = 0;
@@ -750,9 +760,13 @@ function updateFree() {
         if (t !== FIRE && CAT[t] !== C_GAS && !stash(wox + Math.floor(nx), woy + Math.floor(ny), t, fl[k], 0, fs[k], TFIX[t] === TFIX[t] ? TFIX[t] : 20, true)) settle(t, clamp(x, 0, W - 1), Math.min(y, H - 1));
         alive = false; break;
       }
-      if (ny < 0) { if (vy < 0) vy *= 0.5; x = nx; y = ny; continue; }
+      if (ny < 0) {
+        if (g < 0) { cloudBank += t === STEAM ? 1 : t === CLOUD ? fl[k] : 0; alive = false; break; } // vapour and smoke rise away for good
+        if (vy < 0) vy *= 0.5;
+        x = nx; y = ny; continue;
+      }
       const j = (ny | 0) * W + (nx | 0), tj = type[j];
-      if (tj !== 0 && CAT[tj] !== C_GAS) {
+      if (tj !== 0 && (CAT[tj] !== C_GAS || burning(j))) {
         if (t === FIRE) { if (FLAM[tj]) ignite(j); }
         else settle(t, x, y);
         alive = false; break;
@@ -907,6 +921,7 @@ function seedUpd(x, y, i) {
       if (above === WATER) { if (rnd() < 0.008 * growBoost) { sapling(i, SP_KELP, 1); return; } }
       else if (rnd() < (b === MUD ? 0.02 : 0.0025) * light * growBoost) {
         let sp = aux[i];
+        if (sp === SP_MUSH) { powder(x, y, i, 33, 0.5); return; } // a mushroom spore takes only in the dark
         if (sp > 5) sp = pickSpecies();
         if (sp === SP_KELP || sp === SP_CACTUS) sp = SP_GRASS;
         if (b === MUD) type[i + W] = SOIL;
@@ -952,7 +967,12 @@ const FISH_ADULT = 6, FISH_OLD = 64;
 const FISHFOOD = new Uint8Array(NT);
 FISHFOOD[ALGA] = 10; FISHFOOD[MICROBE] = 4; FISHFOOD[DETRITUS] = 12; FISHFOOD[SEED] = 24; FISHFOOD[BEE] = 50; FISHFOOD[LITTER] = 8; FISHFOOD[EGG] = 30;
 function fishUpd(x, y, i) {
-  if (microTier) { spawn(i, WATER); mfAdd(x, y, 0.6, 0, 1); return; } // up close a fish is a big fish
+  if (microTier) { // up close a fish is a big fish: it leaves its cell, and joins the 25x level's if there is no room to swim here
+    const wet = wetAround(x, y, i);
+    spawn(i, wet ? WATER : 0);
+    if (wet && !mfAdd(x, y, 0.6, 0, 1)) mfHatchOut(x, y);
+    return;
+  }
   if (!wetAround(x, y, i)) {
     if (life[i] <= 3) { spawn(i, DETRITUS); return; }
     life[i] -= 3;
@@ -992,7 +1012,7 @@ function fishUpd(x, y, i) {
     const d = (aux[i] & 1) ? 1 : -1;
     const dy = rnd() < 0.25 ? (rnd() < 0.5 ? -1 : 1) : 0;
     const nx = x + d, ny = y + dy;
-    if (nx >= 0 && nx < W && ny >= 0 && ny < H && type[ny * W + nx] === WATER) swap(i, ny * W + nx);
+    if (nx >= 0 && nx < W && ny >= 0 && ny < H && type[ny * W + nx] === WATER) { swap(i, ny * W + nx); i = ny * W + nx; x = nx; y = ny; }
     else aux[i] ^= 1;
     if (rnd() < 0.01) aux[i] ^= 1;
   }
@@ -1028,7 +1048,7 @@ function detritusUpd(x, y, i) {
     const n = rn(x, y);
     if (n >= 0 && type[n] === WATER) { spawn(i, WATER); aux[i] |= NUTR; return; }
   }
-  if (!microTier && rnd() < 0.0004 && y + 1 < H && type[i + W] !== WATER && type[i + W] !== 0) { type[i] = SOIL; aux[i] = 0; return; }
+  if (!microTier && rnd() < 0.0004 && y + 1 < H && type[i + W] !== WATER && type[i + W] !== 0 && !(y > 0 && type[i - W] === WATER)) { type[i] = SOIL; aux[i] = 0; return; }
   powder(x, y, i, 34, 0.3);
 }
 /* ---------- fish up close ----------
@@ -1048,6 +1068,7 @@ const MF = [], FISH_L = -2;
 const MF_LEN = [150, 48, 12], MF_SPD = [2.4, 1, 0.35], MF_MAX = [2, 4, 10], MF_WANT = [1, 2, 5];
 const MF_K = [0.00012, 0.0009, 0.01], MF_GUT = [400, 50, 5], MF_POO = [12, 4, 1];
 const SWIM_OK = new Uint8Array(NT); [WATER, ALGA, MICROBE, DETRITUS, EGG].forEach(t => SWIM_OK[t] = 1);
+[WATER, FISH, EGG, MICROBE, ALGA, DETRITUS].forEach(t => WETBORN[t] = 1);
 const MF_FOOD = new Float32Array(NT); MF_FOOD[ALGA] = 1; MF_FOOD[MICROBE] = 0.4; MF_FOOD[DETRITUS] = 0.6; MF_FOOD[EGG] = 2;
 let mfVisitT = 0;
 const mfLi = () => level + 5;
@@ -1067,15 +1088,15 @@ function mfFits(f, x, y, dir) {
 }
 // src: 0 swam in from round about (and off again when it leaves), 1 hatched or put here (it joins
 // the 25x level when it leaves), 3 one of the 25x level's own fish
-function mfNew(x, y, food, age, src, dir) {
+function mfNew(x, y, food, age, src, dir, hue) {
   const li = mfLi();
   return { x, y, vx: 0, vy: 0, dir: dir || (rnd() < 0.5 ? -1 : 1), len: MF_LEN[li], g: mfGrow(age), food, age, src, gut: 0, ph: rnd() * 6,
-    tx: -1, ty: 0, ttl: 0, stuck: 0, gulp: 0, life: (FISH_OLD + ri(40)) * 1024, hue: ri(4) };
+    tx: -1, ty: 0, ttl: 0, stuck: 0, gulp: 0, hue: hue === undefined ? ri(4) : hue & 3 };
 }
-function mfAdd(x, y, food, age, src, dir) {
+function mfAdd(x, y, food, age, src, dir, hue) {
   const li = mfLi();
   if (li < 0 || li > 2 || MF.length >= mfCap(li)) return false;
-  const f = mfNew(x + 0.5, y + 0.5, food, age, src, dir), L = f.len * f.g;
+  const f = mfNew(x + 0.5, y + 0.5, food, age, src, dir, hue), L = f.len * f.g;
   // room for the body here or close by
   for (let r = 0; r <= L; r += Math.max(1, L / 8)) for (let k = 0; k < (r ? 8 : 1); k++) {
     const px = x + 0.5 + Math.cos(k * 0.785) * r, py = y + 0.5 + Math.sin(k * 0.785) * r * 0.5;
@@ -1085,26 +1106,26 @@ function mfAdd(x, y, food, age, src, dir) {
 }
 // one 25x cell, changed from up close; the block under it at 125x already agrees (a fish is
 // open water there), so that block is not redrawn
-function fishCell(gx, gy, t, l, a) {
+function fishCell(gx, gy, t, l, a, hue) {
   const cx = Math.floor(gx / S), cy = Math.floor(gy / S), c = getChunk(FISH_L, cx, cy), j = (gy - cy * S) * S + gx - cx * S;
   if (t === FISH && c.type[j] !== WATER) return false;
-  c.type[j] = t; c.life[j] = l; c.aux[j] = a; c.shade[j] = h3(gx, gy, 6) & 255;
+  c.type[j] = t; c.life[j] = l; c.aux[j] = a; c.shade[j] = hue === undefined ? h3(gx, gy, 6) & 255 : (h3(gx, gy, 6) & 252) | (hue & 3); // a fish keeps its colour
   c.stored = true; c.dirty = true; c.enc = null;
   const fx = gx * 5, fy = gy * 5, fc = mapOf(FISH_L - 1).get(ckey(Math.floor(fx / S), Math.floor(fy / S)));
   if (fc && fc.sigOK) { fc.sig[((fy - fc.cy * S) / 5) * CB + (fx - fc.cx * S) / 5] = t | (c.edit[j] << 8); fc.enc = null; }
   return true;
 }
 // a fish into the 25x level at or near a cell there
-function fishPut(gx, gy, l, a) {
+function fishPut(gx, gy, l, a, hue) {
   for (let r = 0; r <= 3; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++)
-    if (Math.max(Math.abs(dx), Math.abs(dy)) === r && fishCell(gx + dx, gy + dy, FISH, l, a)) return true;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) === r && fishCell(gx + dx, gy + dy, FISH, l, a, hue)) return true;
   return false;
 }
-const mfCell = f => [Math.floor((wox + f.x) * mfK()), Math.floor((woy + f.y) * mfK()), clamp(Math.round(f.food * 255), 1, 255), (f.dir > 0 ? 1 : 0) | (Math.min(126, Math.floor(f.age / 1024)) << 1)];
+const mfCell = f => [Math.floor((wox + f.x) * mfK()), Math.floor((woy + f.y) * mfK()), clamp(Math.round(f.food * 255), 1, 255), (f.dir > 0 ? 1 : 0) | (Math.min(126, Math.round(f.age / 1024)) << 1), f.hue & 3];
 function mfLeave(q) {
   const f = MF[q];
   MF.splice(q, 1);
-  if (f.src) { const [gx, gy, l, a] = mfCell(f); fishPut(gx, gy, l, a); }
+  if (f.src) { const [gx, gy, l, a, hue] = mfCell(f); fishPut(gx, gy, l, a, hue); }
 }
 function mfLeaveAll() { for (let q = MF.length - 1; q >= 0; q--) mfLeave(q); }
 // roe hatched with no room for the fry to swim here: it goes straight into the 25x level
@@ -1123,7 +1144,7 @@ function mfSync() {
       const gx = cx * S + j % S, gy = cy * S + ((j / S) | 0);
       if (gx < gx0 || gx > gx1 || gy < gy0 || gy > gy1) continue;
       if (MF.length >= mfCap(li)) return;
-      if (mfAdd((gx + 0.5) / k - wox - 0.5, (gy + 0.5) / k - woy - 0.5, c.life[j] / 255, (c.aux[j] >> 1) * 1024, 3, (c.aux[j] & 1) ? 1 : -1)) fishCell(gx, gy, WATER, 0, OSH & 1);
+      if (mfAdd((gx + 0.5) / k - wox - 0.5, (gy + 0.5) / k - woy - 0.5, c.life[j] / 255, (c.aux[j] >> 1) * 1024, 3, (c.aux[j] & 1) ? 1 : -1, c.shade[j] & 3)) fishCell(gx, gy, WATER, 0, OSH & 1);
     }
   }
 }
@@ -1175,7 +1196,7 @@ function mfDie(q, corpse) {
   if (!corpse) return;
   // the body, as a heap of detritus where it lay
   const L = f.len * f.g, a = 0.36 * L, b = 0.15 * L;
-  for (let y = Math.floor(f.y - b); y <= f.y + b; y++) for (let x = Math.floor(f.x - a - 0.15 * L); x <= f.x + a; x++) {
+  for (let y = Math.floor(f.y - b); y <= f.y + b; y++) for (let x = Math.floor(f.x - a - 0.15 * L); x <= f.x + a + 0.15 * L; x++) {
     if (!inb(x, y)) continue;
     const u = (x + 0.5 - f.x) * f.dir, v = y + 0.5 - f.y, q2 = u / a;
     if (q2 * q2 + (v / b) * (v / b) > 1.05 && !(u < -a * 0.85 && Math.abs(v) < 0.3 * b)) continue;
@@ -1196,7 +1217,9 @@ function mfStep() {
     // the plankton too small to see keeps it ticking over; hunger, old age, heat or a stranding kill it
     const cx = Math.floor(f.x), cy = Math.floor(f.y), inside = cx >= 0 && cy >= 0 && cx < W && cy < H;
     f.food += (inside && !dark(cx, cy) ? 0.00002 : 0) - 0.000045;
-    if (f.food <= 0 || f.age > f.life) { mfDie(q, true); continue; }
+    // (old age as at ground scale: past FISH_OLD years, about one in eight each year)
+    const yrs = f.age >> 10;
+    if (f.food <= 0 || ((f.age & 1023) === 0 && (yrs >= 127 || (yrs > FISH_OLD && rnd() < 0.12)))) { mfDie(q, true); continue; }
     if (inside) {
       const ci = cy * W + cx;
       if (temp[ci] > HI[FISH]) { mfDie(q, true); continue; }
@@ -1331,7 +1354,7 @@ function townUpd(x, y, i) {
   }
   if (!wet) return;
   if (rnd() < 0.15) { // build upwards where it is crowded, three storeys at most
-    if (y > 2 && type[i - W] === 0 && y + 2 < H && type[i + W] === TOWN && type[i + 2 * W] !== TOWN) setCell(i - W, TOWN, 0, 0);
+    if (y > 2 && type[i - W] === 0 && y + 2 < H && !(type[i + W] === TOWN && type[i + 2 * W] === TOWN) && x > 0 && x + 1 < W && type[i - 1] === TOWN && type[i + 1] === TOWN) setCell(i - W, TOWN, 0, 0);
     return;
   }
   const nx = x + (rnd() < 0.5 ? -1 : 1);
@@ -1369,7 +1392,11 @@ function microbeUpd(x, y, i) {
   if (n < 0 || type[n] !== WATER) return;
   if (life[i] > 120 && lastCounts[MICROBE] < 4000 * areaK && rnd() < 0.1) { spawn(n, MICROBE); life[n] = life[i] >> 1; life[i] >>= 1; return; }
   // swimming: a run in one direction (aux), tumbling now and then; one in a film mostly stays put
-  if (rnd() < (film ? 0.04 : 0.5)) { const d = aux[i] & 7, j = i + NX[ORTHO[d & 3]] + NY[ORTHO[d & 3]] * W; if (rnd() < 0.08) aux[i] = ri(4); if (j >= 0 && j < N && type[j] === WATER) swap(i, j); else aux[i] = ri(4); }
+  if (rnd() < (film ? 0.04 : 0.5)) {
+    const k = ORTHO[aux[i] & 3], nx = x + NX[k], ny = y + NY[k];
+    if (rnd() < 0.08) aux[i] = ri(4);
+    if (nx >= 0 && ny >= 0 && nx < W && ny < H && type[ny * W + nx] === WATER) swap(i, ny * W + nx); else aux[i] = ri(4);
+  }
 }
 // Algae feed on sunlight in water. To divide they need nutrients, which they take up from the
 // water (aux bits 0-1 hold up to three); bacteria free them from detritus, crumbs of soil leach
@@ -1380,7 +1407,7 @@ function algaUpd(x, y, i) {
   if (!wetAround(x, y, i)) { if (rnd() < 0.004) spawn(i, DETRITUS); else if (rnd() < 0.3) powder(x, y, i, 29, 0.2); return; }
   const lit = !dark(x, y);
   if ((tick & 15) === (i & 15)) {
-    if (lit && light > 0.15) { if (life[i] < 250) life[i] += 1 + (light * 3 | 0); } else if (life[i] > 0 && (!lit || (tick & 63) < 16)) life[i]--; // nights cost a little
+    if (lit && sun > 0.06) { if (life[i] < 250) life[i] += 1 + (light * 3 | 0); } else if (life[i] > 0 && (!lit || (tick & 63) < 16)) life[i]--; // nights cost a little
     if (((tick >> 4) & 15) === ((i >> 4) & 15)) {
       const age = (aux[i] >> 2) + 1;
       if (age > 36 + (shade[i] & 15)) { spawn(i, DETRITUS); return; }
@@ -1575,6 +1602,7 @@ function genUpd(x, y, i) {
   let rate = life[i] ? life[i] / 256 : 0.2;
   if (e === FISH || e === BEE || e === MICROBE || e === ALGA) {
     if (lastCounts[e] > (e === BEE ? 40 : e === FISH ? 60 : 1500) * areaK) return;
+    if (e === FISH && microTier && MF.length >= mfCap(mfLi())) return; // up close its fish are the big ones
     rate *= 0.06;
     if (e === BEE && vel[i] > 0 && rnd() < 0.02) { rate = 1; vel[i]--; } // nectar brought home raises another bee
   }
@@ -1645,17 +1673,19 @@ function voidUpd(x, y, i) {
 const PLANTISH = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS, FOREST].forEach(t => PLANTISH[t] = 1);
 const HOLDS = new Uint8Array(NT).fill(1);
 [EMPTY, PLANT, LEAF, FLOWER, MOSS, WATER, OIL, ACID, LAVA, STEAM, SMOKE, CLOUD, FIRE, FISH, BEE, SEED, FOREST, MICROBE, ALGA, DETRITUS, EGG].forEach(t => HOLDS[t] = 0);
-let held = new Uint32Array(0), heldQ = new Int32Array(0), heldGen = 0;
+let held = new Uint32Array(0), heldQ = new Int32Array(0), heldAll = new Int32Array(0), heldGen = 0;
 function wither(i) { type[i] = LITTER; aux[i] = 0; life[i] = 0; vel[i] = 0; stamp[i] = tk; wake(i); }
 function plantSupport() {
-  if (held.length !== N) { held = new Uint32Array(N); heldQ = new Int32Array(N); }
+  if (held.length !== N) { held = new Uint32Array(N); heldQ = new Int32Array(N); heldAll = new Int32Array(N); }
   const g = ++heldGen;
-  let qn = 0;
+  let qn = 0, pn = 0;
   for (let i = 0; i < N; i++) {
     if (!PLANTISH[type[i]]) continue;
+    heldAll[pn++] = i;
     const y = (i / W) | 0, x = i - y * W;
     let ok = x === 0 || y === 0 || x === W - 1 || y === H - 1;
-    for (let k = 0; k < 8 && !ok; k++) { const nx = x + NX[k], ny = y + NY[k]; if (nx >= 0 && ny >= 0 && nx < W && ny < H && HOLDS[type[ny * W + nx]]) ok = true; }
+    // (something loose lying on top of it, snow on a canopy or ash after a fire, holds nothing up)
+    for (let k = 0; k < 8 && !ok; k++) { const nx = x + NX[k], ny = y + NY[k]; if (nx >= 0 && ny >= 0 && nx < W && ny < H) { const t = type[ny * W + nx]; if (HOLDS[t] && !(NY[k] < 0 && CAT[t] === C_POWDER)) ok = true; } }
     if (ok) { held[i] = g; heldQ[qn++] = i; }
   }
   for (let q = 0; q < qn; q++) {
@@ -1667,7 +1697,7 @@ function plantSupport() {
       if (PLANTISH[type[j]] && held[j] !== g) { held[j] = g; heldQ[qn++] = j; }
     }
   }
-  for (let i = 0; i < N; i++) if (PLANTISH[type[i]] && held[i] !== g) wither(i);
+  for (let k = 0; k < pn; k++) { const i = heldAll[k]; if (held[i] !== g) wither(i); }
 }
 // Sunlight comes from above: a column is lit down to its first opaque cell (leaves, water,
 // glass and ice let light through). From there it spreads sideways through open air for up
@@ -1676,22 +1706,54 @@ function plantSupport() {
 const OPAQUE = new Uint8Array(NT); [ROCK, SOIL, MUD, SAND, WALL, WOOD, BASALT, CINDER, SNOW, ASH, LITTER, GEN, VOID, POWDER, TOWN, GRAIN, CLAY, DETRITUS].forEach(t => OPAQUE[t] = 1);
 const LIGHT_REACH = 24;
 let litTo = new Int16Array(0), lightMap = new Uint8Array(0), surfY = new Float32Array(0);
+// How far below the land's generated surface the window's top edge can be and a column still
+// count as open above: two units at the ground and wide scales (a hollow, a pond), two cells up
+// close, where two units would be hundreds of cells of soil whose pores would read as sunlit sky.
+const skySlack = () => microTier ? 2 * scaleOf(level) : 2;
+// Up close, soil and sand are mostly pores, and a pore that happens to run straight up to the
+// surface is not a hole in the ground: below PORE_DEEP units under the land's surface only what
+// was dug by hand lets the sky (and its light) on down. The row where that starts, per column:
+const PORE_DEEP = 0.12;
+const poreRow = x => microTier ? Math.floor((surfY[x] + PORE_DEEP) / scaleOf(level) - woy) : 1e9;
 function updateLight() {
   if (litTo.length !== W) litTo = new Int16Array(W);
   if (lightMap.length !== N) lightMap = new Uint8Array(N);
-  const topY = (woy + 0.5) * scaleOf(level);
+  const topY = (woy + 0.5) * scaleOf(level), slack = skySlack(), under = woy > rowMin(level);
+  // the sideways reach is a distance in the world, so the same spot is lit or dark at 1x and up close
+  const reach = Math.min(W, Math.round(LIGHT_REACH / Math.min(1, scaleOf(level))));
+  // lo: above it every column is in the open; hi: below it only columns open all the way down
+  // (open sea, a shaft, ground still to load) let any light in
+  let lo = H, hi = 0, open = 0;
   for (let x = 0; x < W; x++) {
-    if (topY > surfY[x] + 2 && woy > rowMin(level)) { litTo[x] = -1; continue; }
+    if (under && topY > surfY[x] + slack) { litTo[x] = -1; lo = 0; continue; }
     let y = 0;
-    while (y < H && !OPAQUE[type[y * W + x]]) y++;
+    const pr = poreRow(x);
+    while (y < H && !OPAQUE[type[y * W + x]] && (y < pr || edit[y * W + x])) y++;
     litTo[x] = y;
+    if (y < lo) lo = y;
+    if (y === H) open++; else if (y > hi) hi = y;
   }
-  for (let y = 0; y < H; y++) {
+  if (lo > hi) lo = hi;
+  lightMap.fill(1, 0, lo * W);
+  for (let y = lo; y < hi; y++) {
     const row = y * W;
     let c = 0;
-    for (let x = 0; x < W; x++) { const i = row + x; c = y < litTo[x] ? LIGHT_REACH : OPAQUE[type[i]] ? 0 : c > 0 ? c - 1 : 0; lightMap[i] = c > 0 ? 1 : 0; }
+    for (let x = 0; x < W; x++) { const i = row + x; c = y < litTo[x] ? reach : OPAQUE[type[i]] ? 0 : c > 0 ? c - 1 : 0; lightMap[i] = c > 0 ? 1 : 0; }
     c = 0;
-    for (let x = W - 1; x >= 0; x--) { const i = row + x; c = y < litTo[x] ? LIGHT_REACH : OPAQUE[type[i]] ? 0 : c > 0 ? c - 1 : 0; if (c > 0) lightMap[i] = 1; }
+    for (let x = W - 1; x >= 0; x--) { const i = row + x; c = y < litTo[x] ? reach : OPAQUE[type[i]] ? 0 : c > 0 ? c - 1 : 0; if (c > 0) lightMap[i] = 1; }
+  }
+  lightMap.fill(0, hi * W);
+  if (open) for (let a = 0; a < W; a++) {
+    if (litTo[a] !== H) continue;
+    let b = a;
+    while (b + 1 < W && litTo[b + 1] === H) b++;
+    for (let y = hi; y < H; y++) {
+      const row = y * W;
+      lightMap.fill(1, row + a, row + b + 1);
+      for (let c = reach - 1, i = row + b + 1, e = row + W; c > 0 && i < e && !OPAQUE[type[i]]; c--, i++) lightMap[i] = 1;
+      for (let c = reach - 1, i = row + a - 1; c > 0 && i >= row && !OPAQUE[type[i]]; c--, i--) lightMap[i] = 1;
+    }
+    a = b;
   }
 }
 function dark(x, y) { return lightMap[y * W + x] === 0; }
@@ -1700,24 +1762,24 @@ function dark(x, y) { return lightMap[y * W + x] === 0; }
 // built over open sky leaves sky under it, ground dug out while still covered keeps its backdrop,
 // and breaking through a cave roof turns the column below the hole to sky. A column whose top
 // edge is underground can't see up, so it is left as it is.
-// Ground still to load (UNLOADED) counts as open above the land's generated surface, as all of
-// the sky above the window does, and as roofing below it.
-// skyTop[x] is the row where the column's walk last stopped. Everything above it has no backdrop,
-// and only loading or shifting the window can give a cell one back (skyStale), so while that cell
-// is still there (or the column was open all the way down) there is nothing new to clear.
-let skyTop = new Int32Array(0), skyStale = true;
+// The walk stops at ground still to load (UNLOADED): what is under it waits until it is there.
+// skyTop[x] is the row where the column's walk last stopped (-1: walk it again). Everything above
+// that row has no backdrop, and only loading or shifting the window can give a cell one back
+// (which resets the column), so while the cell there still stops the walk there is nothing new
+// to clear.
+let skyTop = new Int32Array(0);
 function openSky() {
-  const sc = scaleOf(level), topY = (woy + 0.5) * sc, full = skyStale || skyTop.length !== W;
-  if (skyTop.length !== W) skyTop = new Int32Array(W);
-  skyStale = false;
+  if (skyTop.length !== W) skyTop = new Int32Array(W).fill(-1);
+  const topY = (woy + 0.5) * scaleOf(level), slack = skySlack(), under = woy > rowMin(level);
   for (let x = 0; x < W; x++) {
-    if (woy > rowMin(level) && topY > surfY[x] + 2) continue;
-    if (!full) { const r = skyTop[x]; if (r >= H) continue; const t = type[r * W + x]; if (OPAQUE[t] || t === PEND) continue; }
-    const land = Math.max(0, Math.floor(surfY[x] / sc - woy) - 2) * W + x;
+    if (under && topY > surfY[x] + slack) continue;
+    const r = skyTop[x];
+    if (r >= 0) { if (r >= H) continue; const t = type[r * W + x]; if (OPAQUE[t] || t === PEND || (r >= poreRow(x) && !edit[r * W + x])) continue; }
     let y = 0;
+    const pr = poreRow(x);
     for (let i = x; i < N; i += W, y++) {
       const t = type[i];
-      if (OPAQUE[t] || (t === PEND && i >= land)) break;
+      if (OPAQUE[t] || t === PEND || (y >= pr && !edit[i])) break;
       if (bg[i]) bg[i] = 0;
     }
     skyTop[x] = y;
@@ -1743,6 +1805,8 @@ function thermal(i, t, x, y) {
   const T = temp[i];
   switch (t) {
     case WATER:
+      // aux bit 4: the heat banked in life[] is towards boiling, not freezing; turning round starts again
+      if (((aux[i] & 4) !== 0) !== (T > 100)) { life[i] = 0; aux[i] ^= 4; }
       if (T > 100) { if (bank(i, T - 100, 1.7)) spawn(i, STEAM, 104); else temp[i] = 100; }
       else if (bank(i, -T, 3.2)) spawn(i, ICE, -0.5);
       else temp[i] = 0;
@@ -1810,15 +1874,18 @@ function heatPass() {
         }
         const ca = COND[a];
         if (ca !== 0) {
+          // (air against air trades what each has over its own air temperature: that falls with
+          // height, steeply per row at the wide scales, and the standing difference is no draught)
           if (x + 1 < W) {
             const j = i + 1, b = ty[j], k = ca * COND[b];
-            if (k !== 0) { const d = ti - T[j]; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; if (x === xe && (q > 0.05 || q < -0.05)) side = 1; } }
+            if (k !== 0) { let d = ti - T[j]; if (a === 0 && b === 0) d += amb[j] - amb[i]; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; if (x === xe && (q > 0.05 || q < -0.05)) side = 1; } }
           }
           if (down) {
             const j = i + W, b = ty[j], tj = T[j];
+            let d = ti - tj, k = ca * COND[b];
             // still air barely conducts, but warm air under cooler air rises and carries its heat up
-            const k = (a === 0 && b === 0 && tj > ti) ? CONVECT : ca * COND[b];
-            if (k !== 0) { const d = ti - tj; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; if (below && (q > 0.05 || q < -0.05)) under = 1; } }
+            if (a === 0 && b === 0) { d += amb[j] - amb[i]; if (d < 0) k = CONVECT; }
+            if (k !== 0 && (d > 0.1 || d < -0.1)) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; if (below && (q > 0.05 || q < -0.05)) under = 1; }
           }
         }
         T[i] = ti;
@@ -1997,7 +2064,7 @@ function driftVeil(d) {
 // chunk next door, see wake), and otherwise one tick in DOZE (staggered), so slow changes (a
 // plant growing, a puddle drying) still go on out there and wake it when they move something.
 // Heat keeps its own clock the same way: a chunk whose temperatures have settled is left be.
-const WAKE = 40, DOZE = 16;
+const WAKE = 40, DOZE = 17;
 function schedule() {
   for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
     const s = by * wcw + bx;
@@ -2021,20 +2088,20 @@ function step() {
         const s = sr + bx;
         if (!run[s]) continue;
         const c0 = s * NT, x1 = bx * S + S;
-        for (let x = bx * S; x < x1; x++) { const i = row + x, t = type[i]; if (t) { sc[c0 + t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+        for (let x = bx * S; x < x1; x++) { const i = row + x, t = type[i]; if (t && stamp[i] !== tk) { sc[c0 + t]++; if (ACTIVE[t]) upd(t, x, y, i); } }
       }
     } else {
       for (let bx = wcw - 1; bx >= 0; bx--) {
         const s = sr + bx;
         if (!run[s]) continue;
         const c0 = s * NT, x0 = bx * S;
-        for (let x = x0 + S - 1; x >= x0; x--) { const i = row + x, t = type[i]; if (t) { sc[c0 + t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+        for (let x = x0 + S - 1; x >= x0; x--) { const i = row + x, t = type[i]; if (t && stamp[i] !== tk) { sc[c0 + t]++; if (ACTIVE[t]) upd(t, x, y, i); } }
       }
     }
   }
   heatPass();
   releaseBank();
-  if (tick % 20 === 0 || lightStale) { updateLight(); lightStale = false; }
+  if (tick % 20 === 0) updateLight();
   openSky();
   if (tick % 30 === 15) plantSupport();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
@@ -2162,9 +2229,9 @@ function computeLighting() {
 // i sits at view pixel p; patterns use world positions (x, y) so they hold still as the
 // window slides; the sky gradient follows the view's rows (curVY).
 let curVY = 0;
-function behind(i, x) {
+function behind(i, p) { // p: the pixel being drawn, so the sky's dither lines up with the sky beside it
   const b = bg[i];
-  return b ? BGL[b * 4 + bgv[i]] : SKYV[curVY * 4 + (x & 3)];
+  return b ? BGL[b * 4 + bgv[i]] : SKYV[curVY * 4 + ((p - curVY * VW) & 3)];
 }
 // The sky by height: far above the land it thins to the black of space, where the stars show by
 // day too. SKYV is SKY with that applied to each row of the view; SPACEK says how far into space.
@@ -2223,11 +2290,11 @@ function special(t, i, x, y, p) {
       const l = life[i], s = shade[i] & 1;
       return CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + s];
     }
-    case STEAM: return mix(behind(i, x), 223, 233, 243, 0.26 + (shade[i] & 3) * 0.05);
-    case SMOKE: return mix(behind(i, x), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
+    case STEAM: return mix(behind(i, p), 223, 233, 243, 0.26 + (shade[i] & 3) * 0.05);
+    case SMOKE: return mix(behind(i, p), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
     case GLASS: {
       const g = ((x + y + (shade[i] & 1)) % 7) === 0;
-      return mix(behind(i, x), 210, 244, 255, g ? 0.75 : 0.36);
+      return mix(behind(i, p), 210, 244, 255, g ? 0.75 : 0.36);
     }
     case GEN: {
       const e = aux[i];
@@ -2353,7 +2420,7 @@ function render() {
     const i = fishSeen[k], p = fishPix[k], d = (aux[i] & 1) ? 1 : -1, vx = p % VW - d;
     if ((aux[i] >> 1) >= FISH_ADULT && vx >= 0 && vx < VW && type[i - d] === WATER) P[p - d] = FISHTAIL; // fry have no tail to speak of
   }
-  if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) { const i = beeSeen[k], p = beePix[k]; if (p >= VW && i >= W && type[i - W] === 0) P[p - VW] = mix(P[p - VW], 232, 244, 255, 0.6); }
+  if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) { const i = beeSeen[k], p = beePix[k]; if (p >= VW && i >= W && type[i - W] === 0) P[p - VW] = mixP(P[p - VW], WINGC, 0.6); }
   ctx.putImageData(img, 0, 0);
   gctx.putImageData(gimg, 0, 0);
   const go = (0.5 + 0.45 * (1 - sun)).toFixed(2);
@@ -2400,7 +2467,7 @@ function disc(cx, cy, r, colFn, glow) {
    SOUND (tiny, synthesised)
    ===================================================================== */
 const Sfx = {
-  ctx: null, out: null, on: true, lastBoom: 0,
+  ctx: null, out: null, on: true, lastBoom: -1,
   init() {
     if (this.ctx || !this.on) return;
     try {
@@ -2600,7 +2667,16 @@ function macroRaw(X) {
   E += (fb1(621, X / 64000, 2) - 0.5) * 6000 * sstep(-600, 800, E); // hills
   return E;
 }
-function macroE(X) { return world.mac ? macroRaw(X + world.xoff) : 0; }
+let MEX = NaN, MEV = 0, MEX2 = NaN, MEV2 = 0, MEW = NaN;
+function macroE(X) {
+  if (!world.mac) return 0;
+  // (the last two answers are kept: a column asks for the same few places over and over)
+  if (MEW !== world.seed + world.xoff) { MEX = MEX2 = NaN; MEW = world.seed + world.xoff; }
+  if (X === MEX) return MEV;
+  if (X === MEX2) return MEV2;
+  MEX2 = MEX; MEV2 = MEV; MEX = X;
+  return MEV = macroRaw(X + world.xoff);
+}
 const climateAt = X => (fb1(631, (X + world.xoff) / 450000, 2) - 0.5) * 2.6; // cold below 0, hot above
 const aridAt = X => fb1(641, (X + world.xoff) / 300000, 2);
 function pickBiome(r) {
@@ -2652,7 +2728,7 @@ function regionInfo(r) {
   let R = regionCache.get(r);
   if (R) return R;
   const b = biomeOf(r), x0 = r * REGION, c = x0 + REGION / 2, f = k => hf(r, 300 + k, b);
-  R = { b, c, ponds: [], islands: [], falls: [], trees: [] };
+  R = { b, c, cE: macroE(c), ponds: [], islands: [], falls: [], trees: [] };
   regionCache.set(r, R);
   if (b === B_MEADOW || b === B_GLACIER || b === B_CAVERN || b === B_DUNES || b === B_OIL) {
     const np = b === B_DUNES ? 1 : b === B_OIL ? 2 : 1 + (f(1) < 0.6 ? 1 : 0);
@@ -2696,13 +2772,15 @@ function regionInfo(r) {
   if (b === B_OIL) {
     R.res = { x: c, y: SEA + 170, rx: REGION * 0.25, ry: 38 };
     const fx0 = x0 + REGION * (0.15 + 0.2 * f(8)), tx = x0 + REGION * (0.6 + 0.2 * f(9));
-    R.flare = { x: fx0, base: Math.max(biomeBase(b, fx0, r), biomeBase(b, fx0 + 2, r)) };
+    // (neither where a pond lies nor where the land has dipped under the sea)
+    const dry = (xa, xb) => !R.ponds.some(p => xb > p.x - p.w - 3 && xa < p.x + p.w + 3) && biomeBase(b, xa, r) < SEA + macroE(xa) && biomeBase(b, xb, r) < SEA + macroE(xb);
+    if (dry(fx0, fx0 + 2)) R.flare = { x: fx0, base: Math.max(biomeBase(b, fx0, r), biomeBase(b, fx0 + 2, r)) };
     let tb = 0; for (let x = tx; x <= tx + 14; x += 2) tb = Math.max(tb, biomeBase(b, x, r));
-    R.tank = { x: tx, base: tb };
+    if (dry(tx, tx + 14)) R.tank = { x: tx, base: tb };
   }
   if (b === B_MEADOW && f(11) < 0.8) {
     const hx = x0 + REGION * (0.2 + 0.6 * f(12));
-    if (!R.ponds.some(p => Math.abs(hx - p.x) < p.w + 12)) R.hive = { x: hx, base: Math.max(biomeBase(b, hx - 3, r), biomeBase(b, hx + 3, r)) };
+    if (!R.ponds.some(p => Math.abs(hx - p.x) < p.w + 12) && biomeBase(b, hx - 3, r) < SEA + macroE(hx - 3) && biomeBase(b, hx + 3, r) < SEA + macroE(hx + 3)) R.hive = { x: hx, base: Math.max(biomeBase(b, hx - 3, r), biomeBase(b, hx + 3, r)) };
   }
   // a village: a row of houses on open ground, clear of ponds, hives and the oil works. From afar
   // it is a town.
@@ -2743,6 +2821,10 @@ function biomeAt(X) { blendAt(X); return biomeOf(bW < 0.5 ? bRA : bRB); }
 // ground line does, along a border that wanders with depth, so caves, cave lakes, moss and the
 // lava sea change over a hundred landscape cells instead of at one column. DP gets the mix.
 const DEEP = 0.22, DP = new Float32Array(8);
+// DPE: the relief at the middle of the region whose levels DP[1..4] are (they are flat in real
+// height from there). In a border's blend: DPO, how far this is from the wandering border (in
+// regions; -1 outside a blend), and DPL, DPW: the other side's lava and water levels (real height).
+let DPE = 0, DPO = -1, DPL = 0, DPW = 0;
 function deepAt(X, Y) {
   let e = X / REGION;
   if (Math.abs(e - Math.round(e)) < DEEP + 0.08) e += (vn2(191, X / 150, Y / 80) - 0.5) * 0.14;
@@ -2750,12 +2832,25 @@ function deepAt(X, Y) {
   let a, b = -1, w = 0;
   if (dd > -DEEP && dd < DEEP) { a = biomeOf(k - 1); b = biomeOf(k); w = sstep(-DEEP, DEEP, dd); } else a = biomeOf(Math.floor(e));
   const A = DEEPP[a];
-  if (w === 0) { DP.set(A); return; }
+  DPO = -1;
+  if (w === 0) { if (DPA !== A) { DP.set(A); DPA = A; } DPE = regE(Math.floor(e)); return; }
   const B = DEEPP[b];
+  DPA = null;
   for (let q = 0; q < 8; q++) DP[q] = A[q] + (B[q] - A[q]) * w;
-  // where those levels slope from one side's depth to the other's, they wander rather than rule a line
-  const j = (vn1(197, X / 31) - 0.5) * 112 * w * (1 - w);
-  DP[1] += j; DP[2] += j; DP[3] += j; DP[4] += j;
+  // the levels of lava, hot rock and cave water do not slope from one side's depth to the
+  // other's (a tilted lake pours the moment it is seen): each side of the border keeps its own
+  const near = w < 0.5 ? A : B, far = w < 0.5 ? B : A, Ea = regE(k - 1), Eb = regE(k);
+  DP[1] = near[1]; DP[2] = near[2]; DP[3] = near[3]; DP[4] = near[4];
+  DPE = w < 0.5 ? Ea : Eb; DPO = Math.abs(dd); DPL = far[1] - (w < 0.5 ? Eb : Ea); DPW = far[4] - (w < 0.5 ? Eb : Ea);
+}
+let DPA = null; // the settings array DP was last copied from whole (saves copying it for every cell)
+// the relief at a region's middle, the last two asked for kept (cells ask for the same one over and over)
+let REG1 = NaN, REG1E = 0, REG2 = NaN, REG2E = 0;
+function regE(r) {
+  if (r === REG1) return REG1E;
+  if (r === REG2) return REG2E;
+  REG2 = REG1; REG2E = REG1E; REG1 = r;
+  return REG1E = regionInfo(r).cE;
 }
 function spawnX() {
   const R = regionInfo(0);
@@ -2817,7 +2912,10 @@ function topLayer(b, X, h, C) {
 const TOPRANK = t => t === SAND ? 2 : t === SOIL ? 1 : 0;
 function newCol() { return { X: 0, h: 0, b: 0, r: 0, R: null, dunes: 0, lowT: ROCK, upD: 0, grass: 0, flowers: 0, clouds: 1, temp: 20, wl: 1e9, fluid: WATER, under: false, topT: ROCK, topD: 0, slope: 0, snowD: 0, iceD: 0, isls: [], trees: [], E: 0, dE: 0, SEAL: SEA, forest: false, town: false, seaIce: false }; }
 const COL = newCol(), COLP = newCol();
-function colAt(X, C) {
+const colCache = Array.from({ length: 11 }, () => new Map()); // per zoom level, by the column's X
+// cs: the cell size the column is for (how far away "the ground next door" is)
+function colAt(X, C, cs) {
+  const ds = cs === undefined ? 1 : Math.max(cs, G2);
   blendAt(X);
   const ra = bRA, rb = bRB, w = bW, ba = biomeOf(ra), bb = biomeOf(rb);
   C.X = X; C.r = w < 0.5 ? ra : rb; C.b = w < 0.5 ? ba : bb;
@@ -2831,9 +2929,11 @@ function colAt(X, C) {
   // at Y = SEA, sits at Yl = SEA + E in it
   C.E = macroE(X);
   // cave lakes and the lava sea lie level in real height across a region, not tilted with the land
-  C.dE = C.E - macroE(R.c);
   C.slope = Math.abs(heightAt(X + 2) - macroE(X + 2) - heightAt(X - 2) + macroE(X - 2)) / 4;
   const SEAL = C.SEAL = SEA + C.E;
+  // the lower of the two surfaces next door: loose ground above it has nothing beside it to lean on
+  const hl = heightAt(X - ds) - macroE(X - ds), hr = heightAt(X + ds) - macroE(X + ds);
+  C.hN = Math.max(hl, hr) + C.E;
   C.wl = h > SEAL ? SEAL : 1e9; C.fluid = WATER;
   // a pond fills to its lower rim, level in real height whatever slope it lies on
   for (const p of R.ponds) { const lv = p.lvlA + C.E; if (Math.abs(X - p.x) < p.w + 1 && lv < h && lv < C.wl) { C.wl = lv; C.fluid = p.fluid; } }
@@ -2845,7 +2945,13 @@ function colAt(X, C) {
   const up = Math.round(da), all = Math.round(da + db);
   C.topT = up ? ta : all ? tb : ROCK; C.lowT = tb; C.upD = up; C.topD = all;
   const surfT = airT(C.temp, C.E, h - C.E);
-  C.snowD = !C.under && surfT < 0 ? (C.slope > 1.6 ? 1 : clamp(Math.round(2 - surfT / 5), 1, 7)) : 0;
+  // snow lies as a surface of its own, no steeper than snow can hold (see snowTop)
+  // (at the scales with cells wider than the pack is deep, just none where the land is too steep)
+  C.snowD = 0; C.snowTop = 1e9;
+  if (!C.under && surfT < 0) {
+    C.snowTop = ds > 1.5 ? h - clamp(Math.round(2 - surfT / 5), 1, 7) * clamp((1 - Math.abs(hl - hr) / (2 * ds)) / 0.4, 0, 1) : snowTop(X) + C.E;
+    if (C.snowTop < h) C.snowD = Math.max(1, Math.round(h - C.snowTop));
+  }
   C.iceD = C.under && C.wl < SEAL && airT(C.temp, C.E, C.wl - C.E) < 0 ? 2 : 0;
   // what the wide scales see on the land: woods where trees grow thick, a town where a village
   // stands, and ice on a cold sea
@@ -2854,10 +2960,23 @@ function colAt(X, C) {
   C.town = !!R.village && X >= R.village.x0 && X < R.village.x1;
   C.seaIce = airT(C.temp, C.E, SEA) < -3;
   // every island over this column (one can float above another), highest first
-  C.isls.length = 0;
+  // (lo..hi: the rows where the island also stands under and beside the cell, so soil can lie
+  // there; edge: how far in from its rim; C.shadeY: below this an island overhead shuts out the
+  // light, further in than the sun reaches sideways, so nothing green is put there)
+  C.isls.length = 0; C.shadeY = 1e9;
   if (b === B_ISLES) for (const s of R.islands) {
     const q = (X - s.x) / s.rx;
-    if (q > -1 && q < 1) C.isls.push({ top: islandTop(s, X), bot: s.y + Math.pow(1 - q * q, 0.7) * s.depth });
+    if (q > -1 && q < 1) {
+      const top = islandTop(s, X), bot = s.y + Math.pow(1 - q * q, 0.7) * s.depth, ql = (X - ds - s.x) / s.rx, qr = (X + ds - s.x) / s.rx, edge = (1 - Math.abs(q)) * s.rx;
+      let lo = 1e9, hi = -1e9;
+      if (ql > -1 && qr < 1) {
+        const el = macroE(X - ds) - C.E, er = macroE(X + ds) - C.E;
+        lo = Math.max(islandTop(s, X - ds) - el, islandTop(s, X + ds) - er) - ds;
+        hi = Math.min(bot, s.y + Math.pow(1 - ql * ql, 0.7) * s.depth - el, s.y + Math.pow(1 - qr * qr, 0.7) * s.depth - er) - ds;
+      }
+      C.isls.push({ top, bot, lo, hi, edge });
+      if (edge > LIGHT_REACH - 2 && bot < C.shadeY) C.shadeY = bot;
+    }
   }
   if (C.isls.length > 1) C.isls.sort((a, b) => a.top - b.top);
   C.trees.length = 0;
@@ -2865,6 +2984,50 @@ function colAt(X, C) {
   for (const t of R.trees) if (Math.abs(X - t.x - 1) < t.rx + 1.5) C.trees.push(t);
 }
 let OT = 0, OA = 0, OL = 0, OBG = 0, OHZ = 0, OSH = 0;
+// Snow that is generated has to be snow that can lie: a pack standing more than a cell above the
+// surface next door slides. So its top is a surface of its own, worked out at X = i + 0.5 in real
+// height: the nominal top (the land less a depth that thins to nothing as the land steepens),
+// lowered to within a 45-degree cone of every nominal top near by, the ground between stopping
+// the cone. snowNom leaves the bare surface there in SN_G.
+const snowN = new Map(), snowG = new Map(), snowU = new Map();
+let SN_G = 0;
+function snowNom(i) {
+  let v = snowN.get(i);
+  if (v !== undefined) { SN_G = snowG.get(i); return v; }
+  const X = i + 0.5;
+  blendAt(X);
+  const ra = bRA, rb = bRB, w = bW, ba = biomeOf(ra), bb = biomeOf(rb), T = BIOMES[ba].temp * (1 - w) + BIOMES[bb].temp * w;
+  const E = macroE(X), h = w === 0 ? biomeHeight(ba, X, ra) : biomeHeight(ba, X, ra) * (1 - w) + biomeHeight(bb, X, rb) * w;
+  const R = regionInfo(w < 0.5 ? ra : rb), SEAL = SEA + E;
+  let wl = h > SEAL ? SEAL : 1e9, g = h - E;
+  for (const p of R.ponds) { const lv = p.lvlA + E; if (Math.abs(X - p.x) < p.w + 1 && lv < h && lv < wl) wl = lv; }
+  if (wl < h) v = g = wl - E; // water (or its ice) holds snow up, and carries none
+  else {
+    const surfT = airT(T, E, h - E);
+    if (surfT >= 0 || (R.geyser && Math.abs(X - R.geyser.x) < 3)) v = g;
+    else {
+      const slope = Math.abs(heightAt(X + 2) - macroE(X + 2) - heightAt(X - 2) + macroE(X - 2)) / 4;
+      v = g - clamp(Math.round(2 - surfT / 5), 1, 7) * clamp((1 - slope) / 0.4, 0, 1);
+    }
+  }
+  if (snowN.size > 30000) { snowN.clear(); snowG.clear(); }
+  snowN.set(i, v); snowG.set(i, g); SN_G = g;
+  return v;
+}
+function snowKnot(i) {
+  let v = snowU.get(i);
+  if (v !== undefined) return v;
+  v = snowNom(i);
+  let cl = 1e9, cr = 1e9;
+  for (let k = 1; k <= 48 && (cl > v || cr > v); k++) {
+    if (cl > v) { const a = Math.min(snowNom(i - k) - k, cl); if (a > v) v = a; if (SN_G - k < cl) cl = SN_G - k; }
+    if (cr > v) { const a = Math.min(snowNom(i + k) - k, cr); if (a > v) v = a; if (SN_G - k < cr) cr = SN_G - k; }
+  }
+  if (snowU.size > 30000) snowU.clear();
+  snowU.set(i, v);
+  return v;
+}
+function snowTop(X) { const i = Math.floor(X - 0.5), f = X - 0.5 - i, a = snowKnot(i); return f === 0 ? a : a + (snowKnot(i + 1) - a) * f; }
 function near(d, w, s) { return d <= Math.max(w, s * 0.5) && d >= -Math.max(w, s * 0.5); }
 // Generators are devices, not terrain: from 25x in they keep to the 2x2 cells at their middle
 // rather than growing to thousands of cells that would flood the view, and from 1/25x out they
@@ -2876,15 +3039,16 @@ function cellAt(X, Y, s, C) {
   OSH = h3(Xc, Yc, 5 + level0(s)) & 255;
   if (s >= 20 && b !== B_BLANK) { macroCell(X, Y, s, C, Xc, Yc); return; }
   if (s < 0.02) { microCell(X, Y, s, C); return; }
-  if (b === B_BLANK) { if (Y >= SEAM) deepCell(X, Y, Xc, Yc, 0); else if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
-  for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + 3 ? SOIL : ROCK; return; }
+  if (b === B_BLANK) { if (Y >= SEAM) deepCell(X, Y, Xc, Yc, 0); else if (Y >= h) { OT = ROCK; OBG = Y >= h + Math.min(1, Math.max(s, G2)) ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
+  // (an island's soil lies only where the island stands under and beside it: none on the thin rim)
+  for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + 3 && Y >= q.lo && Y <= q.hi ? SOIL : ROCK; return; }
   if (Y < h) {
     // standing water (sea, ponds, tar pits) with ice, kelp and fish
     if (Y >= C.wl) {
       OT = C.fluid; OA = OSH & 1;
       if (C.iceD && Y < C.wl + C.iceD) { OT = ICE; OA = 0; return; }
       if (OT !== WATER) return;
-      if (C.wl === C.SEAL && hf(Xi, 131, 0) < 0.07 && Y >= h - 6 - hf(Xi, 132, 0) * 22 && Y > C.wl + 3) {
+      if (C.wl === C.SEAL && C.shadeY === 1e9 && hf(Xi, 131, 0) < 0.07 && Y >= h - 6 - hf(Xi, 132, 0) * 22 && Y > C.wl + 3) {
         if (s >= 0.5) { OT = PLANT; OA = SP_KELP; return; }
         if (kelpUp(X, Y, Xi, s)) return;
         OT = WATER; OA = OSH & 1;
@@ -2893,6 +3057,7 @@ function cellAt(X, Y, s, C) {
       return;
     }
     for (const t of C.trees) {
+      if (t.base > C.shadeY) continue; // in an island's shadow
       const dx = X - t.x - 1;
       if (Y < t.base && Y >= t.base - t.th && near(dx, 1, s)) { OT = PLANT; OA = SP_TREE; if (s < 0.5) bark(X, Y, dx); return; }
       if (t.conifer) {
@@ -2904,18 +3069,20 @@ function cellAt(X, Y, s, C) {
       }
     }
     if (C.isls.length) {
-      for (const q of C.isls) {
-        if (Y < q.top && cover(X, Y, s, C, q.top, SOIL)) return;
-        if (Y > q.bot && hf(Xi, 224, 0) < 0.1 && Y < q.bot + 6 + hf(Xi, 225, 0) * 18) { OT = PLANT; OA = SP_VINE; return; }
-      }
+      // (springs first, so grass does not take their cell; grass and hanging vines only where the light reaches)
       for (const f of R.falls) if (near(X - f.x, 0.5, s) && Y >= f.y && Y < f.y + Math.max(1, s) && gdev(X, Y, f.x, f.y + 0.5, s)) { OT = GEN; OA = WATER; OL = 6; OSH = 0; return; }
+      for (const q of C.isls) {
+        if (Y < q.top && q.top <= C.shadeY && q.top >= q.lo && q.top <= q.hi && cover(X, Y, s, C, q.top, SOIL)) return;
+        if (Y > q.bot && q.edge < LIGHT_REACH - 2 && hf(Xi, 224, 0) < 0.1 && Y < q.bot + 6 + hf(Xi, 225, 0) * 18) { OT = PLANT; OA = SP_VINE; return; }
+      }
     }
     if (!C.under) {
       if (R.village && house(X, Y, R)) return;
+      // (what is built comes before grass and snow, which would take its cells)
+      if (structure(X, Y, s, R)) return;
       if (cover(X, Y, s, C, h, C.topT)) return;
       // the snow that lies there already is old snow, packed as dense as it gets (aux 2)
-      if (C.snowD && Y >= h - C.snowD && !(R.geyser && Math.abs(X - R.geyser.x) < 3)) { OT = SNOW; OA = 2; return; }
-      if (structure(X, Y, s, R)) return;
+      if (C.snowD && Y >= C.snowTop && !(R.geyser && Math.abs(X - R.geyser.x) < 3)) { OT = SNOW; OA = 2; return; }
     }
     // a scattering of clouds along the cloud base, about as wet as the old one-screen worlds' skies
     const cy = SEA - 173 + Math.min(0, C.E); // over the open sea, at the same height above the water
@@ -2930,17 +3097,19 @@ function cellAt(X, Y, s, C) {
   const d = Y - h;
   if (Y >= SEAM) { deepCell(X, Y, Xc, Yc, C.E); return; }
   const layer = d < C.upD ? C.topT : C.lowT;
-  OBG = d >= 1 ? (d < C.topD ? (layer === SAND ? 3 : 1) : 2) : 0;
+  // the backdrop starts one cell down (a cell at ground scale, and at least a 25x cell up close:
+  // the pores of soil just under the surface show earth behind them, not sky)
+  OBG = d >= Math.min(1, Math.max(s, G2)) ? (d < C.topD ? (layer === SAND ? 3 : 1) : 2) : 0;
   deepAt(X, Y);
   OHZ = Y > DP[3] ? 2 : Y > DP[2] || Y > FLOOR ? 1 : 0;
   if (b === B_VOLCANO) {
     const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
     // the throat, the chamber and the crater bowl stay hot, so crust in the crater remelts and drains
-    if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6 || (Math.abs(dx) < 11 && Y > VPEAK - 30 && Y < vy0)) OHZ = 3;
+    if ((Math.abs(dx) < Math.max(4, 1.5 * s + 0.1) && Y < chY) || e2 < 1.6 || (Math.abs(dx) < 11 && Y > VPEAK - 30 && Y < vy0)) OHZ = 3;
     if (near(dx, 1, s) && Y >= vy0 && Y < vy0 + Math.max(2, s) && (s === 25 || gdev(X, Y, R.c, vy0 + 1, s))) { OT = GEN; OA = LAVA; OL = 40; OSH = 1; OBG = 2; return; }
     if (e2 < 1 || (near(dx, 1.6, s) && Y >= vy0 && Y < chY)) { OT = LAVA; OBG = 2; return; }
   } else if (b === B_GLACIER) {
-    if (R.geyser && near(X - R.geyser.x, 0.5, s) && Y >= R.geyser.y && Y < R.geyser.y + Math.max(1, s) && gdev(X, Y, R.geyser.x, R.geyser.y + 0.5, s)) { OT = GEN; OA = STEAM; OL = 9; OSH = 0; return; }
+    if (R.geyser && near(X - R.geyser.x, 0.5, s) && d < Math.max(1, s) && gdev(X, Y, R.geyser.x, h + 0.5, s)) { OT = GEN; OA = STEAM; OL = 9; OSH = 0; return; }
     const p = R.pocket, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry, e2 = ex * ex + ey * ey;
     if (e2 < 2) OHZ = 2;
     if (e2 < 1 && d > 8) { OT = opensOnCave(X, Y, d, C, s) ? BASALT : LAVA; OBG = 2; return; } // a crust where a cave reaches it
@@ -2952,14 +3121,32 @@ function cellAt(X, Y, s, C) {
     for (const p2 of R.ruins) if (X >= p2.x && X < p2.x + 2 && Y < p2.base + 3) { OT = WALL; return; }
   } else if (b === B_OIL) {
     const p = R.res, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry;
-    if (ex * ex + ey * ey < 1) { OT = OIL; OBG = 2; OA = OSH & 1; return; }
+    if (ex * ex + ey * ey < 1) {
+      OBG = 2;
+      // a rim of rock where a cave runs up against it, or the whole reservoir drains into the caves
+      for (let k = 0; k < 4; k++) {
+        const nx = X + (k === 0 ? -s : k === 1 ? s : 0), ny = Y + (k === 2 ? -s : k === 3 ? s : 0), qx = (nx - p.x) / p.rx, qy = (ny - p.y) / p.ry;
+        if (qx * qx + qy * qy >= 1 && isCave(nx, ny, ny - h, C, s)) { OT = ROCK; return; }
+      }
+      OT = OIL; OA = OSH & 1; return;
+    }
   }
-  if (d < C.topD) { OT = layer; return; }
+  // (a loose top layer only where the ground next door stands as high: a step is a rock face)
+  if (d < C.topD) { OT = Y + s >= C.hN ? layer : ROCK; return; }
   if (OHZ !== 3 && isCave(X, Y, d, C, s)) { // no caves in the hot rock round a magma chamber and its throat
+    // lava and water lie level (in real height) on each side of a deep border; where the two
+    // sides would differ, a curtain of rock along the border keeps them apart
+    const dE = C.E - DPE, st = Y > DP[1] + dE ? 2 : Y > DP[4] + dE ? 1 : 0;
+    if (DPO >= 0 && DPO < 0.003 * s && st !== (Y > DPL + C.E ? 2 : Y > DPW + C.E ? 1 : 0)) { OT = ROCK; return; }
     OBG = 2;
-    if (Y > DP[1] + C.dE) { OT = LAVA; return; }
-    if (Y > DP[4] + C.dE) { OT = WATER; OA = OSH & 1; return; }
-    if (CAVE_N < CAVE_T + 0.013 * DP[5]) { OT = MOSS; OL = 60; }
+    if (st === 2) { OT = LAVA; return; }
+    if (st === 1) { OT = WATER; OA = OSH & 1; return; }
+    // moss along the cave's walls (rock within reach), not adrift in the middle of it
+    if (CAVE_N < CAVE_T + 0.013 * DP[5]) {
+      const n0 = CAVE_N, t0c = CAVE_T;
+      if (!isCave(X - s, Y, d, C, s) || !isCave(X + s, Y, d, C, s) || !isCave(X, Y - s, d - s, C, s) || !isCave(X, Y + s, d + s, C, s)) { OT = MOSS; OL = 60; }
+      CAVE_N = n0; CAVE_T = t0c;
+    }
     return;
   }
   const deep = d - C.topD;
@@ -2968,7 +3155,7 @@ function cellAt(X, Y, s, C) {
     // a pocket that would open onto a cave is sealed by a rim of rock, or it pours in the moment it is seen
     if (pn > 1 - 0.14 * pw) { if (!opensOnCave(X, Y, d, C, s)) { OT = POWDER; return; } }
     else if (pn < 0.09 * pw) { if (!opensOnCave(X, Y, d, C, s)) { OT = OIL; OA = OSH & 1; return; } }
-    if ((h3(Xc, Yc, 211) % Math.max(2, Math.round(1400 / (s * s)))) === 0 && (h3(Xc, Yc, 212) & 255) < pw * 256 && Y < 740 && isCave(X, Y + s, d + s, C, s)) { OT = GEN; OA = WATER; OL = 4; OSH = 0; return; }
+    if (h3(Xi, Yi, 211) % 1400 === 0 && (h3(Xi, Yi, 212) & 255) < pw * 256 && Yi < 740 && gdev(X, Y, Xi + 0.5, Yi + 0.5, s) && isCave(Xi + 0.5, Yi + 1.5, Yi + 1.5 - h, C, 1)) { OT = GEN; OA = WATER; OL = 4; OSH = 0; return; }
   }
   if (DP[7] > 0 && deep > 22 && s < 2.5 && vn2(173, X / 22, Y / 15) > 1 - 0.16 * DP[7] && !opensOnCave(X, Y, d, C, s)) { OT = SAND; return; }
   OT = ROCK;
@@ -2990,7 +3177,7 @@ function deepCell(X, Y, Xc, Yc, E) {
 function macroCell(X, Y, s, C, Xc, Yc) {
   const h = C.h, b = C.b, R = C.R;
   if (Y >= SEAM) { deepCell(X, Y, Xc, Yc, C.E); return; }
-  if (s < 60) for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + s ? SOIL : ROCK; OA = OT === SOIL ? 1 : 0; return; }
+  if (s < 60) for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + s && Y >= q.lo && Y <= q.hi ? SOIL : ROCK; OA = OT === SOIL ? 1 : 0; return; }
   if (Y < h) {
     if (Y >= C.wl) {
       OT = C.fluid; OA = OSH & 1;
@@ -3005,9 +3192,10 @@ function macroCell(X, Y, s, C, Xc, Yc) {
   }
   const d = Y - h;
   if (d < s) { // the cell the surface runs through
-    if (C.under) OT = SAND;
-    else if (C.snowD) { if (C.slope > 0.7) OT = ICE; else { OT = SNOW; OA = 2; } }
-    else { OT = C.topT; if (OT === SOIL && C.grass > 0.12) OA = 1; }
+    const held = Y + s >= C.hN; // loose ground needs the land next door to lean on
+    if (C.under) OT = held ? SAND : ROCK;
+    else if (C.snowD) { if (C.slope > 0.7 || !held) OT = ICE; else { OT = SNOW; OA = 2; } }
+    else { OT = held ? C.topT : ROCK; if (OT === SOIL && C.grass > 0.12) OA = 1; }
     return;
   }
   OBG = 2; OT = ROCK;
@@ -3041,29 +3229,55 @@ function macroCloud(X, Ya, s, C) {
    made of up close: sand as grains with pores between, soil as crumbs of clay with fungal threads
    and bacteria in the gaps, plants as cells in their walls, water with algae and microbes in it.
    Sizes are in world units, so a grain three cells across at 125x is fifteen at 625x. */
-const G2 = 0.04, microMemo = new Map();
+const G2 = 0.04, microMemo = new Map(), microCols = new Map();
+let MMX = 0, MMY = 0, MMV = null;
 let VF1 = 0, VF2 = 0, VID = 0, VPX = 0, VPY = 0;
 // distances to the nearest two feature points of a jittered grid of spacing g (Worley noise)
+function vorPt(X, Y, g, ch, cx, cy) {
+  // points kept to the middle of their cells, so neighbouring grains don't crowd into slivers
+  const h = h3(cx, cy, ch), px = (cx + 0.18 + 0.64 * (h & 1023) / 1024) * g, py = (cy + 0.18 + 0.64 * ((h >>> 10) & 1023) / 1024) * g;
+  const dx = X - px, dy = Y - py, d = Math.sqrt(dx * dx + dy * dy);
+  if (d < VF1) { VF2 = VF1; VF1 = d; VID = h; VPX = px; VPY = py; } else if (d < VF2) VF2 = d;
+}
 function vor(X, Y, g, ch) {
   const gx = Math.floor(X / g), gy = Math.floor(Y / g);
   VF1 = VF2 = 1e9;
-  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-    // points kept to the middle of their cells, so neighbouring grains don't crowd into slivers
-    const h = h3(gx + i, gy + j, ch), px = (gx + i + 0.18 + 0.64 * (h & 1023) / 1024) * g, py = (gy + j + 0.18 + 0.64 * ((h >>> 10) & 1023) / 1024) * g;
-    const dx = X - px, dy = Y - py, d = Math.sqrt(dx * dx + dy * dy);
-    if (d < VF1) { VF2 = VF1; VF1 = d; VID = h; VPX = px; VPY = py; } else if (d < VF2) VF2 = d;
-  }
+  // the cell's own point first, then a neighbour only if a point in it could be nearer than the
+  // second-nearest so far (l, r, u, d: how near a point to the left, right, above, below can be)
+  vorPt(X, Y, g, ch, gx, gy);
+  const fx = X / g - gx, fy = Y / g - gy, k = g * 0.999999;
+  const l = (fx + 0.18) * k, r = (1.18 - fx) * k, u = (fy + 0.18) * k, d = (1.18 - fy) * k;
+  if (l < VF2) vorPt(X, Y, g, ch, gx - 1, gy);
+  if (r < VF2) vorPt(X, Y, g, ch, gx + 1, gy);
+  if (u < VF2) vorPt(X, Y, g, ch, gx, gy - 1);
+  if (d < VF2) vorPt(X, Y, g, ch, gx, gy + 1);
+  if (l * l + u * u < VF2 * VF2) vorPt(X, Y, g, ch, gx - 1, gy - 1);
+  if (r * r + u * u < VF2 * VF2) vorPt(X, Y, g, ch, gx + 1, gy - 1);
+  if (l * l + d * d < VF2 * VF2) vorPt(X, Y, g, ch, gx - 1, gy + 1);
+  if (r * r + d * d < VF2 * VF2) vorPt(X, Y, g, ch, gx + 1, gy + 1);
 }
 function microCell(X, Y, s, C) {
   // three octaves of wander, so the edge of a leaf or a hole is ragged at 3125x as well as 125x
   const jx = X + (vn2(901, X / 0.07, Y / 0.07) - 0.5) * 0.05 + (vn2(903, X / 0.015, Y / 0.015) - 0.5) * 0.012 + (s < 0.002 ? (vn2(905, X / 0.004, Y / 0.004) - 0.5) * 0.003 : 0);
   const jy = Y + (vn2(902, X / 0.07, Y / 0.07) - 0.5) * 0.05 + (vn2(904, X / 0.015, Y / 0.015) - 0.5) * 0.012 + (s < 0.002 ? (vn2(906, X / 0.004, Y / 0.004) - 0.5) * 0.003 : 0);
-  const gx = Math.floor(jx / G2), gy = Math.floor(jy / G2), key = gx + ',' + gy;
-  let m = microMemo.get(key);
-  if (!m) { cellAt((gx + 0.5) * G2, (gy + 0.5) * G2, G2, C); m = [OT, OA, OL, OSH, OBG, OHZ]; microMemo.set(key, m); }
+  // the 25x cell this point belongs to, in real height (so its rows do not depend on which
+  // column asked), and worked out with that cell's own column: the same answer whoever asks first
+  const gx = Math.floor(jx / G2), gy = Math.floor((jy - C.E) / G2);
+  let m;
+  if (gx === MMX && gy === MMY && MMV) m = MMV; // the same one as the last cell asked about, most of the time
+  else {
+    const key = gx + ',' + gy;
+    m = microMemo.get(key);
+    if (!m) {
+      let B = microCols.get(gx);
+      if (!B) { B = newCol(); colAt((gx + 0.5) * G2, B, G2); microCols.set(gx, B); }
+      cellAt((gx + 0.5) * G2, (gy + 0.5) * G2 + B.E, G2, B); m = [OT, OA, OL, OSH, OBG, OHZ]; microMemo.set(key, m);
+    }
+    MMX = gx; MMY = gy; MMV = m;
+  }
   const bulk = m[0];
   if (bulk === GEN || bulk === VOID) { // a device stays 2x2 cells at its middle
-    const cx = (gx + 0.5) * G2, cy = (gy + 0.5) * G2;
+    const cx = (gx + 0.5) * G2, cy = (gy + 0.5) * G2 + C.E;
     if (X - cx < s && cx - X < s && Y - cy < s && cy - Y < s) { OT = bulk; OA = m[1]; OL = m[2]; OSH = m[3]; } else { OT = 0; OA = 0; OL = 0; }
   } else microRefine(bulk, X, Y, s, Y >= C.wl || bulk === MUD);
   if (OT === CELL || OT === GRAIN) OA = OA || bulk;
@@ -3096,8 +3310,7 @@ function microRefine(bulk, X, Y, s, wet) {
     const g = 0.02; vor(X, Y, g, 907);
     const crumb = VF1 < 0.42 * g && VF2 - VF1 > 0.07 * g, cid = VID, f1 = VF1, px = VPX, py = VPY;
     // ...gathered into clumps a dozen cells across at 125x (a crumb belongs to the clump its middle is in)
-    vor(px, py, 0.1, 906);
-    if (crumb && VF1 < 0.44 * 0.1) {
+    if (crumb && (vor(px, py, 0.1, 906), VF1 < 0.44 * 0.1)) {
       OT = CLAY; OSH = ((cid >>> 20) & 3) | (f1 > 0.34 * g ? 0x80 : 0) | ((cid >>> 9) % 5 === 0 ? 0x40 : 0);
       return;
     }
@@ -3125,7 +3338,10 @@ function microRefine(bulk, X, Y, s, wet) {
   if (bulk === ROCK || bulk === BASALT || bulk === ICE || bulk === GLASS) { vor(X, Y, 0.025, 913); OSH = (VID >>> 20) & 3; return; } // crystal facets
 }
 let CAVE_N = 0, CAVE_T = 0;
-function opensOnCave(X, Y, d, C, s) { return isCave(X, Y + s, d + s, C, s) || isCave(X - s, Y, d, C, s) || isCave(X + s, Y, d, C, s) || isCave(X - s, Y + s, d + s, C, s) || isCave(X + s, Y + s, d + s, C, s); }
+function opensOnCave(X, Y, d, C, s) {
+  return isCave(X, Y + s, d + s, C, s) || isCave(X - s, Y, d, C, s) || isCave(X + s, Y, d, C, s) || isCave(X - s, Y + s, d + s, C, s) || isCave(X + s, Y + s, d + s, C, s)
+    || isCave(X, Y - s, d - s, C, s) || isCave(X - s, Y - s, d - s, C, s) || isCave(X + s, Y - s, d - s, C, s); // (lava or water in the cave above is as bad)
+}
 function isCave(X, Y, d, C, s) {
   if (d - C.topD <= 9 || (C.under && d < 26) || Y > FLOOR + 60) return false;
   CAVE_T = DP[0] - (Y > 930 ? 0.08 : 0); // DP from deepAt for this cell
@@ -3161,7 +3377,7 @@ function kelpUp(X, Y, Xi, s) {
   const xc = Xi + 0.5 + 0.06 * Math.sin(Y * 0.8 + Xi);
   if (Math.abs(X - xc) < Math.max(0.08, s * 0.5)) { OT = PLANT; OA = SP_KELP; return true; }
   const bi = Math.floor(Y), side = hf(Xi, bi, 133) < 0.5 ? -1 : 1, bx = xc + side * 0.2, by = bi + 0.5;
-  const ex = (X - bx) / 0.24, ey = (Y - by + side * (X - bx) * 0.3) / 0.1;
+  const ex = (X - bx) / 0.24, ey = (Y - by + side * (X - bx) * 0.3) / Math.max(0.1, 0.6 * s);
   if (ex * ex + ey * ey <= 1) { OT = LEAF; OA = 0; return true; }
   return false;
 }
@@ -3214,6 +3430,7 @@ function structure(X, Y, s, R) {
       const ch = HIVE_ROWS[row][col];
       if (ch === 'D') { OT = WOOD; return true; }
       if (ch === 'b' && gdev(X, Y, R.hive.x + 0.5, R.hive.base - 2.5, s)) { OT = GEN; OA = BEE; OL = 0; OSH = 0; return true; }
+      if (row > 0 && col > 0 && col < 6) { OT = 0; return true; } // inside it: no grass
     }
   }
   if (R.flare && X >= R.flare.x && X < R.flare.x + 2) {
@@ -3225,6 +3442,7 @@ function structure(X, Y, s, R) {
     if (tx >= 0 && tx < 14 && Y < tb && Y >= tb - 10 && (tx < 1 || tx >= 13 || Y >= tb - 1)) { OT = GLASS; return true; }
     // the pump sits just inside the rim, so a full tank chokes it instead of flooding the flats
     if (tx >= 6 && tx < 8 && Y >= tb - 9 && Y < tb - 7 && gdev(X, Y, R.tank.x + 7, tb - 8, s)) { OT = GEN; OA = OIL; OL = 30; OSH = 0; return true; }
+    if (tx >= 1 && tx < 13 && Y < tb - 1 && Y >= tb - 10) { OT = 0; return true; } // inside it: no grass or snow
   }
   if (R.ruins) for (const p of R.ruins) if (X >= p.x && X < p.x + 2 && Y >= p.top) { OT = WALL; return true; }
   return false;
@@ -3250,12 +3468,15 @@ function newChunk(L, cx, cy) {
   const n = S * S;
   return { L, cx, cy, type: new Uint8Array(n), life: new Uint8Array(n), aux: new Uint8Array(n), shade: new Uint8Array(n), edit: new Uint8Array(n),
     bg: new Uint8Array(n), hz: new Uint8Array(n), temp: new Float32Array(n), colT: new Float32Array(S), colE: new Float32Array(S), sig: new Uint16Array(CB * CB), bmaj: new Uint8Array(CB * CB),
-    stored: false, dirty: false, win: false, base: 0, enc: null, gv: GEN_V, sigOK: false, seen: 0 };
+    stored: false, dirty: false, win: false, base: 0, baseL: 0, enc: null, gv: GEN_V, sigOK: false, seen: 0,
+    // eye: it has been in or near the view; hand: some of it was changed by hand; snap: in the
+    // window, how it stood at the last save (0 unchanged, 1 changed, 2 changed and not yet folded up)
+    eye: false, hand: false, snap: 0 };
 }
 // Which generator made a chunk. Saved chunks keep their cells when the generator changes, so the
 // signature (sig) linking a chunk to the coarser cells above it has to be taken from whatever
 // the other level actually holds, or reconcile would redraw everything the new generator moved.
-const GEN_V = 5;
+const GEN_V = 6;
 function procSig(c) {
   const pcx = Math.floor(c.cx / 5), pcy = Math.floor(c.cy / 5), pt = procTypes(c.L + 1, pcx, pcy);
   const ox = c.cx * CB - pcx * S, oy = c.cy * CB - pcy * S, p = mapOf(c.L + 1).get(ckey(pcx, pcy));
@@ -3293,10 +3514,13 @@ function procTypes(L, cx, cy) {
 }
 function genChunk(L, cx, cy, raw) {
   const c = newChunk(L, cx, cy), s = scaleOf(L);
-  microMemo.clear();
+  microMemo.clear(); microCols.clear(); MMV = null;
+  const cols = colCache[L - LV_MIN];
   for (let u = 0; u < S; u++) {
     const X = (cx * S + u + 0.5) * s;
-    colAt(X, COL);
+    // (a column worked out for one chunk serves the chunks above and below it)
+    let COL = cols.get(X);
+    if (COL === undefined) { COL = newCol(); colAt(X, COL, s); if (cols.size > 3000) cols.clear(); cols.set(X, COL); }
     c.colT[u] = COL.temp; c.colE[u] = COL.E;
     for (let v = 0; v < S; v++) {
       const Y = (cy * S + v + 0.5) * s, j = v * S + u;
@@ -3444,7 +3668,8 @@ function pushUp(c) {
     if (MAJ !== c.bmaj[k]) {
       let mt = MAJ, pa = REP >= 0 ? c.aux[REP] : 0, pl = REP >= 0 ? c.life[REP] : 0, ps = REP >= 0 ? c.shade[REP] : 0;
       if (cross) { foldAcross(c.L, MAJ, pa); mt = FOLDT; pa = FOLDA; pl = mt === MOSS ? 40 : 0; ps = h3(p.cx * S + ox + u, p.cy * S + oy + v, 6) & 255; }
-      if (mt !== p.type[pj]) {
+      // (a fish just put back into that cell stays, unless its water has gone)
+      if (mt !== p.type[pj] && !(p.type[pj] === FISH && SWIM_OK[mt])) {
         p.type[pj] = mt; p.edit[pj] = 0; p.temp[pj] = TSUM / 25; p.aux[pj] = pa; p.life[pj] = pl; p.shade[pj] = ps;
         changed = true;
       }
@@ -3464,7 +3689,7 @@ function foldUp(L) {
 // Forget chunks that can be regenerated (never changed by the simulation or by hand), keeping
 // the most recently used few hundred: the ring just past the window that prefetch made, and the
 // coarser chunks that finer ones were checked against, so panning back and forth is cheap.
-const LOOSE_KEEP = 360;
+const LOOSE_KEEP = 700;
 function dropLoose() {
   const loose = [];
   for (const m of MAPS) for (const c of m.values()) if (!c.stored && !c.win) loose.push(c);
@@ -3492,7 +3717,7 @@ let slotHeat = new Int32Array(0), heatRun = new Uint8Array(0);
 // run long on this machine and grows back when there is time to spare (see frame)
 let slotDist = new Uint8Array(0), wakeR = 8;
 // areaK: the window's size against the 400x320 one the population caps were set for
-let areaK = 1, lightStale = false;
+let areaK = 1;
 const WIN_MAX = 520000;
 function reachOf() {
   let rx = VW, ry = VH;
@@ -3518,7 +3743,7 @@ function markLive() {
   for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
     const d = Math.max(x0 - bx, bx - x1, y0 - by, by - y1, 0);
     slotDist[by * wcw + bx] = Math.min(255, d);
-    if (!d) slotLive[by * wcw + bx] = 1;
+    if (!d) { slotLive[by * wcw + bx] = 1; const c = winChunks[by * wcw + bx]; if (c) c.eye = true; }
   }
 }
 function loadLive() { for (let s = 0; s < nS; s++) if (slotLive[s] && !winChunks[s]) loadSlot(s % wcw, (s / wcw) | 0, true); }
@@ -3530,6 +3755,7 @@ function pendSlot(bx, by) {
     const r = (y0 + v) * W + x0, e = r + S;
     type.fill(PEND, r, e); life.fill(0, r, e); aux.fill(0, r, e); shade.fill(0, r, e); vel.fill(0, r, e); stamp.fill(0, r, e); edit.fill(0, r, e);
     bg.fill(0, r, e); stars.fill(0, r, e); veil.fill(0, r, e); temp.fill(20, r, e); amb.fill(20, r, e); gref.fill(20, r, e);
+    if (lightMap.length === N) lightMap.fill(1, r, e); // lit until the next light pass, so nothing withers for it
   }
   slotCnt.fill(0, s * NT, s * NT + NT);
 }
@@ -3542,7 +3768,7 @@ function shiftGrid(a, per, dx, dy) {
 // amb: each cell's air temperature before the day's swing; cbL: each column's cloud base, as an
 // absolute row at this level (steam above it turns to cloud)
 let winChunks = [], cbL = new Float32Array(0);
-function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit, veil, amb]; }
+function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit, veil, amb, lightMap]; }
 function colEnv(x) {
   const X = (wox + x + 0.5) * scaleOf(level), E = macroE(X);
   surfY[x] = heightAt(X) - E;
@@ -3550,16 +3776,33 @@ function colEnv(x) {
 }
 const cloudAt = (x, y) => woy + y < cbL[x];
 function airAt(i) { return amb[i] + dayVar; }
-function blockSum(bx, by) {
-  let h = 2166136261 | 0;
-  for (let v = 0; v < S; v++) { const r = (by * S + v) * W + bx * S; for (let u = 0; u < S; u++) h = Math.imul(h ^ (type[r + u] | (edit[r + u] << 6) | (bg[r + u] << 14)), 16777619); }
+// A slot's cells hashed, to tell whether it has changed since it was loaded. What counts: SUMK
+// leaves out vapour, smoke, cloud and flame (weather passing through is not worth keeping a
+// chunk for); SUML, for a chunk nobody has looked at, also leaves out where its animals happen
+// to be. SUM_HAND: whether any cell in it was changed by hand.
+const SUMK = Uint8Array.from({ length: NT }, (_, t) => t), SUML = Uint8Array.from({ length: NT }, (_, t) => t);
+[STEAM, SMOKE, CLOUD, FIRE].forEach(t => { SUMK[t] = SUML[t] = 0; });
+[FISH, MICROBE, ALGA, EGG].forEach(t => { SUML[t] = WATER; }); SUML[BEE] = 0;
+let SUM_HAND = 0;
+function blockSum(bx, by, K) {
+  let h = 2166136261 | 0, e = 0;
+  for (let v = 0; v < S; v++) { const r = (by * S + v) * W + bx * S; for (let u = 0; u < S; u++) { e |= edit[r + u]; h = Math.imul(h ^ (K[type[r + u]] | (edit[r + u] << 6) | (bg[r + u] << 14)), 16777619); } }
+  SUM_HAND = e;
   return h;
 }
+// has the slot's chunk changed (since it was loaded) in a way worth keeping it for?
+function slotChanged(bx, by, c) {
+  const strict = blockSum(bx, by, SUMK) !== c.base;
+  SUM_STRICT = strict;
+  return c.stored || c.eye ? strict : blockSum(bx, by, SUML) !== c.baseL;
+}
+let SUM_STRICT = false;
 function loadSlot(bx, by, inPlace) {
   const c = getChunk(level, wcx0 + bx, wcy0 + by), sc = scaleOf(level), s = by * wcw + bx;
   c.win = true;
   winChunks[s] = c;
-  slotAct[s] = tick; slotHeat[s] = tick; lightStale = true; skyStale = true;
+  slotAct[s] = tick; slotHeat[s] = tick;
+  if (skyTop.length === W) skyTop.fill(-1, bx * S, bx * S + S); // its columns' backdrops are back: walk them again
   const x0 = bx * S, y0 = by * S;
   for (let v = 0; v < S; v++) {
     const gy = y0 + v, wrow = gy * W + x0, cr = v * S, ly = woy + gy;
@@ -3577,20 +3820,25 @@ function loadSlot(bx, by, inPlace) {
       stars[i] = !c.bg[cr + u] && alt > 100 && hash2(lx, ly) % (alt > 60000 ? 70 : 230) === 0 ? 1 + hash2(ly, lx) % 3 : 0;
     }
   }
-  c.base = blockSum(bx, by);
+  c.base = blockSum(bx, by, SUMK); c.baseL = blockSum(bx, by, SUML);
+  if (slotLive[s]) c.eye = true;
 }
 function saveSlot(bx, by) {
-  const c = winChunks[by * wcw + bx];
-  if (!c) return;
-  const x0 = bx * S, y0 = by * S;
+  const c = winChunks[by * wcw + bx], x0 = bx * S, y0 = by * S;
   for (let v = 0; v < S; v++) {
     const wrow = (y0 + v) * W + x0, cr = v * S;
+    for (let u = wrow; u < wrow + S; u++) if (veil[u]) { cloudBank += veil[u]; veil[u] = 0; } // cloud hidden here comes back from upwind
+    if (!c) continue; // a slot still waiting to load holds nothing else
     c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
     c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
     c.bg.set(bg.subarray(wrow, wrow + S), cr);
-    for (let u = wrow; u < wrow + S; u++) if (veil[u]) { cloudBank += veil[u]; veil[u] = 0; } // cloud hidden here comes back from upwind
   }
-  if (blockSum(bx, by) !== c.base) { c.stored = true; c.dirty = true; }
+  if (!c) return;
+  if (slotChanged(bx, by, c)) { c.stored = true; if (SUM_STRICT) c.dirty = true; }
+  if (SUM_HAND) c.hand = true;
+  c.snap = 0;
+  c.enc = null; // whatever was saved of it is out of date
+  c.seen = ++useClock;
   c.win = false;
   winChunks[by * wcw + bx] = null;
 }
@@ -3621,10 +3869,12 @@ function buildWindow() {
   // what is near the view now; the rest over the next frames (prefetch)
   for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) { if (slotLive[by * wcw + bx]) loadSlot(bx, by); else pendSlot(bx, by); }
   nf = 0; boomQ.length = 0; counts.fill(0); lastCounts.fill(0); cloudBank = 0;
-  updateLight(); lightStale = false;
+  skyTop = new Int32Array(W).fill(-1);
+  updateLight();
   openSky();
   mfSync();
   dropLoose();
+  pointerFollows();
   dirty = true; uiDirty = true;
 }
 // slide the window one chunk sideways or up and down, keeping everything that stays in view
@@ -3634,7 +3884,8 @@ function shiftWindow(dx, dy) {
     const leave = dx > 0 ? 0 : wcw - 1, enter = dx > 0 ? wcw - 1 : 0;
     for (let by = 0; by < wch; by++) saveSlot(leave, by);
     for (const a of A) for (let y = 0; y < H; y++) { const r = y * W; if (dx > 0) a.copyWithin(r, r + S, r + W); else a.copyWithin(r + S, r, r + W - S); }
-    for (const a of [cbL, surfY]) { if (dx > 0) a.copyWithin(0, S); else a.copyWithin(S, 0, W - S); }
+    for (const a of [cbL, surfY, skyTop]) { if (dx > 0) a.copyWithin(0, S); else a.copyWithin(S, 0, W - S); }
+    skyTop.fill(-1, enter * S, enter * S + S);
     for (let by = 0; by < wch; by++) { const row = winChunks.slice(by * wcw, by * wcw + wcw); if (dx > 0) { row.shift(); row.push(null); } else { row.pop(); row.unshift(null); } for (let bx = 0; bx < wcw; bx++) winChunks[by * wcw + bx] = row[bx]; }
     for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [slotCnt, NT]]) shiftGrid(a, per, dx, 0);
     wcx0 += dx; wox = wcx0 * S;
@@ -3647,6 +3898,7 @@ function shiftWindow(dx, dy) {
     for (const a of A) { if (dy > 0) a.copyWithin(0, S * W); else a.copyWithin(S * W, 0, N - S * W); }
     if (dy > 0) { winChunks.splice(0, wcw); winChunks.push(...new Array(wcw).fill(null)); } else { winChunks.splice(winChunks.length - wcw, wcw); winChunks.unshift(...new Array(wcw).fill(null)); }
     for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [slotCnt, NT]]) shiftGrid(a, per, 0, dy);
+    skyTop.fill(-1);
     wcy0 += dy; woy = wcy0 * S;
     for (let bx = 0; bx < wcw; bx++) pendSlot(bx, enter);
   }
@@ -3654,17 +3906,19 @@ function shiftWindow(dx, dy) {
   const sx = dx * S, sy = dy * S;
   let w = 0;
   for (let k = 0; k < nf; k++) {
-    const x = fx[k] - sx, y = fy[k] - sy;
-    if (x < 0 || y < 0 || x >= W || y >= H) continue;
-    fx[w] = x; fy[w] = y; fvx[w] = fvx[k]; fvy[w] = fvy[k]; ft[w] = ft[k]; fl[w] = fl[k]; fs[w] = fs[k]; w++;
+    const x = fx[k] - sx, y = fy[k] - sy, t = ft[k];
+    if (x < 0 || y < 0 || x >= W || y >= H) { // left behind: it lands out there
+      if (t !== FIRE && CAT[t] !== C_GAS) stash(wox + Math.floor(x), woy + Math.floor(y), t, fl[k], 0, fs[k], TFIX[t] === TFIX[t] ? TFIX[t] : 20, true);
+      continue;
+    }
+    fx[w] = x; fy[w] = y; fvx[w] = fvx[k]; fvy[w] = fvy[k]; ft[w] = t; fl[w] = fl[k]; fs[w] = fs[k]; w++;
   }
   nf = w;
-  boomQ.length = 0;
+  for (let k = 0; k < boomQ.length; k += 3) { boomQ[k] -= sx; boomQ[k + 1] -= sy; }
   pt.x -= sx; pt.y -= sy; pt.lx -= sx; pt.ly -= sy; pt.sx -= sx; pt.sy -= sy;
   for (const f of MF) { f.x -= sx; f.y -= sy; if (f.tx >= 0) { f.tx -= sx; f.ty -= sy; } }
   mfSync();
   quiet.fill(0);
-  lightStale = true; skyStale = true;
   dropLoose();
 }
 // The window is not a wall. A mote leaving it (falling out of the bottom, flowing or sliding
@@ -3700,7 +3954,7 @@ function exportCell(i, x, y, dx, dy) {
 function ensureView() {
   clampCam();
   const cy0 = rowMin(level) / S, cy1 = rowMax(level) / S;
-  if (Math.abs(camX + VW / 2 - (wox + W / 2)) > W * 2 || Math.abs(camY + VH / 2 - (woy + H / 2)) > H * 2) { saveWindow(); buildWindow(); }
+  if (Math.abs(camX + VW / 2 - (wox + W / 2)) > W || Math.abs(camY + VH / 2 - (woy + H / 2)) > H) { saveWindow(); buildWindow(); }
   const give = S * 0.75;
   for (let guard = 0; guard < 160; guard++) {
     const dx = camX + VW / 2 - (wox + W / 2), dy = camY + VH / 2 - (woy + H / 2);
@@ -3712,6 +3966,7 @@ function ensureView() {
   }
   offX = camX - wox; offY = camY - woy;
   markLive(); loadLive();
+  pointerFollows();
   dirty = true; uiDirty = true;
 }
 function panBy(dx, dy) { panVX = panVX * 0.6 + dx * 0.4; panVY = panVY * 0.6 + dy * 0.4; camX += dx; camY += dy; ensureView(); }
@@ -3724,8 +3979,10 @@ function prefetch(budget) {
   for (let s = 0; s < nS; s++) if (!winChunks[s]) { const bx = s % wcw, by = (s / wcw) | 0; wait.push([bx, by, (bx - vx) ** 2 + (by - vy) ** 2]); }
   if (wait.length) {
     wait.sort((a, b) => a[2] - b[2]);
-    for (const [bx, by] of wait) { loadSlot(bx, by, true); if (performance.now() - t0 > budget) return; }
+    let left = wait.length;
+    for (const [bx, by] of wait) { loadSlot(bx, by, true); if (--left && performance.now() - t0 > budget) return; }
     mfSync();
+    if (performance.now() - t0 > budget) return;
   }
   const ring = [];
   for (let by = -1; by <= wch; by++) for (let bx = -1; bx <= wcw; bx++) {
@@ -3753,12 +4010,26 @@ function prefetch(budget) {
 const SAVE_KEY = 'moteworld.w.', SAVE_INDEX = 'moteworld.saves', SAVE_LAST = 'moteworld.last', SAVE_MAX = 4;
 let saveWarned = false, lastSave = 0;
 const worldTag = () => world.id + '-' + world.seed.toString(16).padStart(6, '0');
+// run-length pairs (value, count); a count of 255 or more is written as 255 and two more bytes
+// (older saves, format 1, stopped every run at 255)
 function rle(a) {
   let out = '';
-  for (let i = 0; i < a.length;) { const v = a[i]; let n = 1; while (i + n < a.length && a[i + n] === v && n < 255) n++; out += String.fromCharCode(v, n); i += n; }
+  for (let i = 0; i < a.length;) {
+    const v = a[i]; let n = 1;
+    while (i + n < a.length && a[i + n] === v && n < 65535) n++;
+    out += n < 255 ? String.fromCharCode(v, n) : String.fromCharCode(v, 255, n >> 8, n & 255);
+    i += n;
+  }
   return btoa(out);
 }
-function unrle(b64, a) { const str = atob(b64); for (let k = 0, i = 0; k < str.length; k += 2) { const n = str.charCodeAt(k + 1); a.fill(str.charCodeAt(k), i, i + n); i += n; } }
+function unrle(b64, a, fmt) {
+  const str = atob(b64);
+  for (let k = 0, i = 0; k < str.length;) {
+    const v = str.charCodeAt(k); let n = str.charCodeAt(k + 1); k += 2;
+    if (n === 255 && fmt >= 2) { n = (str.charCodeAt(k) << 8) | str.charCodeAt(k + 1); k += 2; }
+    a.fill(v, i, i + n); i += n;
+  }
+}
 const bytes = a => btoa(String.fromCharCode.apply(null, Array.from(a)));
 const unbytes = (b64, a) => { const str = atob(b64); for (let k = 0; k < str.length; k++) a[k] = str.charCodeAt(k); };
 const LIQ = new Uint8Array(NT); [WATER, OIL, ACID, LAVA].forEach(t => LIQ[t] = 1);
@@ -3772,14 +4043,22 @@ function encodeChunk(c) {
     if (d > 8 || d < -8) hot.push(j, Math.round(c.temp[j]));
     if (t === GEN) gens.push(j, c.shade[j]);
   }
-  return [c.L, c.cx, c.cy, c.dirty ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), bytes(new Uint8Array(c.sig.buffer)), hot.join(','), gens.join(','), rle(c.bg), c.gv];
+  // the signature as its two byte planes, each run-length encoded (it is mostly a few runs)
+  const sg = new Uint8Array(c.sig.buffer), lo = new Uint8Array(CB * CB), hi = new Uint8Array(CB * CB);
+  for (let k = 0; k < CB * CB; k++) { lo[k] = sg[2 * k]; hi[k] = sg[2 * k + 1]; }
+  // field 3: changes still to fold up to the coarser level (also ones made since it came into the window)
+  return [c.L, c.cx, c.cy, c.dirty || (c.win && c.snap === 2) ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), rle(lo) + ':' + rle(hi), hot.join(','), gens.join(','), rle(c.bg), c.gv, rle(c.bmaj), 2];
 }
 function decodeChunk(r) {
-  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv] = r;
+  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv, maj, fmt] = r;
   const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
   c.gv = gv || 1;
-  unrle(t, c.type); unrle(l, c.life); unrle(a, c.aux); unrle(e, c.edit); unbytes(g, new Uint8Array(c.sig.buffer)); c.sigOK = true;
-  if (b) unrle(b, c.bg); // saves from before backdrops were kept regenerate theirs (open holes clear again on sight)
+  unrle(t, c.type, fmt); unrle(l, c.life, fmt); unrle(a, c.aux, fmt); unrle(e, c.edit, fmt);
+  const sg = new Uint8Array(c.sig.buffer), cut = g.indexOf(':');
+  if (cut < 0) unbytes(g, sg);
+  else { const lo = new Uint8Array(CB * CB), hi = new Uint8Array(CB * CB); unrle(g.slice(0, cut), lo, fmt); unrle(g.slice(cut + 1), hi, fmt); for (let k = 0; k < CB * CB; k++) { sg[2 * k] = lo[k]; sg[2 * k + 1] = hi[k]; } }
+  c.sigOK = true;
+  if (b) unrle(b, c.bg, fmt); // saves from before backdrops were kept regenerate theirs (open holes clear again on sight)
   for (let j = 0; j < n; j++) {
     const tt = c.type[j], v = (j / S) | 0, u = j - v * S;
     if (LIQ[tt]) c.aux[j] = (j & 1) | (tt === WATER ? c.aux[j] & NUTR : 0);
@@ -3788,50 +4067,114 @@ function decodeChunk(r) {
   }
   if (hot) { const h = hot.split(',').map(Number); for (let k = 0; k < h.length; k += 2) c.temp[h[k]] = h[k + 1]; }
   if (gens) { const q = gens.split(',').map(Number); for (let k = 0; k < q.length; k += 2) c.shade[q[k]] = q[k + 1]; }
-  c.stored = true; c.dirty = !!dirty; c.enc = r;
+  // what each block last sent up to the coarser level. Saves from before this was kept: a chunk
+  // with nothing waiting to go up has sent what it holds now
+  if (maj) unrle(maj, c.bmaj, fmt);
+  else if (!dirty && L < LV_MAX) { const dev = tierOf(L) === tierOf(L + 1); for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) { blockMaj(c, u, v, dev); c.bmaj[v * CB + u] = MAJ; } }
+  for (let j = 0; j < n; j++) if (c.edit[j]) { c.hand = true; break; }
+  c.stored = true; c.dirty = !!dirty; c.enc = fmt >= 2 ? r : null; c.seen = ++useClock;
   return c;
 }
-// copy the live window back into its chunks without letting go of them
-function syncWindow() {
-  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
-    const c = winChunks[by * wcw + bx];
-    if (!c) continue;
-    const x0 = bx * S, y0 = by * S;
-    for (let v = 0; v < S; v++) {
-      const wrow = (y0 + v) * W + x0, cr = v * S;
-      c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
-      c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
-      c.bg.set(bg.subarray(wrow, wrow + S), cr);
-    }
-    const sum = blockSum(bx, by);
-    if (sum !== c.base) { c.stored = true; c.dirty = true; c.base = sum; }
-    c.enc = null;
+// Copy a window slot back into its chunk without letting go of it, if it holds anything a save
+// needs: it is a kept chunk, or it has changed since it was loaded (c.snap says how).
+function syncSlot(s) {
+  const c = winChunks[s];
+  if (!c) return;
+  const bx = s % wcw, by = (s / wcw) | 0;
+  if (!slotChanged(bx, by, c)) { c.snap = 0; return; }
+  c.snap = SUM_STRICT ? 2 : 1;
+  if (SUM_HAND) c.hand = true;
+  const x0 = bx * S, y0 = by * S;
+  for (let v = 0; v < S; v++) {
+    const wrow = (y0 + v) * W + x0, cr = v * S;
+    c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
+    c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
+    c.bg.set(bg.subarray(wrow, wrow + S), cr);
   }
+  c.enc = null;
 }
+function syncWindow() { for (let s = 0; s < nS; s++) syncSlot(s); }
 function saveIndex() { try { return JSON.parse(localStorage.getItem(SAVE_INDEX)) || []; } catch (e) { return []; } }
-function persist() {
-  if (!VW) return;
-  lastSave = performance.now();
-  syncWindow();
-  const chunks = [];
-  for (const m of MAPS) for (const c of m.values()) if (c.stored) { if (!c.enc) c.enc = encodeChunk(c); chunks.push(c.enc); }
-  const tag = worldTag();
+// A world keeps at most STORE_MAX changed chunks (and a save of about SAVE_CHARS characters):
+// past that the ones longest unvisited are let go and come back as generated, ones changed by
+// hand last of all. A chunk with a kept chunk under it at the next finer scale stays, since
+// that one's link to it (its signature) would otherwise bring the generated ground down over it.
+const STORE_MAX = 3000, SAVE_CHARS = 1500000;
+function keptBelow(c) {
+  if (c.L <= LV_MIN) return false;
+  const m = mapOf(c.L - 1);
+  for (let v = 0; v < 5; v++) for (let u = 0; u < 5; u++) { const q = m.get(ckey(c.cx * 5 + u, c.cy * 5 + v)); if (q && (q.stored || q.win)) return true; }
+  return false;
+}
+function trimStored(max) {
+  let n = 0;
+  for (const m of MAPS) for (const c of m.values()) if (c.stored) n++;
+  if (n <= max) return 0;
+  const out = [];
+  for (const m of MAPS) for (const c of m.values()) if (c.stored && !c.win && !keptBelow(c)) out.push(c);
+  out.sort((p, q) => (p.hand - q.hand) || (p.seen - q.seen));
+  const cut = Math.min(out.length, n - Math.floor(max * 0.9));
+  for (let k = 0; k < cut; k++) mapOf(out[k].L).delete(ckey(out[k].cx, out[k].cy));
+  return cut;
+}
+function saveData() {
+  const list = [];
+  for (const m of MAPS) for (const c of m.values()) if (c.stored || (c.win && c.snap)) list.push(c);
+  list.sort((p, q) => p.seen - q.seen); // longest unvisited first, so the order survives a reload
+  const chunks = list.map(c => c.enc || (c.enc = encodeChunk(c)));
   // fish swimming up close are saved as the 25x fish they are
   const mf = MF.filter(f => f.src).map(mfCell);
-  const data = JSON.stringify({ v: 1, id: world.id, seed: world.seed, start: world.start, blank: world.blank, mac: world.mac, level, camX, camY, dayT, dayN, edits: world.edits, zoomMemo, chunks, mf });
+  return JSON.stringify({ v: 1, id: world.id, seed: world.seed, start: world.start, blank: world.blank, mac: world.mac, level, camX, camY, vw: VW, vh: VH, dayT, dayN, edits: world.edits, zoomMemo, chunks, mf });
+}
+function writeSave() {
+  lastSave = performance.now();
+  trimStored(STORE_MAX);
+  let data = saveData();
+  if (data.length > SAVE_CHARS && trimStored(Math.floor(storedChunks() * SAVE_CHARS / data.length))) data = saveData();
+  const tag = worldTag();
+  let idx = saveIndex().filter(t => t !== tag), ok = false;
   try {
-    let idx = saveIndex().filter(t => t !== tag);
-    for (;;) {
-      try { localStorage.setItem(SAVE_KEY + tag, data); break; }
-      catch (e) { if (!idx.length) throw e; localStorage.removeItem(SAVE_KEY + idx.pop()); } // full: drop the oldest other world
+    for (let tries = 0; tries < 12 && !ok; tries++) {
+      try { localStorage.setItem(SAVE_KEY + tag, data); ok = true; }
+      catch (e) {
+        // full: first the oldest other world goes, then this one's far places
+        if (idx.length) localStorage.removeItem(SAVE_KEY + idx.pop());
+        else if (trimStored(Math.floor(storedChunks() * 0.7))) data = saveData();
+        else break;
+      }
     }
-    idx.unshift(tag);
+    if (ok) { idx.unshift(tag); localStorage.setItem(SAVE_LAST, tag); }
     while (idx.length > SAVE_MAX) localStorage.removeItem(SAVE_KEY + idx.pop());
     localStorage.setItem(SAVE_INDEX, JSON.stringify(idx));
-    localStorage.setItem(SAVE_LAST, tag);
-  } catch (e) {
-    if (!saveWarned) { saveWarned = true; showBanner('NOT SAVED', 'THIS BROWSER WILL NOT KEEP IT'); }
+  } catch (e) { ok = false; }
+  if (ok) saveWarned = false;
+  else if (!saveWarned) { saveWarned = true; showBanner('NOT SAVED', 'THIS BROWSER WILL NOT KEEP IT'); }
+}
+function persist() {
+  if (!VW) return;
+  saveJob = null;
+  syncWindow();
+  writeSave();
+}
+// The ten-second autosave is spread over a few frames: the window's chunks are copied and
+// encoded some at a time (each is whole as of its own frame), then the save is written. Not in
+// the middle of a stroke, unless that goes on for half a minute.
+let saveJob = null;
+function autosave(now, budget) {
+  if (!saveJob) {
+    if (now - lastSave < 10000 || (pt.down && now - lastSave < 30000)) return;
+    saveJob = { list: winChunks.filter(Boolean), k: 0 };
   }
+  const t0 = performance.now(), J = saveJob;
+  while (J.k < J.list.length) {
+    const c = J.list[J.k++];
+    if (!c.win) continue; // it has left the window since, and was saved on the way out
+    syncSlot((c.cy - wcy0) * wcw + c.cx - wcx0);
+    if (!c.enc && (c.stored || c.snap)) c.enc = encodeChunk(c);
+    if (performance.now() - t0 > budget) return;
+  }
+  saveJob = null;
+  writeSave();
 }
 function forgetWorld() {
   try {
@@ -3844,7 +4187,7 @@ function loadSaved(tag) {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(SAVE_KEY + tag)); } catch (e) { return false; }
   if (!d || d.v !== 1) return false;
-  try { newWorld(d.blank ? 'blank' : d.id, d.seed, d); } catch (e) { forgetWorld(); return false; }
+  try { newWorld(d.blank ? 'blank' : d.id, d.seed, d); } catch (e) { forgetWorld(); VW = 0; return false; }
   return true;
 }
 
@@ -3881,8 +4224,11 @@ function setupCanvases() {
   uimg = uctx.createImageData(VW, VH); ui32 = new Uint32Array(uimg.data.buffer);
 }
 const hex6 = n => n.toString(16).toUpperCase().padStart(6, '0');
+function leaveWorld() { if ((world.edits | 0) > 0) persist(); else forgetWorld(); }
+let pushNext = false; // the next new world goes into the browser's history, so Back returns to this one
 function newWorld(id, seed, saved, drop) {
-  if (VW && !saved && !drop) persist(); // keep the world being left (unless it is being cleared)
+  if (VW && !saved && !drop) leaveWorld(); // keep the world being left (unless it is being cleared)
+  if (VW) cancelStroke();
   if (seed === undefined || seed === null || isNaN(seed)) seed = (Math.random() * 0xffffff) | 0;
   seed &= 0xffffff;
   const blank = id === 'blank';
@@ -3890,6 +4236,8 @@ function newWorld(id, seed, saved, drop) {
   if (bi < 0 || bi >= NBIO) bi = 0;
   world = { id: blank ? 'blank' : BIOMES[bi].id, seed, start: bi, blank, edits: 0, mac: false, xoff: 0 };
   regionCache.clear(); treeCache.clear(); cactusCache.clear(); procCache.clear(); biomeCache.clear(); zoomMemo = {};
+  snowN.clear(); snowG.clear(); snowU.clear(); microCols.clear(); REG1 = REG2 = NaN; MMV = null;
+  for (const m of colCache) m.clear();
   // the macro relief: on for new worlds, off for worlds saved before it (their chunks assume flat)
   world.mac = !blank && (saved ? !!saved.mac : true);
   if (world.mac) world.xoff = placeStart();
@@ -3900,14 +4248,17 @@ function newWorld(id, seed, saved, drop) {
   setupCanvases(); fit();
   level = 0;
   if (saved) {
-    for (const r of saved.chunks) { const c = decodeChunk(r); mapOf(c.L).set(ckey(c.cx, c.cy), c); }
+    for (const r of saved.chunks) {
+      try { const c = decodeChunk(r); mapOf(c.L).set(ckey(c.cx, c.cy), c); } catch (e) { /* a damaged record: that chunk comes back as generated */ }
+    }
     // an older chunk over coarse cells that were never stored: those now come from the new
     // generator, so it takes them as its baseline rather than being redrawn from them
     for (const m of MAPS) for (const c of m.values()) {
       if (c.gv < GEN_V && c.L < LV_MAX && !mapOf(c.L + 1).has(ckey(Math.floor(c.cx / 5), Math.floor(c.cy / 5)))) { procSig(c); c.enc = null; }
     }
-    if (Array.isArray(saved.mf)) for (const r of saved.mf) fishPut(r[0] | 0, r[1] | 0, r[2] | 0, r[3] | 0);
+    if (Array.isArray(saved.mf)) for (const r of saved.mf) fishPut(Math.trunc(+r[0] || 0), Math.trunc(+r[1] || 0), r[2] | 0, r[3] | 0, r[4] === undefined ? undefined : r[4] | 0);
     level = clamp(saved.level | 0, LV_MIN, LV_MAX); camX = Math.round(+saved.camX || 0); camY = Math.round(+saved.camY || 0);
+    if (saved.vw > 0 && saved.vh > 0) { camX += Math.round((saved.vw - VW) / 2); camY += Math.round((saved.vh - VH) / 2); } // saved from a view of another size: the same middle
     dayT = +saved.dayT || dayT; dayN = saved.dayN | 0 || 1; world.edits = saved.edits | 0; zoomMemo = saved.zoomMemo || {};
   } else {
     forgetWorld();
@@ -3915,7 +4266,8 @@ function newWorld(id, seed, saved, drop) {
     camX = Math.round(X0 - VW / 2); camY = Math.round(spawnY(X0) - VH * (blank ? 0.92 : 0.62));
   }
   clampCam(); weather(); buildWindow();
-  try { history.replaceState(null, '', '#' + world.id + '-' + seed.toString(16).padStart(6, '0')); } catch (e) { /* sandboxed frames */ }
+  try { history[pushNext ? 'pushState' : 'replaceState'](null, '', '#' + world.id + '-' + seed.toString(16).padStart(6, '0')); } catch (e) { /* sandboxed frames */ }
+  pushNext = false;
   const name = blank ? 'BLANK SLATE' : BIOMES[bi].name;
   document.title = 'Moteworld · ' + name.charAt(0) + name.slice(1).toLowerCase();
   showBanner(saved ? 'WELCOME BACK' : name, saved ? name + ' · ' + LEVEL_NAME[level] : blank ? 'PAINT SOMETHING' : 'SEED #' + hex6(seed));
@@ -3937,6 +4289,7 @@ function showBanner(t, sub) {
   bannerTimer = setTimeout(() => b.classList.remove('show'), 2600);
 }
 function rollWorld() {
+  pushNext = true;
   newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
   running = true; syncTop();
   Sfx.init(); Sfx.jingle();
@@ -3952,6 +4305,7 @@ function travelTo(id) {
   for (let d = 0; d < 4000 && r === null; d++) { if (biomeOf(here + d) === bi) r = here + d; else if (biomeOf(here - d) === bi) r = here - d; }
   if (r === null) { showBanner(BIOMES[bi].name, 'NONE ANYWHERE NEAR'); return; }
   const X0 = (r + 0.5) * REGION;
+  cancelStroke();
   saveWindow();
   camX = Math.round(X0 / s - VW / 2); camY = Math.round(spawnY(X0) / s - VH * 0.62);
   clampCam(); buildWindow();
@@ -3964,6 +4318,7 @@ function zoomBy(dir, ax, ay) {
   const nl = level - dir;
   if (nl < LV_MIN || nl > LV_MAX) { showBanner(dir > 0 ? 'CLOSEST SCALE' : 'WIDEST SCALE', LEVEL_NAME[level]); return; }
   if (ax === undefined) { ax = VW / 2; ay = VH / 2; }
+  cancelStroke(); // a drag does not carry over into another scale
   zctx.clearRect(0, 0, VW, VH); zctx.drawImage(cv, 0, 0);
   saveWindow();
   if (nl > level) foldUp(level);
@@ -4026,7 +4381,14 @@ const PAINT_P = new Float32Array(NT).fill(0.5);
 PAINT_P[SEED] = 0.06; PAINT_P[EGG] = 0.08; PAINT_P[FISH] = 0.02; PAINT_P[BEE] = 0.02; PAINT_P[EMBER] = 0.3; PAINT_P[CLOUD] = 1; PAINT_P[MICROBE] = 0.06; PAINT_P[ALGA] = 0.06;
 for (let t = 0; t < NT; t++) if (CAT[t] === C_STATIC) PAINT_P[t] = 1;
 let tool = 'paint', el = SAND, size = 6, fillBox = false, stampIdx = 0;
-const pt = { x: 0, y: 0, lx: 0, ly: 0, sx: 0, sy: 0, down: false, btn: 0, id: -1, inside: false, shift: false };
+// x, y: the cell under the pointer (window cells); vx, vy: the same spot in the view, which is
+// what stays put when the camera moves under a still pointer; sx, sy: where a drag began;
+// wait: a touch that has not yet shown whether it is a tap or the first finger of a two-finger pan
+const pt = { x: 0, y: 0, vx: 0, vy: 0, lx: 0, ly: 0, sx: 0, sy: 0, down: false, btn: 0, id: -1, inside: false, shift: false, wait: 0 };
+// the camera moved (or the window was rebuilt): the pointer is over a different cell now
+function pointerFollows() { pt.x = pt.vx + offX; pt.y = pt.vy + offY; }
+// drop a stroke without finishing it (a line or box in mid-drag is not drawn)
+function cancelStroke() { if (pt.down || pt.wait) { pt.down = false; pt.btn = 0; pt.wait = 0; uiDirty = true; } }
 function forDisk(fx0, fy0, sz, fn) {
   if (sz <= 1) { const x = Math.floor(fx0), y = Math.floor(fy0); if (inb(x, y)) fn(x, y, y * W + x); return; }
   const rad = sz / 2, r2 = rad * rad;
@@ -4039,6 +4401,7 @@ function forDisk(fx0, fy0, sz, fn) {
 // edit[] marks cells changed by hand, so finer levels below them take the change whole
 function paintCell(i, e, p) {
   const t = type[i];
+  if (t === PEND) return; // ground still to load, past the edge of the view
   // up close a fish is a big one, put into the water if there is room for it
   if (e === FISH && microTier) { if (rnd() < p * 0.5) { const y = (i / W) | 0; mfAdd(i - y * W, y, 0.85, FISH_ADULT * 1024, 1); } return; }
   if (e === 0) { if (t) spawn(i, 0); touch(i); return; }
@@ -4112,23 +4475,34 @@ const panSt = { sx: 0, sy: 0, cx: 0, cy: 0 };
 screenEl.addEventListener('pointerdown', e => {
   if (e.pointerType === 'touch') {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (touches.size === 2) { pt.down = false; pt.btn = 0; const g = gestureFrom(); gest = { d0: g.d, mx: g.mx, my: g.my, cx: camX, cy: camY }; uiDirty = true; return; }
+    if (touches.size === 2) { cancelStroke(); const g = gestureFrom(); gest = { d0: g.d, mx: g.mx, my: g.my, cx: camX, cy: camY }; uiDirty = true; return; }
   }
   if (pt.down || gest) return;
   e.preventDefault();
+  // (preventDefault keeps focus where it was: let go of the slider or picker, or the keys stay with it)
+  const act = document.activeElement;
+  if (act && act !== document.body && act.blur) act.blur();
   Sfx.init();
   try { screenEl.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointers */ }
-  const [x, y] = cellOf(e);
-  Object.assign(pt, { x, y, lx: x, ly: y, sx: x, sy: y, down: true, btn: e.button, id: e.pointerId, inside: true, shift: e.shiftKey });
-  const t = effTool();
+  const [vx, vy] = viewOf(e), x = vx + offX, y = vy + offY;
+  Object.assign(pt, { x, y, vx, vy, lx: x, ly: y, sx: x, sy: y, down: true, btn: e.button, id: e.pointerId, inside: true, shift: e.shiftKey, wait: 0 });
+  if (effTool() === 'pan') Object.assign(panSt, { sx: e.clientX, sy: e.clientY, cx: camX, cy: camY });
+  // a finger may be the first of two (a pan or a pinch): wait a moment before using the tool
+  else if (e.pointerType === 'touch') pt.wait = performance.now();
+  else startTool();
+  dirty = true; uiDirty = true;
+});
+// the tool's first touch on the world, where the press began
+function startTool() {
+  pt.wait = 0;
+  const t = effTool(), x = pt.sx, y = pt.sy;
   if (t !== 'pan') world.edits = (world.edits | 0) + 1;
-  if (t === 'pan') Object.assign(panSt, { sx: e.clientX, sy: e.clientY, cx: camX, cy: camY });
-  else if (t === 'paint' || t === 'erase') brushAt(x, y);
+  if (t === 'paint' || t === 'erase') brushAt(x, y);
   else if (t === 'gen') placeGen(x, y);
   else if (t === 'stamp') { stampAt(STAMP_LIST[stampIdx], Math.floor(x), Math.floor(y), stampScale(), false); Sfx.blip(520); }
   else if (t === 'bomb') explode(Math.floor(x), Math.floor(y), 3 + Math.round(size * 0.45));
-  dirty = true; uiDirty = true;
-});
+  dirty = true;
+}
 screenEl.addEventListener('pointermove', e => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (gest && touches.size === 2) {
@@ -4144,13 +4518,17 @@ screenEl.addEventListener('pointermove', e => {
     return;
   }
   if (pt.down && e.pointerId !== pt.id) return;
+  const [vx, vy] = viewOf(e);
+  pt.vx = vx; pt.vy = vy;
   if (pt.down && effTool() === 'pan') {
     camX = panSt.cx - Math.round((e.clientX - panSt.sx) / cellCss); camY = panSt.cy - Math.round((e.clientY - panSt.sy) / cellCss);
     ensureView();
   }
-  const [x, y] = cellOf(e);
+  const x = vx + offX, y = vy + offY;
   pt.inside = true; pt.shift = e.shiftKey;
-  if (pt.down) {
+  // a waiting touch that moves is a stroke: the tool starts where the finger went down
+  if (pt.down && pt.wait && Math.hypot(x - pt.sx, y - pt.sy) > 2) startTool();
+  if (pt.down && !pt.wait) {
     const t = effTool();
     if (t === 'paint' || t === 'erase') strokeSeg(pt.x, pt.y, x, y, (a, b) => brushAt(a, b));
     else if (t === 'push') fling(pt.x, pt.y, x, y);
@@ -4160,8 +4538,16 @@ screenEl.addEventListener('pointermove', e => {
   uiDirty = true;
 });
 function endPointer(e) {
-  if (e && touches.has(e.pointerId)) { touches.delete(e.pointerId); if (touches.size < 2) gest = null; }
+  if (e && touches.has(e.pointerId)) {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) gest = null;
+    // a third finger lifted: the two that are left start the gesture afresh
+    else if (touches.size === 2) { const g = gestureFrom(); gest = { d0: g.d, mx: g.mx, my: g.my, cx: camX, cy: camY, zoomed: !!(gest && gest.zoomed) }; }
+  }
   if (!pt.down || (e && e.pointerId !== pt.id)) return;
+  if (e && e.type === 'pointercancel') { cancelStroke(); return; } // taken away by the system: nothing is drawn
+  if (pt.wait) startTool(); // a tap
+  if (e) pt.shift = e.shiftKey;
   const t = effTool();
   if (t === 'line') { lineCells(pt.sx, pt.sy, pt.x, pt.y, (x, y, i) => paintCell(i, el, 1)); Sfx.blip(440); }
   else if (t === 'box') { boxCells(pt.sx, pt.sy, pt.x, pt.y, fillBox || pt.shift, (x, y, i) => paintCell(i, el, 1)); Sfx.blip(440); }
@@ -4169,12 +4555,15 @@ function endPointer(e) {
 }
 screenEl.addEventListener('pointerup', endPointer);
 screenEl.addEventListener('pointercancel', endPointer);
+// the release went somewhere else (another window, a system gesture): do not go on pouring
+screenEl.addEventListener('lostpointercapture', e => { if (pt.down && e.pointerId === pt.id) cancelStroke(); });
 screenEl.addEventListener('pointerleave', () => { if (!pt.down) { pt.inside = false; uiDirty = true; } });
 // wheel and two-finger scroll pan; pinch (Ctrl+wheel) steps the scale
 let zoomAcc = 0, zoomAt = 0, wheelAt = 0;
 const panAcc = { x: 0, y: 0 };
 screenEl.addEventListener('wheel', e => {
   e.preventDefault();
+  resume(); // scrolling over the window while it is in the background wakes it, rather than moving a view nobody is drawing
   const now = performance.now(), unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
   if (now - wheelAt > 250) zoomAcc = 0;
   wheelAt = now;
@@ -4336,16 +4725,31 @@ scnSel.addEventListener('change', () => {
 });
 const askEl = $('#ask');
 let askYes = null;
+const appEl = $('#app');
+let focusBack = null;
+// while a dialog is open the page behind it is inert (Tab cannot wander out of the dialog)
+function modal(on) {
+  if (on) focusBack = document.activeElement;
+  appEl.inert = on;
+  if (!on && focusBack && focusBack.focus && document.contains(focusBack)) focusBack.focus();
+  if (!on) focusBack = null;
+}
 function askFirst(title, text, yes, fn) {
   $('#askT').textContent = title; $('#askS').textContent = text; $('#askYes').textContent = yes;
+  modal(true);
   askYes = fn; askEl.classList.add('open'); $('#askNo').focus();
 }
-function closeAsk() { askEl.classList.remove('open'); askYes = null; }
+function closeAsk() { if (!askEl.classList.contains('open')) return; askEl.classList.remove('open'); askYes = null; modal(false); }
 $('#askNo').addEventListener('click', closeAsk);
 $('#askYes').addEventListener('click', () => { const f = askYes; closeAsk(); if (f) f(); });
 askEl.addEventListener('click', e => { if (e.target === askEl) closeAsk(); });
 const help = $('#help');
-function openHelp(v) { help.classList.toggle('open', v); if (v) $('#helpClose').focus(); }
+function openHelp(v) {
+  if (v === help.classList.contains('open')) return;
+  if (v) modal(true);
+  help.classList.toggle('open', v);
+  if (v) $('#helpClose').focus(); else modal(false);
+}
 $('#btnHelp').addEventListener('click', () => openHelp(true));
 $('#helpClose').addEventListener('click', () => openHelp(false));
 help.addEventListener('click', e => { if (e.target === help) openHelp(false); });
@@ -4356,11 +4760,14 @@ window.addEventListener('keydown', e => {
   if (askEl.classList.contains('open')) { if (e.key === 'Escape') closeAsk(); return; }
   if (help.classList.contains('open')) { if (e.key === 'Escape' || e.key === 'h' || e.key === 'H' || e.key === '?') openHelp(false); return; }
   const k = e.key.toLowerCase();
+  if (k === 'shift') { pt.shift = true; uiDirty = true; return; }
   const toolKey = { b: 'paint', e: 'erase', l: 'line', r: 'box', g: 'gen', t: 'stamp', f: 'push', x: 'bomb', p: 'pan' };
   const step8 = Math.max(4, Math.round(VW / 10));
+  // Space on a button reached with the keyboard presses that button, as anywhere else
+  if (k === ' ' && e.target && e.target.matches && e.target.matches('button:focus-visible, a:focus-visible')) return;
   if (k === ' ') { e.preventDefault(); running = !running; syncTop(); }
   else if (k === '.') { running = false; step(); dirty = true; syncTop(); }
-  else if (k === 'n') rollWorld();
+  else if (k === 'n') { if (!e.repeat) rollWorld(); } // (not once for every repeat of a held key)
   else if (k === 'h' || k === '?') openHelp(true);
   else if (k === 'm') btnSound.click();
   else if (k === 'd') { cycleOn = !cycleOn; syncTop(); }
@@ -4430,7 +4837,7 @@ function updHud(now) {
   const h = Math.floor(dayT * 24), m = Math.floor((dayT * 24 - h) * 60);
   const wa = Math.abs(wind) < 0.12 ? '--' : wind > 0 ? (wind > 0.5 ? '>>' : '>') : (wind < -0.5 ? '<<' : '<');
   const vc = viewCounts();
-  let motes = 0, green = vc[PLANT] + vc[LEAF] + vc[FLOWER] + vc[MOSS];
+  let motes = 0, green = vc[PLANT] + vc[LEAF] + vc[FLOWER] + vc[MOSS] + vc[FOREST] + vc[CELL] + vc[ALGA];
   for (let t = 1; t < NT; t++) if (CAT[t] !== C_STATIC) motes += vc[t];
   for (let k = 0; k < nf; k++) { const x = fx[k] - offX, y = fy[k] - offY; if (x >= 0 && y >= 0 && x < VW && y < VH) motes++; }
   const state = running ? '' : 'PAUSED  ';
@@ -4453,7 +4860,7 @@ function viewCounts() {
   for (let y = Math.max(0, offY); y < Math.min(H, offY + VH); y++) { const r = y * W; for (let x = Math.max(0, offX); x < Math.min(W, offX + VW); x++) VCNT[type[r + x]]++; }
   return VCNT;
 }
-let raf = 0, last = 0, acc = 0, tickAvg = 0, tuneN = 0;
+let raf = 0, last = 0, acc = 0, tickAvg = 0, tuneN = 0, pourAcc = 0;
 function frame(now) {
   raf = requestAnimationFrame(frame);
   let dt = now - last; last = now;
@@ -4478,16 +4885,20 @@ function frame(now) {
       }
     }
   }
-  if (pt.down) {
+  if (pt.down && pt.wait && performance.now() - pt.wait > 90) startTool(); // a finger held still: not a pan after all
+  if (pt.down && !pt.wait) {
+    // holding the brush still pours, sixty times a second whatever the display's rate
     const t = effTool();
-    if (t === 'paint' || t === 'erase') { brushAt(pt.x, pt.y); dirty = true; }
-    else if (t === 'line' || t === 'box') uiDirty = true;
-  }
-  if (stepped || dirty) { render(); dirty = false; fpsN++; }
+    pourAcc = Math.min(pourAcc + dt, 2 * TICK);
+    if (t === 'paint' || t === 'erase') while (pourAcc >= TICK) { pourAcc -= TICK; brushAt(pt.x, pt.y); dirty = true; }
+  } else pourAcc = 0;
+  fpsN++;
+  if (stepped || dirty) { render(); dirty = false; }
   if (uiDirty) drawUI();
   if (now - hudT > 200) { updHud(now); hudT = now; }
-  if (now - lastSave > 10000) persist();
-  prefetch(Math.max(0.5, Math.min(4, 12 - (performance.now() - t0))));
+  autosave(now, 1.5);
+  // loading has what is left of about three quarters of the frame (which may be a 120 Hz one)
+  prefetch(Math.max(0.5, Math.min(4, clamp(dt, 8, 17) * 0.72 - (performance.now() - t0))));
   frameLog[frameN++ & 127] = performance.now() - t0; stepLog[(frameN - 1) & 127] = stepped;
 }
 const frameLog = new Float32Array(128), stepLog = new Uint8Array(128);
@@ -4498,6 +4909,7 @@ window.addEventListener('pagehide', () => persist());
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
 function suspend() {
   if (bgRun || suspended) return;
+  cancelStroke();
   suspended = true;
   cancelAnimationFrame(raf); raf = 0;
   chip.classList.add('show');
@@ -4512,26 +4924,58 @@ function resume() {
 window.addEventListener('blur', suspend);
 window.addEventListener('focus', resume);
 document.addEventListener('visibilitychange', () => { if (document.hidden) suspend(); else if (document.hasFocus()) resume(); });
-window.addEventListener('pointerdown', resume, true);
+// (the click that wakes it does not also use the tool)
+window.addEventListener('pointerdown', e => { if (!suspended) return; resume(); if (screenEl.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } }, true);
 window.addEventListener('keydown', resume, true);
 
-if (window.ResizeObserver) new ResizeObserver(() => { fit(); dirty = true; }).observe(stage);
-else window.addEventListener('resize', () => { fit(); dirty = true; });
+// The window changed size: scale the picture to fit at once; when it has stopped changing, and
+// the room for it is a different shape or much bigger or smaller, lay the view out afresh (more
+// or fewer cells) about the same middle.
+let resizeT = 0;
+function remeasure() {
+  const [w, h] = measure();
+  if (!VW || (Math.abs(w - VW) <= VW * 0.08 && Math.abs(h - VH) <= VH * 0.08)) return;
+  const mx = camX + VW / 2, my = camY + VH / 2;
+  cancelStroke();
+  saveWindow();
+  VW = w; VH = h;
+  setupCanvases(); fit();
+  camX = Math.round(mx - VW / 2); camY = Math.round(my - VH / 2);
+  clampCam(); buildWindow();
+  pt.inside = false;
+}
+function onResize() { fit(); dirty = true; clearTimeout(resizeT); resizeT = setTimeout(remeasure, 250); }
+if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
+else window.addEventListener('resize', onResize);
 
 /* =====================================================================
    BOOT
    ===================================================================== */
 try { if (localStorage.getItem('moteworld.sound') === '0') Sfx.on = false; } catch (e) { /* storage off */ }
 syncUI(); syncTop();
-(function boot() {
+// the world the address bar names ("#meadow-1a2b3c"): [id, seed], or null
+function hashWorld() {
   const m = /^#([a-z]+)-([0-9a-f]{1,6})$/i.exec(location.hash || '');
-  const ids = BIOMES.map(b => b.id).concat(['glass']);
+  if (!m || !BIOMES.some(b => b.id === m[1].toLowerCase()) && m[1].toLowerCase() !== 'glass') return null;
+  return [m[1].toLowerCase() === 'glass' ? 'meadow' : m[1].toLowerCase(), parseInt(m[2], 16) & 0xffffff];
+}
+function openWorld(id, seed) { if (!loadSaved(id + '-' + seed.toString(16).padStart(6, '0'))) newWorld(id, seed); }
+// Back, Forward, or a link pasted into the address bar: go to that world (this one is kept first)
+window.addEventListener('hashchange', () => {
+  const w = hashWorld(), tag = w && w[0] + '-' + w[1].toString(16).padStart(6, '0');
+  if (!w || tag === worldTag()) return;
+  let kept = false;
+  try { kept = localStorage.getItem(SAVE_KEY + tag) !== null; } catch (e) { /* storage off */ }
+  if (kept) leaveWorld(); // (a world made afresh sees to that itself)
+  openWorld(w[0], w[1]);
+  running = true; syncTop();
+});
+(function boot() {
+  const w = hashWorld();
   let last = null;
   try { last = localStorage.getItem(SAVE_LAST); } catch (e) { /* storage off */ }
-  if (m && ids.includes(m[1].toLowerCase())) {
-    const id = m[1].toLowerCase() === 'glass' ? 'meadow' : m[1].toLowerCase(), seed = parseInt(m[2], 16) & 0xffffff;
-    if (!loadSaved(id + '-' + seed.toString(16).padStart(6, '0'))) newWorld(id, seed);
-  } else if (!(last && loadSaved(last))) newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
+  if (w) openWorld(w[0], w[1]);
+  else if (!(last && loadSaved(last))) newWorld(BIOMES[(Math.random() * NBIO) | 0].id);
   let seen = false;
   try { seen = localStorage.getItem('moteworld.help') === '1'; localStorage.setItem('moteworld.help', '1'); } catch (e) { seen = true; }
   if (!seen) openHelp(true);
