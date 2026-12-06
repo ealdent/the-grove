@@ -1186,6 +1186,39 @@ function mfSync() {
     }
   }
 }
+// The 1x fish just round the window keep swimming too, a cell at a time at a body's pace, so
+// now and then one comes in over the edge as itself, and one that swam off can come back. (The
+// rest of the 1x level stands still while a closer one runs; without this no fish would ever
+// arrive in a close view, and they used to be made up instead.)
+const MF_RING = 20, ringList = [];
+function mfRing() {
+  const U = mfU, R = mfReach(), p = Math.min(1, 16 * 0.3 * Math.pow(U / 5, 0.32) / U);
+  const bx0 = Math.floor((wox - R) / U), bx1 = Math.floor((wox + W + R) / U), by0 = Math.floor((woy - R) / U), by1 = Math.floor((woy + H + R) / U);
+  const gx0 = bx0 - MF_RING, gx1 = bx1 + MF_RING, gy0 = Math.max(rowMin(FISH_L), by0 - MF_RING), gy1 = Math.min(rowMax(FISH_L) - 1, by1 + MF_RING);
+  ringList.length = 0;
+  for (let cy = Math.floor(gy0 / S); cy <= Math.floor(gy1 / S); cy++) for (let cx = Math.floor(gx0 / S); cx <= Math.floor(gx1 / S); cx++) {
+    const c = getChunk(FISH_L, cx, cy), T = c.type;
+    for (let j = 0; j < S * S; j++) {
+      if (T[j] !== FISH) continue;
+      const gx = cx * S + j % S, gy = cy * S + ((j / S) | 0);
+      if (gx < gx0 || gx > gx1 || gy < gy0 || gy > gy1 || (gx >= bx0 && gx <= bx1 && gy >= by0 && gy <= by1)) continue;
+      if (rnd() < p) ringList.push(gx, gy, c.life[j], c.aux[j], c.shade[j] & 3);
+    }
+  }
+  let came = false;
+  for (let k = 0; k < ringList.length; k += 5) {
+    const gx = ringList[k], gy = ringList[k + 1];
+    let a = ringList[k + 3];
+    if (rnd() < 0.08) a ^= 1;
+    const nx = gx + ((a & 1) ? 1 : -1), ny = gy + (rnd() < 0.25 ? (rnd() < 0.5 ? -1 : 1) : 0);
+    // (it turns back at the far side of the ring: beyond it nothing moves, and it would be stranded)
+    if (nx >= gx0 && nx <= gx1 && ny >= gy0 && ny <= gy1 && fishCell(nx, ny, FISH, ringList[k + 2], a, ringList[k + 4])) {
+      fishCell(gx, gy, WATER, 0, h3(gx, gy, 6) & 1); mfSpot.delete(gx + ',' + gy);
+      if (nx >= bx0 && nx <= bx1 && ny >= by0 && ny <= by1) came = true;
+    } else { fishCell(gx, gy, WATER, 0, 0); fishCell(gx, gy, FISH, ringList[k + 2], a ^ 1, ringList[k + 4]); } // something in the way: it turns
+  }
+  if (came) mfSync();
+}
 // what the fish can see that is worth eating, mostly ahead of it
 function mfLook(f, L) {
   f.ttl = 24 + ri(24);
@@ -1226,6 +1259,7 @@ function mfDie(q, corpse) {
 }
 function mfStep() {
   if (!mfOn) return;
+  if ((tick & 15) === 0) mfRing();
   const U = mfU, spd0 = 0.3 * Math.pow(U / 5, 0.32), gone = mfGone();
   // the plankton too small to see, shared as at 1x: the window's water feeds about one fish for
   // every 500 cells of it there. A mouthful is worth what that much of a 1x cell would be.
@@ -2456,7 +2490,8 @@ function special(t, i, x, y, p) {
     case WOOD: return LIT[WOOD * 4 + ((y % 3) === 0 ? 3 : (shade[i] & 1) + ((x & 7) === 0 ? 2 : 0))];
     case ICE: return (((x * 7 + y * 13 + shade[i]) & 31) === 0) ? pk(250, 254, 255) : LIT[ICE * 4 + (shade[i] & 3)];
     case FISH:
-      if (level > FISH_L) return mixP(waterShade(i, x), LIT[FISH * 4 + (shade[i] & 3)], 0.4); // from afar far smaller than its cell: a fleck in the water
+      // from afar far smaller than its cell: a fleck in the water that glints now and then
+      if (level > FISH_L) return mixP(waterShade(i, x), LIT[FISH * 4 + (shade[i] & 3)], (((tick >> 3) + (shade[i] >> 2)) & 3) === 0 ? 0.85 : 0.22);
       if (fishN < 4096) { fishSeen[fishN] = i; fishPix[fishN++] = p; }
       return LIT[FISH * 4 + (shade[i] & 3)];
     case BEE: if (beeN < 4096) { beeSeen[beeN] = i; beePix[beeN++] = p; } return (((tick >> 2) + i) & 1) ? LIT[BEE * 4 + (shade[i] & 1)] : BEEDARK;
@@ -3467,15 +3502,26 @@ function microCell(X, Y, s, C) {
 // (odds in 64 of its points are taken), each r0 to r0 + dr across its radius, in world units.
 // One much smaller than a cell is not seen; one about a cell across is the single cell its
 // middle is in; a larger one is a blob, looser the bigger it is (dith: the cell's own dice).
+// A clump is far smaller than the grid and its point keeps to the middle of its square, so it
+// never reaches into the next square: only the square the cell is in need be asked, and that
+// is remembered from one cell to the next (FL*: the last square of each of the four scatters).
+const FLX = new Float64Array(4).fill(NaN), FLY = new Float64Array(4), FLPX = new Float64Array(4), FLPY = new Float64Array(4), FLH = new Int32Array(4);
 function floc(X, Y, s, cx, cy, g, ch, odds, r0, dr, dith) {
-  vor(X, Y, g, ch);
-  if (((VID >>> 20) & 63) >= odds) return false;
-  const r = r0 + dr * (VID >>> 26) / 63;
+  const gx = Math.floor(X / g), gy = Math.floor(Y / g), k = ch - 921;
+  if (FLX[k] !== gx || FLY[k] !== gy) {
+    const h = h3(gx, gy, ch);
+    FLX[k] = gx; FLY[k] = gy; FLH[k] = h;
+    FLPX[k] = (gx + 0.18 + 0.64 * (h & 1023) / 1024) * g; FLPY[k] = (gy + 0.18 + 0.64 * ((h >>> 10) & 1023) / 1024) * g;
+  }
+  const h = FLH[k];
+  if (((h >>> 20) & 63) >= odds) return false;
+  const r = r0 + dr * (h >>> 26) / 63;
   if (r < 0.2 * s) return false;
-  if (r <= 0.75 * s) return Math.floor(VPX / s) === cx && Math.floor(VPY / s) === cy;
-  if (VF1 > r) return false;
-  const q = VF1 / r;
-  return dith < (r < 4 * s ? 218 : 150 * (1 - 0.6 * q * q));
+  const px = FLPX[k], py = FLPY[k];
+  if (r <= 0.75 * s) return Math.floor(px / s) === cx && Math.floor(py / s) === cy;
+  const dx = X - px, dy = Y - py, q = (dx * dx + dy * dy) / (r * r);
+  if (q > 1) return false;
+  return dith < (r < 4 * s ? 218 : 150 * (1 - 0.6 * q));
 }
 // what a ground-scale material is made of up close; sets OT, OA, OL, OSH
 const TISSUE = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS, WOOD, SEED].forEach(t => TISSUE[t] = 1);
@@ -4991,6 +5037,10 @@ $('#btnHelp').addEventListener('click', () => openHelp(true));
 $('#helpClose').addEventListener('click', () => openHelp(false));
 help.addEventListener('click', e => { if (e.target === help) openHelp(false); });
 
+// was the control that has the focus reached with the keyboard (Tab), or clicked?
+let kbFocus = false;
+window.addEventListener('keydown', e => { if (e.key === 'Tab') kbFocus = true; }, true);
+window.addEventListener('pointerdown', () => { kbFocus = false; }, true);
 window.addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT')) return;
@@ -5000,8 +5050,10 @@ window.addEventListener('keydown', e => {
   if (k === 'shift') { pt.shift = true; uiDirty = true; return; }
   const toolKey = { b: 'paint', e: 'erase', l: 'line', r: 'box', g: 'gen', t: 'stamp', f: 'push', x: 'bomb', p: 'pan' };
   const step8 = Math.max(4, Math.round(VW / 10));
-  // Space on a button reached with the keyboard presses that button, as anywhere else
-  if (k === ' ' && e.target && e.target.matches && e.target.matches('button:focus-visible, a:focus-visible')) return;
+  // Space on a button reached with the keyboard presses that button, as anywhere else; on one
+  // that was clicked it pauses. (:focus-visible cannot tell them apart: it turns true for a
+  // clicked button the moment any key goes down, so Space after choosing a tool did not pause.)
+  if (k === ' ' && kbFocus && e.target && e.target.matches && e.target.matches('button, a')) return;
   if (k === ' ') { e.preventDefault(); running = !running; syncTop(); }
   else if (k === '.') { running = false; step(); dirty = true; syncTop(); }
   else if (k === 'n') { if (!e.repeat) rollWorld(); } // (not once for every repeat of a held key)
