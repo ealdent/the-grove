@@ -344,16 +344,16 @@ cover 2000x both ways). Three tiers share one engine and one material table:
       leading edge 15.6 vs 26 changes/column-frame mid-view before, 21.5 vs 24 after.
       Also fixed: a Sky Isles island floating above another one in the same columns wasn't
       drawn at all, leaving its trees hanging in the air.
-- [ ] Levels -5..+5: string chunk keys, an 11-level map set, a tall world (space above, crust
+- [x] Levels -5..+5: string chunk keys, an 11-level map set, a tall world (space above, crust
       and mantle below), safe coordinates at 3125x, per-level labels, saves.
-- [ ] Macro elevation E(X) (continents, ocean basins, ranges, hills) that shifts each column's
+- [x] Macro elevation E(X) (continents, ocean basins, ranges, hills) that shifts each column's
       local profile; biomes chosen by elevation and climate (new OPEN SEA biome); temperatures
       and the cloud base follow it. Old saved worlds keep a flat macro field so their chunks fit.
-- [ ] Macro tier generator with level-of-detail (no sub-cell caves or blades), FOREST and TOWN.
-- [ ] Micro tier generator from the ground material at each point, GRAIN, CLAY, DETRITUS,
+- [x] Macro tier generator with level-of-detail (no sub-cell caves or blades), FOREST and TOWN.
+- [x] Micro tier generator from the ground material at each point, GRAIN, CLAY, DETRITUS,
       CELL, MICROBE, ALGA, HYPHA.
-- [ ] Crossing tiers: fold maps (grain -> sand, canopy -> forest) and refine patterns (forest ->
+- [x] Crossing tiers: fold maps (grain -> sand, canopy -> forest) and refine patterns (forest ->
       trees, sand -> grains); only blocks that changed fold up.
-- [ ] Per-scale element palettes and stamps, HUD and help text.
+- [x] Per-scale element palettes and stamps, HUD and help text.
 - [ ] Verify: pan frame times, zoom through all 11 levels, persistence across the whole range,
       soak each tier, water ledger, existing suites.
