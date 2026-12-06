@@ -326,7 +326,7 @@ const DEF = [
   ['ASH', C_POWDER, 12, 0, 0, 0, 0, ['#a9a6a0', '#bcb9b2', '#96938c', '#cdc9c1'], 'Floats on water and turns back into soil.'],
   ['GLASS', C_STATIC, 255, 0, 0, 0, 0, ['#c8f0ff', '#b8e6fa', '#d8f6ff', '#a8dcf2'], 'Clear and acid-proof. Bombs shatter it, and so does cold water on hot glass.'],
   ['BLAST', C_POWDER, 48, 1, 0, 0, 0, ['#3d3d44', '#33333a', '#47474f', '#2b2b31'], 'Blasting powder. A spark or enough heat sets it off.'],
-  ['FISH', C_LIFE, 30, 0, 0, 0, 0, ['#ff8a2a', '#ffb03a', '#f2652a', '#dfe5ee'], 'Swims, grazes the plankton in sunlit water and eats what it finds (algae, bacteria, detritus, seeds, drowned bees). Well fed, it lays eggs; it dies of hunger, old age or hot water into detritus. Up close it is a big fish.'],
+  ['FISH', C_LIFE, 30, 0, 0, 0, 0, ['#ff8a2a', '#ffb03a', '#f2652a', '#dfe5ee'], 'Swims, grazes the plankton in sunlit water and eats what it finds (algae, bacteria, detritus, seeds, drowned bees). Well fed, it lays eggs; it dies of hunger, old age or hot water into detritus. A cell long at 1x; zoom in and it is the same fish, five times the size at each step.'],
   ['BEE', C_LIFE, 1, 0, 0, 0, 0, ['#ffd23f', '#ffc020', '#ffe070', '#f5b51a'], 'Wanders between flowers and pollinates them, then carries the nectar home: a hive that gets nectar raises more bees. Dies in heat or frost.'],
   ['GEN', C_STATIC, 255, 0, 0, 0, 0, ['#f5cf5b', '#c88f2a', '#f5cf5b', '#c88f2a'], 'Generator. Pours its element forever.'],
   ['DRAIN', C_STATIC, 255, 0, 0, 0, 0, ['#0b0712', '#140b20', '#0e0918', '#1b1029'], 'Swallows any loose mote that touches it.'],
@@ -964,19 +964,19 @@ function mossUpd(x, y, i) {
   }
   if (life[i] > 0 && rnd() < 0.004) life[i]--;
 }
-// A fish (one cell from 25x out; see "fish up close" for 125x in) lives on what it finds: the
-// plankton in the water (more where the sun reaches it) and whatever it bumps into that it can
-// eat. life[] is its food store; aux bit 0 its heading, bits 1-7 its age in 1024-tick steps.
-// Grown, well fed and not crowded it lays a few eggs; it leaves droppings, and dies of hunger
-// or old age into detritus.
+// A fish is a cell at 1x, its home scale (and a fleck at 1/5x; closer in it is a body: see
+// "fish, at their true size"). It lives on what it finds: the plankton in the water (more where
+// the sun reaches it) and whatever it bumps into that it can eat. life[] is its food store; aux
+// bit 0 its heading, bits 1-7 its age in 1024-tick steps. Grown, well fed and not crowded it
+// lays a few eggs; it leaves droppings, and dies of hunger or old age into detritus.
 const FISH_ADULT = 6, FISH_OLD = 64;
 const FISHFOOD = new Uint8Array(NT);
 FISHFOOD[ALGA] = 10; FISHFOOD[MICROBE] = 4; FISHFOOD[DETRITUS] = 12; FISHFOOD[SEED] = 24; FISHFOOD[BEE] = 50; FISHFOOD[LITTER] = 8; FISHFOOD[EGG] = 30;
 function fishUpd(x, y, i) {
-  if (microTier) { // up close a fish is a big fish: it leaves its cell, and joins the 25x level's if there is no room to swim here
-    const wet = wetAround(x, y, i);
+  if (mfOn) { // closer than 1x a fish is a body: it leaves its cell (as itself: fed and aged as it was), or joins the 1x level if there is no room for it here
+    const wet = wetAround(x, y, i), l = life[i], a = aux[i], hue = shade[i] & 3;
     spawn(i, wet ? WATER : 0);
-    if (wet && !mfAdd(x, y, 0.6, 0, 1)) mfHatchOut(x, y);
+    if (wet && !mfAdd(x, y, l / 255, (a >> 1) * 1024, 1, (a & 1) ? 1 : -1, hue)) fishPut(Math.floor((wox + x + 0.5) / mfU), Math.floor((woy + y + 0.5) / mfU), l || 1, a, hue);
     return;
   }
   if (!wetAround(x, y, i)) {
@@ -997,7 +997,8 @@ function fishUpd(x, y, i) {
   }
   // grazing: the water's plankton, richer in daylight, and shared: it feeds about one fish for
   // every 500 cells of water, so a crowded pond goes hungry and stops spawning
-  const cap = lastCounts[WATER] / 500 + 2, share = lastCounts[FISH] > cap ? cap / lastCounts[FISH] : 1;
+  // (at 1/5x a cell of water is 25 of them, and a fleck is still one fish)
+  const cap = lastCounts[WATER] * seaK / 500 + 2, share = lastCounts[FISH] > cap ? cap / lastCounts[FISH] : 1;
   if (life[i] < 255 && rnd() < share * (dark(x, y) ? 0.01 : 0.012 + 0.014 * light)) life[i]++;
   if (rnd() < 0.2) {
     const n = rn(x, y);
@@ -1023,7 +1024,7 @@ function fishUpd(x, y, i) {
     if (rnd() < 0.01) aux[i] ^= 1;
   }
   // spawning: grown, well fed and with room around it
-  if (life[i] > 190 && (aux[i] >> 1) >= FISH_ADULT && rnd() < 0.0015 && lastCounts[FISH] + lastCounts[EGG] < 100 * areaK) {
+  if (life[i] > 190 && (aux[i] >> 1) >= FISH_ADULT && rnd() < 0.0015 && lastCounts[FISH] + lastCounts[EGG] < 100 * areaK * seaK) {
     let near = 0;
     for (let dy = -3; dy <= 3; dy++) for (let dx = -6; dx <= 6; dx++) { const xx = x + dx, yy = y + dy; if ((dx || dy) && inb(xx, yy) && type[yy * W + xx] === FISH) near++; }
     if (near <= 1) {
@@ -1038,7 +1039,7 @@ function fishUpd(x, y, i) {
 function eggUpd(x, y, i) {
   if (!wetAround(x, y, i)) { if (rnd() < 0.01) spawn(i, DETRITUS); else powder(x, y, i, 31, 0.3); return; }
   if ((tick & 31) === (i & 31) && --life[i] === 0) {
-    if (microTier) { spawn(i, WATER); if (!mfAdd(x, y, 0.5, 0, 2)) mfHatchOut(x, y); }
+    if (mfOn) { spawn(i, WATER); if (!mfAdd(x, y, 0.5, 0, 2)) mfHatchOut(x, y); }
     else { spawn(i, FISH); life[i] = 150; aux[i] &= 1; } // fry, age 0
     return;
   }
@@ -1057,120 +1058,132 @@ function detritusUpd(x, y, i) {
   if (!microTier && rnd() < 0.0004 && y + 1 < H && type[i + W] !== WATER && type[i + W] !== 0 && !(y > 0 && type[i - W] === WATER)) { type[i] = SOIL; aux[i] = 0; wake(i); return; }
   powder(x, y, i, 34, 0.3);
 }
-/* ---------- fish up close ----------
-   From 125x in a fish is far bigger than a cell, so it lives outside the grid: a body that swims
-   over the water and is drawn on top of it. Its mouth takes the algae, bacteria, detritus and
-   roe it passes; it leaves droppings (detritus, and nutrients for the algae), lays roe when well
-   fed, and dies into a fish-shaped heap of detritus that sinks and feeds the bacteria. The 25x
-   level's fish are the same fish: a microscopic view takes those within it out of their cells
-   and puts them back where they swam to when they leave or you zoom out, so the fish you zoom in
-   on is the one you see. Others swim in from the open water round about and on out again. */
-let microTier = false;
+/* ---------- fish, at their true size ----------
+   A fish is one creature of one size: grown, about two cells long at 1x (its body in one cell,
+   its tail over the next). 1x is its home scale, the only one where it is a cell of the grid
+   (fishUpd). At 1/5x it is far smaller than a cell and shows as a faint fleck, one for each
+   fish, where that fish is. From 5x in it is far bigger than a cell, so it lives outside the
+   grid: a body 10 cells long at 5x, 50 at 25x, 250 at 125x, 1250 at 625x and 6250 at 3125x (far
+   larger than the view: there you find an eye, or a wall of scales), which swims over the water
+   and is drawn on top of it. They are the same fish. A closer view takes the 1x fish under its
+   window out of their cells and puts them back where they swam to when it moves on or zooms
+   out, so the fish you zoom in on is the one you find, five times the size at each step, and
+   none is made up to fill an empty view. Up close its mouth takes the roe and droppings (from
+   125x in, the algae and bacteria) it passes; it leaves droppings, lays roe when well fed, and
+   dies into a fish-shaped heap of detritus. */
+let microTier = false, mfOn = false, mfU = 1; // mfOn: closer than a fish's home scale; mfU: this level's cells to one 1x cell
+let seaK = 1; // how many 1x cells one of this level's cells covers, from 1/5x out (fish are counted by the sea's area)
 const NUTR = 2; // water up close carries nutrients in this aux bit (see algaUpd)
-const MF = [], FISH_L = -2;
-// by level from 3125x (index 0) to 125x (2): adult length in cells, cruising speed in cells a
-// tick, most at once, how many to keep swimming through open water, what a mouthful is worth,
-// how much eaten makes a dropping and how many cells that is
-const MF_LEN = [150, 48, 12], MF_SPD = [2.4, 1, 0.35], MF_MAX = [2, 4, 10], MF_WANT = [1, 2, 5];
-const MF_K = [0.00012, 0.0009, 0.01], MF_GUT = [400, 50, 5], MF_POO = [12, 4, 1];
+const MF = [], FISH_L = 0, FISH_LEN = 2;
+const MF_MAX = [0, 600, 150, 24, 8, 6]; // most bodies at once, by steps in from 1x (a shoal painted at 1x is all there at 5x)
 const SWIM_OK = new Uint8Array(NT); [WATER, ALGA, MICROBE, DETRITUS, EGG].forEach(t => SWIM_OK[t] = 1);
 [WATER, FISH, EGG, MICROBE, ALGA, DETRITUS].forEach(t => WETBORN[t] = 1);
-const MF_FOOD = new Float32Array(NT); MF_FOOD[ALGA] = 1; MF_FOOD[MICROBE] = 0.4; MF_FOOD[DETRITUS] = 0.6; MF_FOOD[EGG] = 2;
-let mfVisitT = 0;
-const mfLi = () => level + 5;
-const mfCap = li => Math.round(MF_MAX[li] * Math.min(3, areaK));
-const mfK = () => scaleOf(level) / scaleOf(FISH_L); // this level's cells per 25x cell, inverted
-const mfGrow = age => Math.min(1, 0.35 + 0.65 * age / (FISH_ADULT * 1024));
-// does the body fit here: water (or what floats in it) all round its outline and at its tail
+const mfCap = () => MF_MAX[FISH_L - level] | 0;
+const mfGrow = age => Math.min(1, 0.2 + 0.8 * Math.pow(age / (FISH_ADULT * 1024), 0.7));
+const mfAge = g => g >= 1 ? FISH_ADULT * 1024 : Math.pow(Math.max(0, g - 0.2) / 0.8, 1 / 0.7) * FISH_ADULT * 1024;
+// water, what floats in it, and kelp (a fish swims through the fronds)
+const swimAt = j => { const t = type[j]; return SWIM_OK[t] === 1 || (t === PLANT ? (aux[j] & 7) === SP_KELP : t === LEAF && aux[j] === 0); };
+// the 1x cell under a point of this window (which may lie past its edge)
+let HMC = null, HMT = -1e9;
+function homeAt(px, py) {
+  const gx = Math.floor((wox + px) / mfU), gy = Math.floor((woy + py) / mfU);
+  if (gy < rowMin(FISH_L) || gy >= rowMax(FISH_L)) return ROCK;
+  const cx = Math.floor(gx / S), cy = Math.floor(gy / S);
+  if (!HMC || HMC.cx !== cx || HMC.cy !== cy || tick - HMT > 40 || tick < HMT) { HMC = getChunk(FISH_L, cx, cy); HMT = tick; }
+  return HMC.type[(gy - cy * S) * S + gx - cx * S];
+}
+// can a fish be over this cell: by the cell itself where the window holds it, by the 1x level
+// past the window's edge and over ground still to load
+function mfWet(px, py) {
+  if (px >= 0 && py >= 0 && px < W && py < H) { const j = py * W + px; if (type[j] !== PEND) return swimAt(j); }
+  const t = homeAt(px, py);
+  return SWIM_OK[t] === 1 || t === FISH || t === PLANT || t === LEAF;
+}
+// does the body fit here: water all round its outline and at its tail
 function mfFits(f, x, y, dir) {
   const L = f.len * f.g, a = 0.36 * L, b = 0.15 * L, n = Math.max(8, Math.min(40, Math.round(L / 2.4)));
   for (let k = 0; k < n; k++) {
-    const t = k / n * 6.2832, px = Math.floor(x + Math.cos(t) * (a + 0.5)), py = Math.floor(y + Math.sin(t) * (b + 0.5));
-    if (px < 0 || py < 0 || px >= W || py >= H) continue; // past the window: carrying on out of it
-    if (!SWIM_OK[type[py * W + px]]) return false;
+    const t = k / n * 6.2832;
+    if (!mfWet(Math.floor(x + Math.cos(t) * (a + 0.5)), Math.floor(y + Math.sin(t) * (b + 0.5)))) return false;
   }
-  const tx = Math.floor(x - dir * (a + 0.2 * L)), ty = Math.floor(y);
-  return tx < 0 || tx >= W || ty < 0 || ty >= H || SWIM_OK[type[ty * W + tx]] === 1;
+  return mfWet(Math.floor(x - dir * (a + 0.2 * L)), Math.floor(y));
 }
-// src: 0 swam in from round about (and off again when it leaves), 1 hatched or put here (it joins
-// the 25x level when it leaves), 3 one of the 25x level's own fish
+// src: 1 put here by hand, 2 hatched here, 3 one of the 1x level's fish (all go back into it)
 function mfNew(x, y, food, age, src, dir, hue) {
-  const li = mfLi();
-  return { x, y, vx: 0, vy: 0, dir: dir || (rnd() < 0.5 ? -1 : 1), len: MF_LEN[li], g: mfGrow(age), food, age, src, gut: 0, ph: rnd() * 6,
+  return { x, y, vx: 0, vy: 0, dir: dir || (rnd() < 0.5 ? -1 : 1), len: FISH_LEN * mfU, g: mfGrow(age), food, age, src, gut: 0, ph: rnd() * 6,
     tx: -1, ty: 0, ttl: 0, stuck: 0, gulp: 0, hue: hue === undefined ? ri(4) : hue & 3 };
 }
-function mfAdd(x, y, food, age, src, dir, hue) {
-  const li = mfLi();
-  if (li < 0 || li > 2 || MF.length >= mfCap(li)) return false;
+// force: it is there whether its body fits or not (a 1x fish in a crack narrower than itself)
+function mfAdd(x, y, food, age, src, dir, hue, force) {
+  if (!mfOn || MF.length >= mfCap()) return false;
   const f = mfNew(x + 0.5, y + 0.5, food, age, src, dir, hue), L = f.len * f.g;
   // room for the body here or close by
   for (let r = 0; r <= L; r += Math.max(1, L / 8)) for (let k = 0; k < (r ? 8 : 1); k++) {
     const px = x + 0.5 + Math.cos(k * 0.785) * r, py = y + 0.5 + Math.sin(k * 0.785) * r * 0.5;
     if (mfFits(f, px, py, f.dir)) { f.x = px; f.y = py; MF.push(f); return true; }
   }
-  return false;
+  if (force) MF.push(f);
+  return !!force;
 }
-// one 25x cell, changed from up close; the block under it at 125x already agrees (a fish is
-// open water there), so that block is not redrawn
+// one cell of the 1x level, changed from up close (the levels under it see a fish's cell as the
+// water it swims in, so nothing there is redrawn)
 function fishCell(gx, gy, t, l, a, hue) {
+  if (gy < rowMin(FISH_L) || gy >= rowMax(FISH_L)) return false;
   const cx = Math.floor(gx / S), cy = Math.floor(gy / S), c = getChunk(FISH_L, cx, cy), j = (gy - cy * S) * S + gx - cx * S;
   if (t === FISH && c.type[j] !== WATER) return false;
   c.type[j] = t; c.life[j] = l; c.aux[j] = a; c.shade[j] = hue === undefined ? h3(gx, gy, 6) & 255 : (h3(gx, gy, 6) & 252) | (hue & 3); // a fish keeps its colour
   c.stored = true; c.dirty = true; c.enc = null;
-  const fx = gx * 5, fy = gy * 5, fc = mapOf(FISH_L - 1).get(ckey(Math.floor(fx / S), Math.floor(fy / S)));
-  if (fc && fc.sigOK) { fc.sig[((fy - fc.cy * S) / 5) * CB + (fx - fc.cx * S) / 5] = t | (c.edit[j] << 8); fc.enc = null; }
   return true;
 }
-// a fish into the 25x level at or near a cell there
+// a fish into the 1x level at or near a cell there (PUTX, PUTY: the cell it went into)
+let PUTX = 0, PUTY = 0;
 function fishPut(gx, gy, l, a, hue) {
   for (let r = 0; r <= 3; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++)
-    if (Math.max(Math.abs(dx), Math.abs(dy)) === r && fishCell(gx + dx, gy + dy, FISH, l, a, hue)) return true;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) === r && fishCell(gx + dx, gy + dy, FISH, l, a, hue)) { PUTX = gx + dx; PUTY = gy + dy; return true; }
   return false;
 }
-const mfCell = f => [Math.floor((wox + f.x) * mfK()), Math.floor((woy + f.y) * mfK()), clamp(Math.round(f.food * 255), 1, 255), (f.dir > 0 ? 1 : 0) | (Math.min(126, Math.round(f.age / 1024)) << 1), f.hue & 3];
+// Where in its 1x cell a body was when it was put back, so that zooming in or out again finds
+// it exactly where it was on screen rather than moved to the middle of the cell (which is most
+// of a view away at 625x). Only for as long as the 1x level itself has not run.
+const mfSpot = new Map();
+// the 1x cell a body is in (the cell its trunk is over: its tail lies over the one behind)
+const mfCell = f => [Math.floor((wox + f.x + 0.1 * f.len * f.g * f.dir) / mfU), Math.floor((woy + f.y) / mfU), clamp(Math.round(f.food * 255), 1, 255), (f.dir > 0 ? 1 : 0) | (Math.min(126, Math.round(f.age / 1024)) << 1), f.hue & 3];
 function mfLeave(q) {
   const f = MF[q];
   MF.splice(q, 1);
-  if (f.src) { const [gx, gy, l, a, hue] = mfCell(f); fishPut(gx, gy, l, a, hue); }
-}
-function mfLeaveAll() { for (let q = MF.length - 1; q >= 0; q--) mfLeave(q); }
-// roe hatched with no room for the fry to swim here: it goes straight into the 25x level
-function mfHatchOut(x, y) { const [gx, gy] = mfCell({ x: x + 0.5, y: y + 0.5, food: 0, dir: 1, age: 0 }); fishPut(gx, gy, 128, rnd() < 0.5 ? 1 : 0); }
-// Take the 25x level's fish within the window out of their cells (well inside it, so one just
-// put back past the edge isn't taken straight back), and send back the ones that have left.
-function mfSync() {
-  if (!microTier) return;
-  for (let q = MF.length - 1; q >= 0; q--) { const f = MF[q]; if (f.x < 0 || f.y < 0 || f.x >= W || f.y >= H) mfLeave(q); }
-  const li = mfLi(), k = mfK(), m = Math.max(MF_LEN[li] * 0.5, 0.5 / k + 2);
-  const gx0 = Math.ceil((wox + m) * k - 0.5), gx1 = Math.floor((wox + W - m) * k - 0.5), gy0 = Math.ceil((woy + m) * k - 0.5), gy1 = Math.floor((woy + H - m) * k - 0.5);
-  for (let cy = Math.floor(gy0 / S); cy <= Math.floor(gy1 / S); cy++) for (let cx = Math.floor(gx0 / S); cx <= Math.floor(gx1 / S); cx++) {
-    const c = getChunk(FISH_L, cx, cy);
-    for (let j = 0; j < S * S; j++) {
-      if (c.type[j] !== FISH) continue;
-      const gx = cx * S + j % S, gy = cy * S + ((j / S) | 0);
-      if (gx < gx0 || gx > gx1 || gy < gy0 || gy > gy1) continue;
-      if (MF.length >= mfCap(li)) return;
-      if (mfAdd((gx + 0.5) / k - wox - 0.5, (gy + 0.5) / k - woy - 0.5, c.life[j] / 255, (c.aux[j] >> 1) * 1024, 3, (c.aux[j] & 1) ? 1 : -1, c.shade[j] & 3)) fishCell(gx, gy, WATER, 0, OSH & 1);
-    }
+  const [gx, gy, l, a, hue] = mfCell(f);
+  if (fishPut(gx, gy, l, a, hue) && PUTX === gx && PUTY === gy) {
+    if (mfSpot.size > 4000) mfSpot.clear();
+    mfSpot.set(gx + ',' + gy, [(wox + f.x) / mfU - gx, (woy + f.y) / mfU - gy, f.g]);
   }
 }
-// now and then a fish swims in from the open water beyond the window (a pond or the sea under
-// the sky; never into a cave or the pores of soil)
-function mfVisit() {
-  if (++mfVisitT < 60) return;
-  mfVisitT = 0;
-  const li = mfLi();
-  const L = MF_LEN[li];
-  let near = 0;
-  for (const f of MF) if (f.x > offX - L && f.x < offX + VW + L && f.y > offY - L && f.y < offY + VH + L) near++;
-  if (near >= MF_WANT[li] || MF.length >= mfCap(li) || rnd() > 0.5) return;
-  // just out of sight beside the view, heading into it
-  const side = rnd() < 0.5 ? -1 : 1, x = side < 0 ? offX - 0.55 * L : offX + VW + 0.55 * L, xi = clamp(Math.floor(x - side * 0.3 * L), 0, W - 1);
-  for (let tries = 0; tries < 12; tries++) {
-    const y = clamp(offY + L * 0.3 + rnd() * (VH - L * 0.6), L * 0.3, H - L * 0.6), yi = Math.floor(y), j = yi * W + xi;
-    if (yi < 0 || yi >= H || type[j] !== WATER || bg[j]) continue;
-    const f = mfNew(x, y, 0.6 + rnd() * 0.3, (FISH_ADULT + ri(40)) * 1024, 0, -side);
-    if (mfFits(f, x, y, f.dir)) { MF.push(f); return; }
+function mfLeaveAll() { for (let q = MF.length - 1; q >= 0; q--) mfLeave(q); }
+// roe hatched with no room for the fry to swim here: it goes straight into the 1x level
+function mfHatchOut(x, y) { fishPut(Math.floor((wox + x + 0.5) / mfU), Math.floor((woy + y + 0.5) / mfU), 128, rnd() < 0.5 ? 1 : 0); }
+// how far past the window's edge a fish can be and still reach into it, and how far past that
+// it swims before it is put back (further than a 1x cell, so it is not taken straight out again)
+const mfReach = () => 0.7 * FISH_LEN * mfU, mfGone = () => (0.7 * FISH_LEN + 1.5) * mfU;
+// Take the 1x fish under the window (or near enough to reach into it) out of their cells.
+function mfSync() {
+  if (!mfOn) return;
+  const U = mfU, R = mfReach(), cap = mfCap();
+  const gx0 = Math.floor((wox - R) / U), gx1 = Math.floor((wox + W + R) / U);
+  const gy0 = Math.max(rowMin(FISH_L), Math.floor((woy - R) / U)), gy1 = Math.min(rowMax(FISH_L) - 1, Math.floor((woy + H + R) / U));
+  for (let cy = Math.floor(gy0 / S); cy <= Math.floor(gy1 / S); cy++) for (let cx = Math.floor(gx0 / S); cx <= Math.floor(gx1 / S); cx++) {
+    const c = getChunk(FISH_L, cx, cy), T = c.type;
+    for (let j = 0; j < S * S; j++) {
+      if (T[j] !== FISH) continue;
+      const gx = cx * S + j % S, gy = cy * S + ((j / S) | 0);
+      if (gx < gx0 || gx > gx1 || gy < gy0 || gy > gy1) continue;
+      if (MF.length >= cap) return;
+      const age = (c.aux[j] >> 1) * 1024, dir = (c.aux[j] & 1) ? 1 : -1, key = gx + ',' + gy, sp = mfSpot.get(key);
+      // in the middle of its cell (its tail over the cell behind), or just where it was last seen
+      const px = sp ? (gx + sp[0]) * U - wox : (gx + 0.5) * U - wox - 0.1 * FISH_LEN * U * mfGrow(age) * dir, py = (gy + (sp ? sp[1] : 0.5)) * U - woy;
+      if (mfAdd(px - 0.5, py - 0.5, c.life[j] / 255, age, 3, dir, c.shade[j] & 3, true)) {
+        if (sp) { const f = MF[MF.length - 1]; if (sp[2] > f.g) { f.g = sp[2]; f.age = Math.max(f.age, mfAge(sp[2])); } mfSpot.delete(key); } // (a cell keeps its age in whole years: it does not shrink for that)
+        fishCell(gx, gy, WATER, 0, h3(gx, gy, 6) & 1);
+      }
+    }
   }
 }
 // what the fish can see that is worth eating, mostly ahead of it
@@ -1181,12 +1194,13 @@ function mfLook(f, L) {
   for (let k = 0; k < 28; k++) {
     const px = Math.floor(f.x + f.dir * (rnd() * 1.3 - 0.3) * R), py = Math.floor(f.y + (rnd() - 0.5) * R);
     if (px < 0 || py < 0 || px >= W || py >= H) continue;
-    if (MF_FOOD[type[py * W + px]]) { const d = Math.abs(px - f.x) + 2 * Math.abs(py - f.y); if (d < bd) { bd = d; best = py * W + px; } }
+    if (FISHFOOD[type[py * W + px]]) { const d = Math.abs(px - f.x) + 2 * Math.abs(py - f.y); if (d < bd) { bd = d; best = py * W + px; } }
   }
   if (best >= 0) { f.tx = best % W + 0.5; f.ty = ((best / W) | 0) + 0.5; } else f.tx = -1;
 }
 // water cells nearest a point, nearest first, for droppings and roe
 function mfDrop(cx, cy, n, t) {
+  if (cx < -8 || cy < -8 || cx >= W + 8 || cy >= H + 8) return;
   for (let r = 0, got = 0; r <= 4 + n && got < n; r++) for (let dy = -r; dy <= r && got < n; dy++) for (let dx = -r; dx <= r && got < n; dx++) {
     if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
     const x = Math.floor(cx) + dx, y = Math.floor(cy) + dy;
@@ -1200,36 +1214,40 @@ function mfDie(q, corpse) {
   const f = MF[q];
   MF.splice(q, 1);
   if (!corpse) return;
-  // the body, as a heap of detritus where it lay
-  const L = f.len * f.g, a = 0.36 * L, b = 0.15 * L;
-  for (let y = Math.floor(f.y - b); y <= f.y + b; y++) for (let x = Math.floor(f.x - a - 0.15 * L); x <= f.x + a + 0.15 * L; x++) {
-    if (!inb(x, y)) continue;
+  // the body, as a heap of detritus where it lay (the part of it inside the window)
+  const L = f.len * f.g, a = 0.36 * L, b = 0.15 * L, fill = L > 400 ? 1 : 3;
+  const y0 = Math.max(0, Math.floor(f.y - b)), y1 = Math.min(H - 1, Math.floor(f.y + b)), x0 = Math.max(0, Math.floor(f.x - a - 0.15 * L)), x1 = Math.min(W - 1, Math.floor(f.x + a + 0.15 * L));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     const u = (x + 0.5 - f.x) * f.dir, v = y + 0.5 - f.y, q2 = u / a;
     if (q2 * q2 + (v / b) * (v / b) > 1.05 && !(u < -a * 0.85 && Math.abs(v) < 0.3 * b)) continue;
     const j = y * W + x;
-    if (SWIM_OK[type[j]] && (h3(x, y, tick) & 3) !== 0) spawn(j, DETRITUS);
+    if (SWIM_OK[type[j]] && (h3(x, y, tick) & 3) < fill) spawn(j, DETRITUS);
   }
 }
 function mfStep() {
-  const li = mfLi();
-  if (li < 0 || li > 2) return;
-  const spd0 = MF_SPD[li];
+  if (!mfOn) return;
+  const U = mfU, spd0 = 0.3 * Math.pow(U / 5, 0.32), gone = mfGone();
+  // the plankton too small to see, shared as at 1x: the window's water feeds about one fish for
+  // every 500 cells of it there. A mouthful is worth what that much of a 1x cell would be.
+  const cap = lastCounts[WATER] / (U * U) / 500 + 2, share = MF.length > cap ? cap / MF.length : 1;
+  // (from 125x in the algae that are drawn are some of that plankton, so they count for more)
+  const bite = (microTier ? 40 : 4) / (255 * U * U), full = clamp(Math.round(U / 4), 3, 60), poo = clamp(Math.round(U / 12), 1, 12), lay = 0.002 / Math.pow(U, 0.6);
+  const room = Math.min(mfCap() - 2, Math.max(3, 100 * areaK / (U * U))); // fish and roe together, as many as that much sea holds at 1x
   for (let q = MF.length - 1; q >= 0; q--) {
     const f = MF[q];
+    const cx = Math.floor(f.x), cy = Math.floor(f.y), inside = cx >= 0 && cy >= 0 && cx < W && cy < H && type[cy * W + cx] !== PEND;
     f.age++; f.g = mfGrow(f.age);
     const L = f.len * f.g, spd = spd0 * (0.55 + 0.45 * f.g);
     f.ph += 0.12 + Math.abs(f.vx) / Math.max(1, L) * 8;
     if (f.gulp > 0) f.gulp--;
-    // the plankton too small to see keeps it ticking over; hunger, old age, heat or a stranding kill it
-    const cx = Math.floor(f.x), cy = Math.floor(f.y), inside = cx >= 0 && cy >= 0 && cx < W && cy < H;
-    f.food += (inside && !dark(cx, cy) ? 0.00002 : 0) - 0.000045;
-    // (old age as at ground scale: past FISH_OLD years, about one in eight each year)
+    // grazing and hunger as at 1x; old age the same (past FISH_OLD years, about one in eight each year)
+    f.food = Math.min(1, f.food + share * (inside && dark(cx, cy) ? 0.01 : 0.012 + 0.014 * light) / 255 - 1 / 16320);
     const yrs = f.age >> 10;
     if (f.food <= 0 || ((f.age & 1023) === 0 && (yrs >= 127 || (yrs > FISH_OLD && rnd() < 0.12)))) { mfDie(q, true); continue; }
     if (inside) {
       const ci = cy * W + cx;
       if (temp[ci] > HI[FISH]) { mfDie(q, true); continue; }
-      if (!SWIM_OK[type[ci]]) { if (++f.stuck > 90) { mfDie(q, true); continue; } } else f.stuck = 0;
+      if (!swimAt(ci)) { if (++f.stuck > 90) { mfDie(q, true); continue; } } else f.stuck = 0;
     }
     // after food it can see, else cruising with a lazy weave
     if (--f.ttl <= 0) mfLook(f, L);
@@ -1247,68 +1265,118 @@ function mfStep() {
     else if (mfFits(f, f.x, ny, f.dir)) { f.y = ny; f.vx *= 0.5; }
     else if (mfFits(f, f.x, f.y, -f.dir)) { f.dir = -f.dir; f.vx = 0; f.vy = (rnd() - 0.5) * spd; f.tx = -1; f.ttl = 40; }
     else { f.vx = 0; f.vy = (rnd() - 0.5) * spd; }
-    // its mouth
+    // its mouth: everything in it when it is small, a sample of what is in it when it is vast
     const mx = f.x + f.dir * (0.36 * L + 0.4), my = f.y + 0.04 * L, r = Math.max(0.9, 0.07 * L), r2 = r * r;
-    let got = 0;
-    if (f.food < 0.95) for (let y = Math.floor(my - r); y <= my + r; y++) for (let x = Math.floor(mx - r); x <= mx + r; x++) {
-      if (x < 0 || y < 0 || x >= W || y >= H) continue;
-      const dx = x + 0.5 - mx, dy = y + 0.5 - my;
-      if (dx * dx + dy * dy > r2) continue;
-      const j = y * W + x, t = type[j];
-      if (!MF_FOOD[t] || (t === EGG && rnd() < 0.9)) continue;
-      spawn(j, WATER); got += MF_FOOD[t];
+    let got = 0, n = 0;
+    if (f.food < 0.95 && mx > -r && my > -r && mx < W + r && my < H + r) {
+      if (r <= 6) {
+        for (let y = Math.floor(my - r); y <= my + r; y++) for (let x = Math.floor(mx - r); x <= mx + r; x++) {
+          const dx = x + 0.5 - mx, dy = y + 0.5 - my;
+          if (dx * dx + dy * dy <= r2) { const v = mfBite(x, y); if (v) { got += v; n++; } }
+        }
+      } else for (let k = 0; k < 96; k++) { const t = rnd() * 6.2832, d = Math.sqrt(rnd()) * r, v = mfBite(Math.floor(mx + Math.cos(t) * d), Math.floor(my + Math.sin(t) * d)); if (v) { got += v; n++; } }
     }
-    if (got) { f.food = Math.min(1, f.food + got * MF_K[li]); f.gut += got; f.gulp = 8; }
-    // droppings from its vent, with nutrients round them
+    if (got) { f.food = Math.min(1, f.food + got * bite); f.gut += n; f.gulp = 8; }
+    // droppings from its vent, about a third of what went in (up close, with nutrients round them)
     const vx = f.x - f.dir * 0.22 * L, vy = f.y + 0.14 * L;
-    if (f.gut >= MF_GUT[li]) { f.gut -= MF_GUT[li]; mfDrop(vx, vy, MF_POO[li], DETRITUS); mfDrop(vx, vy - 1, MF_POO[li] * 2, NUTR); }
+    if (f.gut >= full) { f.gut -= full; mfDrop(vx, vy, poo, DETRITUS); if (microTier) mfDrop(vx, vy - 1, poo * 2, NUTR); }
     // spawning: grown and well fed, a clutch of roe
-    if (f.g >= 1 && f.food > 0.8 && rnd() < 0.00008 && MF.length < mfCap(li) - 2 && lastCounts[EGG] < 40 * areaK) { mfDrop(vx, vy + 1, 3 + ri(3), EGG); f.food -= 0.3; }
-    // gone out of the window
-    if (f.x < -0.6 * L || f.x > W + 0.6 * L || f.y < -0.6 * L || f.y > H + 0.6 * L) mfLeave(q);
+    if (f.g >= 1 && f.food > 0.75 && rnd() < lay && MF.length + lastCounts[EGG] < room) { mfDrop(vx, vy + 1, 2 + ri(2), EGG); f.food -= 0.25; }
+    // swum well clear of the window: back into its 1x cell
+    if (f.x < -gone || f.x > W + gone || f.y < -gone || f.y > H + gone) mfLeave(q);
   }
-  mfVisit();
+}
+// one cell in the mouth: its worth if the fish takes it
+function mfBite(x, y) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return 0;
+  const j = y * W + x, t = type[j];
+  let v = FISHFOOD[t];
+  if (t === EGG && rnd() < 0.9) v = 0; // roe is mostly passed by
+  else if (t === LEAF && aux[j] === 0 && rnd() < 0.04) v = 6; // a nibble of kelp
+  if (!v) return 0;
+  spawn(j, WATER);
+  return v;
 }
 // bombs kill fish caught in them; the eraser takes them away whole
 function mfHit(cx, cy, r, corpse) {
-  for (let q = MF.length - 1; q >= 0; q--) { const f = MF[q], L = f.len * f.g; if (Math.hypot(f.x - cx, (f.y - cy) * 2) < r + 0.3 * L) mfDie(q, corpse); }
+  for (let q = MF.length - 1; q >= 0; q--) if (mfOver(MF[q], cx, cy, r)) mfDie(q, corpse);
+}
+// is a point (or any of a disc round it) over the body
+function mfOver(f, x, y, r) {
+  const L = f.len * f.g, u = (x - f.x) / (0.36 * L + r), v = (y - f.y) / (0.15 * L + r);
+  return u * u + v * v <= 1;
 }
 function mfAt(x, y) {
-  for (const f of MF) { const L = f.len * f.g, u = (x + 0.5 - f.x) / (0.36 * L), v = (y + 0.5 - f.y) / (0.15 * L); if (u * u + v * v <= 1) return f; }
+  for (const f of MF) if (mfOver(f, x + 0.5, y + 0.5, f.len * f.g < 7 ? 0.8 : 0)) return f;
   return null;
 }
-let EYEDARK = 0, GAPE = 0;
+let EYEDARK = 0, GAPE = 0, IRIS = 0;
 const mixP = (c, d, k) => mix(c, d & 255, (d >>> 8) & 255, (d >>> 16) & 255, k);
+// a young fish at 5x is only a few cells: drawn as a tiny figure rather than a shape
+function mfSprite(P, f, L, base, back, belly, fin) {
+  const n = Math.max(1, Math.round(L)), d = f.dir, cx = Math.floor(f.x), cy = Math.floor(f.y), wag = n >= 5 && Math.sin(f.ph) > 0.4 ? 1 : 0;
+  const put = (u, v, c) => { const gx = cx + u * d - offX, gy = cy + v - offY; if (gx >= 0 && gy >= 0 && gx < VW && gy < VH) P[gy * VW + gx] = c === 1 ? mixP(P[gy * VW + gx], fin, 0.78) : c; };
+  if (n <= 1) { put(0, 0, base); return; }
+  if (n === 2) { put(-1, 0, 1); put(0, 0, base); return; }
+  if (n === 3) { put(-1, 0, 1); put(0, 0, base); put(1, 0, base); return; }
+  if (n === 4) { put(-2, 0, 1); put(-1, 0, base); put(0, 0, base); put(1, 0, EYEDARK); put(-1, -1, back); put(0, -1, back); return; }
+  const h = n - 3; // body cells in the middle row
+  put(-3, -1 + wag, 1); put(-3, 0, 1); put(-3, 1 - wag, 1);
+  for (let u = -2; u < h; u++) put(u, 0, u === h - 2 ? EYEDARK : base);
+  for (let u = -1; u < h - 1; u++) { put(u, -1, back); put(u, 1, mixP(base, belly, 0.6)); }
+}
 function mfDraw(P) {
-  if (!EYEDARK) { EYEDARK = pk(18, 14, 24); GAPE = pk(80, 26, 18); }
+  if (!EYEDARK) { EYEDARK = pk(18, 14, 24); GAPE = pk(80, 26, 18); IRIS = pk(206, 150, 58); }
   const fin = FISHTAIL, belly = LIT[FISH * 4 + 3];
+  // the skin's own cells show from 625x in (they are a hundredth of a 1x cell across)
+  const TG = mfU >= 600 ? 0.01 * mfU : 0;
   for (const f of MF) {
     const L = f.len * f.g, a = 0.36 * L, b = 0.15 * L, tl = 0.24 * L, th = 0.17 * L, d = f.dir;
-    const sway = Math.sin(f.ph) * 0.07 * L, eu = 0.66 * a, ev = -0.3 * b, er = Math.max(0.75, 0.055 * L), sc = Math.max(2.2, L * 0.045);
+    if (f.x + a + tl + 2 < offX || f.x - a - tl - 2 > offX + VW || f.y + b + 0.14 * L + 2 < offY || f.y - b - 0.14 * L - 2 > offY + VH) continue;
     const base = f.hue === 2 ? LIT[FISH * 4 + 2] : f.hue === 3 ? mixP(LIT[FISH * 4 + 1], belly, 0.45) : LIT[FISH * 4 + (f.hue & 1)];
-    const back = mix(base, 70, 30, 20, 0.35), fry = f.g < 0.6;
-    const x0 = Math.max(Math.floor(f.x - a - tl - 2), offX), x1 = Math.min(Math.ceil(f.x + a + tl + 2), offX + VW - 1);
-    const y0 = Math.max(Math.floor(f.y - b - 0.14 * L - 2), offY), y1 = Math.min(Math.ceil(f.y + b + 0.14 * L + 2), offY + VH - 1);
+    const back = mix(base, 70, 30, 20, 0.35), fry = f.g < 0.45;
+    if (L < 7) { mfSprite(P, f, L, base, back, belly, fin); continue; }
+    // (a small body is drawn from the middle of a cell, so its outline holds its shape as it swims)
+    const small = L < 20, fx = L < 30 ? Math.floor(f.x) + 0.5 : f.x, fy = L < 30 ? Math.floor(f.y) + 0.5 : f.y;
+    const sway = Math.sin(f.ph) * 0.07 * L, eu = 0.66 * a, ev = -0.3 * b, er = Math.max(0.75, 0.055 * L), sc = Math.max(2.2, L * 0.045);
+    const edge = Math.min(0.13, 1.4 / sc), gill = Math.min(Math.max(0.55, 0.012 * L), 3), lip = Math.max(1.2, 0.08 * L);
+    const x0 = Math.max(Math.floor(fx - a - tl - 2), offX), x1 = Math.min(Math.ceil(fx + a + tl + 2), offX + VW - 1);
+    const y0 = Math.max(Math.floor(fy - b - 0.14 * L - 2), offY), y1 = Math.min(Math.ceil(fy + b + 0.14 * L + 2), offY + VH - 1);
     for (let gy = y0; gy <= y1; gy++) for (let gx = x0; gx <= x1; gx++) {
-      const u = (gx + 0.5 - f.x) * d;
-      let v = gy + 0.5 - f.y;
-      if (u < -0.2 * a) { const w = (-u - 0.2 * a) / (0.8 * a + tl); v -= sway * w * w; } // the tail beat
+      const u = (gx + 0.5 - fx) * d;
+      let v = gy + 0.5 - fy;
+      if (u < -0.2 * a) { const w = (-u - 0.2 * a) / (0.8 * a + tl); v -= (small ? Math.round(sway * w * w) : sway * w * w); } // the tail beat
       let c = 0;
       if (u >= -a && u <= a) {
         const qq = u / a, bh = b * Math.sqrt(Math.max(0, 1 - qq * qq)) * (qq < 0 ? 1 + 0.25 * qq : 1);
         if (Math.abs(v) <= bh) {
           const ex = u - eu, ey = v - ev, e2 = ex * ex + ey * ey;
-          if (e2 < er * er) c = e2 < er * er * 0.32 ? (L >= 25 && ex > 0.1 * er && ey < -0.1 * er && e2 < er * er * 0.08 ? belly : EYEDARK) : belly;
-          else if (f.gulp > 0 && u > a - Math.max(1.2, 0.08 * L) && Math.abs(v - 0.12 * b) < Math.max(0.6, (u - a + Math.max(1.2, 0.08 * L)) * 0.45)) c = GAPE; // the open mouth, a wedge
-          else {
+          if (small) c = Math.abs(ex) <= 0.5 && Math.abs(ey) <= 0.5 ? EYEDARK : 0;
+          else if (e2 < er * er) {
+            // pupil with a glint, a golden iris round it once there is room, a pale rim
+            const q = e2 / (er * er);
+            c = q < 0.3 ? (L >= 25 && ex > 0.1 * er && ey < -0.1 * er && q < 0.08 ? belly : EYEDARK) : L >= 120 && q < 0.72 ? (q > 0.66 || q < 0.33 ? mix(IRIS, 60, 30, 10, 0.4) : IRIS) : belly;
+            if (L >= 120 && q > 0.93) c = mix(belly, 60, 24, 12, 0.35);
+          }
+          else if (f.gulp > 0 && u > a - lip && Math.abs(v - 0.12 * b) < Math.max(0.6, (u - a + lip) * 0.45)) c = GAPE; // the open mouth, a wedge
+          if (!c) {
             const rv = v / (bh || 1);
             c = rv < -0.4 ? back : rv > 0.45 ? mixP(base, belly, 0.6) : base;
-            if (L >= 12 && Math.abs(u - (0.42 * a - 0.35 * a * rv * rv)) < Math.max(0.55, 0.012 * L) && Math.abs(rv) < 0.85) c = back; // gill
-            else if (L >= 25) { // scales, overlapping rows of arcs with their free edge towards the tail
-              const sv = v / sc + 64, sr = Math.floor(sv), su = u / sc + (sr & 1) * 0.5, fu = su - Math.floor(su), fv = sv - sr - 0.5;
-              if (Math.abs(Math.hypot(fu, fv * 1.1) - 0.62) < 0.13) c = mix(c, 60, 24, 12, 0.24);
+            if (L >= 12 && Math.abs(u - (0.34 * a + 0.14 * a * rv * rv)) < gill && Math.abs(rv) < 0.8) c = back; // the edge of its gill cover, behind the eye
+            else if (L >= 25) {
+              // scales, overlapping rows of arcs with their free edge towards the tail
+              const sv = v / sc + 64, sr = Math.floor(sv), su = u / sc + (sr & 1) * 0.5, fu = su - Math.floor(su), fv = sv - sr - 0.5, rd = Math.hypot(fu, fv * 1.1);
+              if (TG) { // skin cells in their walls, a dark pigment cell here and there, growth rings on each scale
+                vor(u, v, TG, 915);
+                if (VF2 - VF1 < 0.09 * TG) c = mix(c, 60, 24, 12, 0.2);
+                else if ((VID >>> 9) % 9 === 0) c = mix(c, 40, 16, 10, 0.4);
+                else c = mix(c, 255, 236, 200, 0.05 * ((VID >>> 20) & 3));
+                if (sc >= 40 && (rd * sc) % 9 < 1.3) c = mix(c, 60, 24, 12, 0.12);
+              }
+              if (Math.abs(rd - 0.62) < edge) c = mix(c, 60, 24, 12, 0.24);
+              if (L >= 60 && Math.abs(rv + 0.06) < Math.min(0.03, 1.2 / (bh || 1)) && u < 0.4 * a) c = mix(c, 60, 24, 12, 0.3); // the line along its side
             }
-            if (bh - Math.abs(v) < 1 || a - Math.abs(u) < 0.8) c = mix(c, 50, 20, 10, 0.3); // outline
+            if (!small && (bh - Math.abs(v) < 1 || a - Math.abs(u) < 0.8)) c = mix(c, 50, 20, 10, 0.3); // outline
           }
         } else if (v < 0 && u > -0.4 * a && u < 0.3 * a && -v - bh < 0.1 * L * (1 - Math.abs(u + 0.05 * a) / (0.35 * a))) c = 1; // dorsal fin
         else if (v > 0 && u > -0.72 * a && u < -0.34 * a && v - bh < 0.06 * L) c = 1; // anal fin
@@ -1319,8 +1387,8 @@ function mfDraw(P) {
       }
       if (!c) continue;
       const p = (gy - offY) * VW + gx - offX;
-      if (c === 1) c = mixP(P[p], L >= 25 && (Math.floor(v / Math.max(1.5, 0.025 * L)) & 1) ? mix(fin, 60, 20, 10, 0.2) : fin, 0.78); // fins show the water through
-      P[p] = fry ? mixP(P[p], c, 0.65) : c;
+      if (c === 1) c = mixP(P[p], L >= 25 && (Math.floor(v / Math.min(4, Math.max(1.5, 0.025 * L))) & 1) ? mix(fin, 60, 20, 10, 0.2) : fin, 0.78); // fins show the water through
+      P[p] = fry ? mixP(P[p], c, 0.7) : c;
     }
   }
 }
@@ -1610,7 +1678,7 @@ function genUpd(x, y, i) {
   let rate = life[i] ? life[i] / 256 : 0.2;
   if (e === FISH || e === BEE || e === MICROBE || e === ALGA) {
     if (lastCounts[e] > (e === BEE ? 40 : e === FISH ? 60 : 1500) * areaK) return;
-    if (e === FISH && microTier && MF.length >= mfCap(mfLi())) return; // up close its fish are the big ones
+    if (e === FISH && mfOn && MF.length >= mfCap()) return; // up close its fish are the big ones
     rate *= 0.06;
     if (e === BEE && vel[i] > 0 && rnd() < 0.02) { rate = 1; vel[i]--; } // nectar brought home raises another bee
   }
@@ -2160,7 +2228,7 @@ function step() {
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
-  if (microTier) mfStep();
+  if (mfOn) mfStep();
   // the totals, from each slot's last census
   counts.fill(0);
   for (let s = 0; s < nS; s++) if (winChunks[s]) { const c0 = s * NT; for (let t = 1; t < NT; t++) counts[t] += slotCnt[c0 + t]; }
@@ -2298,13 +2366,19 @@ function skyRows() {
     for (let q = 0; q < 4; q++) { const c = SKY[vy * 4 + q]; SKYV[vy * 4 + q] = k > 0 ? mix(c, 3, 4, 12, k) : c; }
   }
 }
+// water's colour by how much of it lies overhead, with its slow shimmer (what drifts or swims
+// in the water overhead counts as water: a speck of algae does not leave a pale streak under it)
+function waterShade(i, x) {
+  const deep = (i >= 3 * W && WETBORN[type[i - 3 * W]]) ? ((i >= 7 * W && WETBORN[type[i - 7 * W]]) ? 2 : 1) : 0;
+  return WL[deep * 4 + ((shade[i] + ((tick + x * 3) >> 5)) & 3)];
+}
 function special(t, i, x, y, p) {
   switch (t) {
     case WATER: {
       if (vel[i] > 1) return WL[(shade[i] & 1) * 2];
       if (i >= W) { const u = type[i - W]; if (u === 0 || CAT[u] === C_GAS) return WSURF; }
       if (temp[i] > 88 && rnd() < (temp[i] - 88) * 0.03) return WSURF; // bubbles in water near the boil
-      const deep = (i >= 3 * W && type[i - 3 * W] === WATER) ? ((i >= 7 * W && type[i - 7 * W] === WATER) ? 2 : 1) : 0, wc = WL[deep * 4 + ((shade[i] + ((tick + x * 3) >> 5)) & 3)];
+      const wc = waterShade(i, x);
       return microTier && (aux[i] & NUTR) ? mix(wc, 60, 150, 96, 0.14) : wc; // up close, water rich in nutrients is a little green
     }
     case FIRE: {
@@ -2363,7 +2437,10 @@ function special(t, i, x, y, p) {
     }
     case WOOD: return LIT[WOOD * 4 + ((y % 3) === 0 ? 3 : (shade[i] & 1) + ((x & 7) === 0 ? 2 : 0))];
     case ICE: return (((x * 7 + y * 13 + shade[i]) & 31) === 0) ? pk(250, 254, 255) : LIT[ICE * 4 + (shade[i] & 3)];
-    case FISH: if (fishN < 4096) { fishSeen[fishN] = i; fishPix[fishN++] = p; } return LIT[FISH * 4 + (shade[i] & 3)];
+    case FISH:
+      if (level > FISH_L) return mixP(waterShade(i, x), LIT[FISH * 4 + (shade[i] & 3)], 0.4); // from afar far smaller than its cell: a fleck in the water
+      if (fishN < 4096) { fishSeen[fishN] = i; fishPix[fishN++] = p; }
+      return LIT[FISH * 4 + (shade[i] & 3)];
     case BEE: if (beeN < 4096) { beeSeen[beeN] = i; beePix[beeN++] = p; } return (((tick >> 2) + i) & 1) ? LIT[BEE * 4 + (shade[i] & 1)] : BEEDARK;
     case ACID: return LIT[ACID * 4 + ((shade[i] + (tick >> 3)) & 3)];
     // seen from afar, soil with grass on it (generated with aux 1) shows green where it meets the sky
@@ -2390,7 +2467,10 @@ function special(t, i, x, y, p) {
     case ALGA: return life[i] > 100 ? LIT[ALGA * 4 + 2] : LIT[ALGA * 4 + (shade[i] & 1)];
     case HYPHA: return LIT[HYPHA * 4 + (shade[i] & 3)];
     // roe close to hatching shows the fry's dark eye
-    case EGG: return life[i] < 30 && (shade[i] & 3) === 0 ? mix(LIT[EGG * 4], 40, 26, 30, 0.6) : LIT[EGG * 4 + (shade[i] & 3)];
+    case EGG: {
+      const c = life[i] < 30 && (shade[i] & 3) === 0 ? mix(LIT[EGG * 4], 40, 26, 30, 0.6) : LIT[EGG * 4 + (shade[i] & 3)];
+      return level > FISH_L ? mixP(waterShade(i, x), c, 0.3) : c; // from afar, like the fish, a fleck
+    }
   }
   return LIT[t * 4 + (shade[i] & 3)];
 }
@@ -2969,6 +3049,7 @@ const colCache = Array.from({ length: 11 }, () => new Map()); // per zoom level,
 // cs: the cell size the column is for (how far away "the ground next door" is)
 function colAt(X, C, cs) {
   const ds = cs === undefined ? 1 : Math.max(cs, G2);
+  C.fE = null;
   blendAt(X);
   const ra = bRA, rb = bRB, w = bW, ba = biomeOf(ra), bb = biomeOf(rb);
   C.X = X; C.r = w < 0.5 ? ra : rb; C.b = w < 0.5 ? ba : bb;
@@ -3086,6 +3167,22 @@ function near(d, w, s) { return d <= Math.max(w, s * 0.5) && d >= -Math.max(w, s
 // rather than growing to thousands of cells that would flood the view, and from 1/25x out they
 // are far smaller than a cell and not there at all (a hive at 1/625x would pour bees by the acre).
 function gdev(X, Y, cx, cy, s) { return s < 20 && (s >= 0.1 || (X - cx < s && cx - X < s && Y - cy < s && cy - Y < s)); }
+// At 1/5x: is there a fish in the block of 1x cells under this cell of open water? The 1x
+// generator's own answer, so the flecks are its fish, one for one and in the right places.
+function fleckAt(X, Y, s, C) {
+  const gx0 = Math.floor(X / s) * 5, gy0 = Math.round((Y - C.E) / s - 0.5) * 5;
+  if (!C.fE) { C.fE = new Float64Array(5); for (let a = 0; a < 5; a++) C.fE[a] = macroE(gx0 + a + 0.5); }
+  for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) {
+    if (h3(gx0 + a, Math.floor(gy0 + b + 0.5 + C.fE[a]), 141) % 650 !== 0) continue;
+    const X0 = gx0 + a + 0.5, cols = colCache[FISH_L - LV_MIN], sh = OSH;
+    let C0 = cols.get(X0);
+    if (C0 === undefined) { C0 = newCol(); colAt(X0, C0, 1); if (cols.size > 3000) cols.clear(); cols.set(X0, C0); }
+    cellAt(X0, gy0 + b + 0.5 + C0.E, 1, C0);
+    const hit = OT === FISH, l = OL, ax = OA;
+    OT = WATER; OA = sh & 1; OL = 0; OBG = 0; OHZ = 0; OSH = sh;
+    if (hit) { OT = FISH; OL = l; OA = ax; return; }
+  }
+}
 function cellAt(X, Y, s, C) {
   OT = 0; OA = 0; OL = 0; OBG = 0; OHZ = 0;
   const Xi = Math.floor(X), Yi = Math.floor(Y), Xc = Math.floor(X / s), Yc = Math.floor(Y / s), h = C.h, b = C.b, R = C.R;
@@ -3106,7 +3203,10 @@ function cellAt(X, Y, s, C) {
         if (kelpUp(X, Y, Xi, s)) return;
         OT = WATER; OA = OSH & 1;
       }
-      if ((h3(Xc, Yc, 141) % Math.max(2, Math.round(650 / (s * s)))) === 0 && Y > C.wl + 3) { OT = FISH; OL = 110 + h3(Xc, Yc, 144) % 110; OA = (h3(Xc, Yc, 142) & 1) | ((FISH_ADULT + h3(Xc, Yc, 143) % 40) << 1); }
+      // fish: one in 650 cells of open water at 1x, their home scale; at 1/5x a fleck wherever
+      // the 1x level under the cell has one; closer in they are bodies, never cells (see mfSync)
+      if (s > 0.7 && s < 1.5) { if (h3(Xc, Yc, 141) % 650 === 0 && Y > C.wl + 3) { OT = FISH; OL = 110 + h3(Xc, Yc, 144) % 110; OA = (h3(Xc, Yc, 142) & 1) | ((FISH_ADULT + h3(Xc, Yc, 143) % 40) << 1); } }
+      else if (s >= 1.5) fleckAt(X, Y, s, C);
       return;
     }
     for (const t of C.trees) {
@@ -3336,6 +3436,20 @@ function microCell(X, Y, s, C) {
   if (OT === CELL || OT === GRAIN) OA = OA || bulk;
   OBG = m[4]; OHZ = m[5];
 }
+// Is this cell part of one of a scatter of clumps? They sit on a jittered grid of spacing g
+// (odds in 64 of its points are taken), each r0 to r0 + dr across its radius, in world units.
+// One much smaller than a cell is not seen; one about a cell across is the single cell its
+// middle is in; a larger one is a blob, looser the bigger it is (dith: the cell's own dice).
+function floc(X, Y, s, cx, cy, g, ch, odds, r0, dr, dith) {
+  vor(X, Y, g, ch);
+  if (((VID >>> 20) & 63) >= odds) return false;
+  const r = r0 + dr * (VID >>> 26) / 63;
+  if (r < 0.2 * s) return false;
+  if (r <= 0.75 * s) return Math.floor(VPX / s) === cx && Math.floor(VPY / s) === cy;
+  if (VF1 > r) return false;
+  const q = VF1 / r;
+  return dith < (r < 4 * s ? 218 : 150 * (1 - 0.6 * q * q));
+}
 // what a ground-scale material is made of up close; sets OT, OA, OL, OSH
 const TISSUE = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS, WOOD, SEED].forEach(t => TISSUE[t] = 1);
 function microRefine(bulk, X, Y, s, wet) {
@@ -3381,11 +3495,16 @@ function microRefine(bulk, X, Y, s, wet) {
     return;
   }
   if (bulk === LITTER) { const g = 0.015; vor(X, Y, g, 912); OT = VF1 < 0.38 * g ? DETRITUS : wet ? WATER : 0; OSH = (VID >>> 20) & 3; return; }
-  if (bulk === WATER) { // a drop of pond water: algae and specks from 125x (thicker from 625x), bacteria from 3125x
-    if (hh % (fine ? 700 : 1600) === 0) { OT = ALGA; OL = 80; }
+  if (bulk === WATER) {
+    // A drop of sea or pond water. What drifts in it has a real size, so it is the same thing
+    // at every scale: a clump of algae or a fleck of detritus that is one cell at 125x is a
+    // blob a few cells across at 625x and a loose cloud of single algae at 3125x. Smaller
+    // clumps first show at 625x; single algae and bacteria only at 3125x, where a cell is
+    // small enough to be one.
+    if (floc(X, Y, s, cx, cy, 0.16, 921, 16, 0.003, 0.005, hh & 255) || (fine && floc(X, Y, s, cx, cy, 0.032, 922, 14, 0.0006, 0.001, hh & 255)) || (finest && hh % 700 === 0)) { OT = ALGA; OL = 80; OA = 1; }
     else if (finest && hh % 260 === 1) { OT = MICROBE; OL = 90; }
-    else if (hh % (fine ? 1500 : 2600) === 2) OT = DETRITUS;
-    OA = OT === WATER ? (hh & 1) | (hh % 40 === 3 ? NUTR : 0) : OT === ALGA ? 1 : 0;
+    else if (floc(X, Y, s, cx, cy, 0.16, 923, 10, 0.0018, 0.0022, (hh >>> 8) & 255) || (fine && floc(X, Y, s, cx, cy, 0.032, 924, 17, 0.0004, 0.0004, (hh >>> 8) & 255)) || (finest && hh % 1500 === 2)) OT = DETRITUS;
+    else OA = (hh & 1) | (hh % 40 === 3 ? NUTR : 0);
     return;
   }
   if (bulk === ROCK || bulk === BASALT || bulk === ICE || bulk === GLASS) { vor(X, Y, 0.025, 913); OSH = (VID >>> 20) & 3; return; } // crystal facets
@@ -3529,14 +3648,14 @@ function newChunk(L, cx, cy) {
 // Which generator made a chunk. Saved chunks keep their cells when the generator changes, so the
 // signature (sig) linking a chunk to the coarser cells above it has to be taken from whatever
 // the other level actually holds, or reconcile would redraw everything the new generator moved.
-const GEN_V = 6;
+const GEN_V = 7;
 function procSig(c) {
   const pcx = Math.floor(c.cx / 5), pcy = Math.floor(c.cy / 5), pt = procTypes(c.L + 1, pcx, pcy);
   const ox = c.cx * CB - pcx * S, oy = c.cy * CB - pcy * S, p = mapOf(c.L + 1).get(ckey(pcx, pcy));
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
     const pj = (oy + v) * S + ox + u;
     // under an older saved chunk, start from what it holds (hand edits still come down)
-    c.sig[v * CB + u] = p && p.gv < GEN_V && !p.edit[pj] ? p.type[pj] : pt[pj];
+    c.sig[v * CB + u] = under(p && p.gv < GEN_V && !p.edit[pj] ? p.type[pj] : pt[pj], c.L);
   }
   c.sigOK = true;
 }
@@ -3620,9 +3739,10 @@ function reconcile(c) {
   const p = getChunk(c.L + 1, Math.floor(c.cx / 5), Math.floor(c.cy / 5));
   const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S, cross = tierOf(c.L) !== tierOf(p.L);
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
-    const k = v * CB + u, pj = (oy + v) * S + ox + u, pt = p.type[pj], now = pt | (p.edit[pj] << 8), old = c.sig[k];
+    const k = v * CB + u, pj = (oy + v) * S + ox + u, pt = under(p.type[pj], c.L), now = pt | (p.edit[pj] << 8), old = c.sig[k];
     if (now === old) continue;
-    if (cross) refineBlock(c, u, v, pt, p.aux[pj], p.temp[pj], !p.bg[pj]);
+    const own = pt === p.type[pj], pa = own ? p.aux[pj] : p.aux[pj] & 1, pl = own ? p.life[pj] : 0;
+    if (cross) refineBlock(c, u, v, pt, pa, p.temp[pj], !p.bg[pj]);
     else if (p.edit[pj] === old >> 8 && plantsOwn(old & 255, pt)) { c.sig[k] = now; c.enc = null; continue; }
     else {
       const hard = p.edit[pj] !== old >> 8 || CAT[pt] === C_STATIC || CAT[old & 255] === C_STATIC;
@@ -3632,7 +3752,7 @@ function reconcile(c) {
         const j = (v * 5 + b) * S + u * 5 + a, mid = a === 2 && b === 2, t = one && !mid ? fill : pt;
         if (!hard && CAT[c.type[j]] === C_STATIC) continue;
         // a plant painted in whole keeps one growing tip per block, not 25
-        c.type[j] = t; c.aux[j] = t === pt ? p.aux[pj] : 0; c.life[j] = t === pt && (pt !== PLANT || mid) ? p.life[pj] : 0; c.temp[j] = p.temp[pj]; c.edit[j] = 0;
+        c.type[j] = t; c.aux[j] = t === pt ? pa : 0; c.life[j] = t === pt && (pt !== PLANT || mid) ? pl : 0; c.temp[j] = p.temp[pj]; c.edit[j] = 0;
         if (!p.bg[pj]) c.bg[j] = 0;
         c.shade[j] = t === GEN ? p.shade[pj] : h3(c.cx * S + u * 5 + a, c.cy * S + v * 5 + b, 6) & 255;
       }
@@ -3646,6 +3766,10 @@ function reconcile(c) {
 // tier a coarse cell comes down as a 5x5 block of itself; across a boundary it comes down as
 // what it is made of up close.
 const tierOf = L => L <= -3 ? 0 : L >= 2 ? 2 : 1;
+// To the levels under 1x a fish's cell is the water the fish swims in: the fish itself comes
+// down as a body (see mfSync), so its cell is never pasted, and its moving redraws nothing.
+// (L: the finer level. An old save's one-cell fish at 5x or 25x reads the same way.)
+const under = (t, L) => t === FISH && L < FISH_L ? WATER : t;
 // Plants belong to their own scale within the ground tier: every level grows its own, the size
 // of its own cells, so a stem grown at 1x is not pasted into 5x as a slab 5 cells wide (and 25 at
 // 25x), nor a dense 5x canopy pushed up into 1x as stray leaves. Growth, die-back and rot (to and
@@ -3730,7 +3854,20 @@ function pushUp(c) {
     }
     // a coarse cell that is open (not ground) takes sky when most of the block under it has it
     if (SKYN >= 13 && p.bg[pj] && !OPAQUE[p.type[pj]]) { p.bg[pj] = 0; changed = true; }
-    c.sig[k] = p.type[pj] | (p.edit[pj] << 8);
+    // from 1x up to 1/5x: a fleck for the fish in the block under it, and none where none is left
+    if (c.L === FISH_L) {
+      if (CNT[FISH] && p.type[pj] === WATER) {
+        for (let q = 0; q < 25; q++) { const j = (v * 5 + ((q / 5) | 0)) * S + u * 5 + q % 5; if (c.type[j] === FISH) { p.type[pj] = FISH; p.life[pj] = c.life[j]; p.aux[pj] = c.aux[j]; p.shade[pj] = c.shade[j]; changed = true; break; } }
+      } else if (!CNT[FISH] && p.type[pj] === FISH) { p.type[pj] = WATER; p.life[pj] = 0; p.aux[pj] &= 1; changed = true; }
+    }
+    // roe is smaller than a cell from 5x out, but it is there: one cell of it for the block it
+    // lies in, until it has hatched or been eaten down here
+    if (c.L <= FISH_L) {
+      if (CNT[EGG] && p.type[pj] === WATER) {
+        for (let q = 0; q < 25; q++) { const j = (v * 5 + ((q / 5) | 0)) * S + u * 5 + q % 5; if (c.type[j] === EGG) { p.type[pj] = EGG; p.life[pj] = c.life[j]; p.aux[pj] = 0; p.shade[pj] = c.shade[j]; changed = true; break; } }
+      } else if (!CNT[EGG] && p.type[pj] === EGG) { p.type[pj] = WATER; p.life[pj] = 0; p.aux[pj] = 0; changed = true; }
+    }
+    c.sig[k] = under(p.type[pj], c.L) | (p.edit[pj] << 8);
   }
   if (changed) { p.stored = true; p.dirty = true; p.enc = null; }
   c.sigOK = true; c.enc = null;
@@ -3908,7 +4045,7 @@ function saveSlot(bx, by) {
   winChunks[by * wcw + bx] = null;
 }
 function saveWindow() {
-  mfLeaveAll(); // the fish up close go back into the 25x level
+  mfLeaveAll(); // the fish up close go back into their 1x cells
   for (let k = 0; k < nf; k++) if (ft[k] !== FIRE) settle(ft[k], fx[k], fy[k]);
   nf = 0; boomQ.length = 0;
   for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) saveSlot(bx, by);
@@ -3918,6 +4055,9 @@ function buildWindow() {
   const cy0 = rowMin(level) / S, cy1 = rowMax(level) / S;
   wetK = level >= 2 ? Math.pow(5, 1 - level) : 1;
   microTier = tierOf(level) === 0;
+  mfOn = level < FISH_L; mfU = mfOn ? Math.round(scaleOf(FISH_L - level)) : 1;
+  if (!mfOn) mfSpot.clear();
+  seaK = level > FISH_L ? Math.pow(25, level - FISH_L) : 1;
   const [rx, ry] = reachOf();
   wcw = Math.ceil((VW + 2 * rx) / S) + 1;
   wch = Math.min(Math.ceil((VH + 2 * ry) / S) + 1, cy1 - cy0);
@@ -4190,9 +4330,9 @@ function saveData() {
   for (const m of MAPS) for (const c of m.values()) if (c.stored || (c.win && c.snap)) list.push(c);
   list.sort((p, q) => p.seen - q.seen); // longest unvisited first, so the order survives a reload
   const chunks = list.map(c => c.enc || (c.enc = encodeChunk(c)));
-  // fish swimming up close are saved as the 25x fish they are
-  const mf = MF.filter(f => f.src).map(mfCell);
-  return JSON.stringify({ v: 1, id: world.id, seed: world.seed, start: world.start, blank: world.blank, mac: world.mac, level, camX, camY, vw: VW, vh: VH, dayT, dayN, edits: world.edits, zoomMemo, chunks, mf });
+  // fish swimming up close are saved as the 1x fish they are (mfl: the level their cells are of)
+  const mf = MF.map(mfCell);
+  return JSON.stringify({ v: 1, id: world.id, seed: world.seed, start: world.start, blank: world.blank, mac: world.mac, level, camX, camY, vw: VW, vh: VH, dayT, dayN, edits: world.edits, zoomMemo, chunks, mf, mfl: FISH_L });
 }
 function writeSave() {
   lastSave = performance.now();
@@ -4309,7 +4449,7 @@ function newWorld(id, seed, saved, drop) {
   // the macro relief: on for new worlds, off for worlds saved before it (their chunks assume flat)
   world.mac = !blank && (saved ? !!saved.mac : true);
   if (world.mac) world.xoff = placeStart();
-  MAPS = newMaps(); MF.length = 0;
+  MAPS = newMaps(); MF.length = 0; HMC = null; mfSpot.clear();
   windBase = (hf(1, 2, 3) - 0.5) * 0.6; windPh = hf(4, 5, 6) * 6.28; dayT = 0.29 + hf(7, 8, 9) * 0.07;
   tick = 0; tk = 1; dayN = 1; nf = 0; boomQ.length = 0;
   [VW, VH] = measure();
@@ -4324,7 +4464,8 @@ function newWorld(id, seed, saved, drop) {
     for (const m of MAPS) for (const c of m.values()) {
       if (c.gv < GEN_V && c.L < LV_MAX && !mapOf(c.L + 1).has(ckey(Math.floor(c.cx / 5), Math.floor(c.cy / 5)))) { procSig(c); c.enc = null; }
     }
-    if (Array.isArray(saved.mf)) for (const r of saved.mf) fishPut(Math.trunc(+r[0] || 0), Math.trunc(+r[1] || 0), r[2] | 0, r[3] | 0, r[4] === undefined ? undefined : r[4] | 0);
+    // (saves from when fish up close were the 25x level's kept them as cells of that level)
+    if (Array.isArray(saved.mf)) { const k = saved.mfl === FISH_L ? 1 : 25; for (const r of saved.mf) fishPut(Math.floor(Math.trunc(+r[0] || 0) / k), Math.floor(Math.trunc(+r[1] || 0) / k), r[2] | 0, r[3] | 0, r[4] === undefined ? undefined : r[4] | 0); }
     level = clamp(saved.level | 0, LV_MIN, LV_MAX); camX = Math.round(+saved.camX || 0); camY = Math.round(+saved.camY || 0);
     if (saved.vw > 0 && saved.vh > 0) { camX += Math.round((saved.vw - VW) / 2); camY += Math.round((saved.vh - VH) / 2); } // saved from a view of another size: the same middle
     dayT = +saved.dayT || dayT; dayN = saved.dayN | 0 || 1; world.edits = saved.edits | 0; zoomMemo = saved.zoomMemo || {};
@@ -4470,8 +4611,8 @@ function forDisk(fx0, fy0, sz, fn) {
 function paintCell(i, e, p) {
   const t = type[i];
   if (t === PEND) return; // ground still to load, past the edge of the view
-  // up close a fish is a big one, put into the water if there is room for it
-  if (e === FISH && microTier) { if (rnd() < p * 0.5) { const y = (i / W) | 0; mfAdd(i - y * W, y, 0.85, FISH_ADULT * 1024, 1); } return; }
+  // closer than 1x a fish is a body, put into the water if there is room for it
+  if (e === FISH && mfOn) { if (rnd() < p * 0.5) { const y = (i / W) | 0; mfAdd(i - y * W, y, 0.85, FISH_ADULT * 1024, 1); } return; }
   if (e === 0) { if (t) spawn(i, 0); touch(i); return; }
   if (p < 1 && rnd() > p) return;
   if (e === FIRE && FLAM[t]) { ignite(i); return; }

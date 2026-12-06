@@ -577,3 +577,29 @@ with DOM stubs (`tmp/moteworld/nh.mjs`), which gave fast before/after tests for 
 - One tickprof run showed zooms of 2-3.6 s in two worlds; 116 zooms per version afterwards never
   exceeded 50 ms (first zoom of a session ~185 ms, audio start-up, as before). Not reproduced.
 - Not checked, by request: phones in the hand, Safari, Firefox.
+
+## Sea life at its true size across the scales (2026-12-06, night)
+
+Jason: "looking at different zoom levels on open sea and it's a mess of differences that don't
+scale right. what i meant about larger fish at smaller levels is they should become huge fish,
+this is like the same size fish that isn't visible at different scales".
+
+What the shots show (tmp/moteworld/sea): every scale makes its own one-cell fish by hash (a swarm
+of 85 at 1/5x, ~20 at 1x, 2-4 at 5x, none at 25x), then a 12/48/150-cell body at 125x in, with
+"visitors" made up at the view's edge. Nothing seen at one scale is there at the next. Plankton
+specks at 125x/625x/3125x are three unrelated populations too. Sand, kelp and the floor do scale.
+
+### Plan
+- [ ] One fish population, home scale 1x: an adult is one cell there (1 unit long).
+- [ ] 5x and in: the same fish as bodies 5/25/125/625/3125 cells long, taken out of the 1x cells
+      under the window and put back where they swam (no made-up visitors, no one-cell fish there).
+- [ ] 1/5x: a faint fleck exactly where each 1x fish is (derived from the 1x generator; kept in
+      step both ways); feeding and spawning limits by sea area, not by cell count.
+- [ ] Bodies larger than the window: terrain from the 1x level past the window's edge; skin
+      detail (scales, growth rings) so 625x and 3125x read as a huge fish.
+- [ ] Plankton up close: flocs with a real size, the same ones at 125x, 625x and 3125x; single
+      algae and bacteria only where a cell is small enough to be one.
+- [ ] GEN_V 7; old saves' one-cell fish at 5x/25x become bodies.
+- [ ] Look into the meadow pond that flooded its valley after a trip out to 1/125x and back.
+- [ ] Tests: a fish followed down every scale stays the same fish at 5x its size; counts agree
+      between 1/5x and 1x; suite, fuzz.
