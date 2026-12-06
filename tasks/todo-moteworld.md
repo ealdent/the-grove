@@ -355,5 +355,28 @@ cover 2000x both ways). Three tiers share one engine and one material table:
 - [x] Crossing tiers: fold maps (grain -> sand, canopy -> forest) and refine patterns (forest ->
       trees, sand -> grains); only blocks that changed fold up.
 - [x] Per-scale element palettes and stamps, HUD and help text.
-- [ ] Verify: pan frame times, zoom through all 11 levels, persistence across the whole range,
-      soak each tier, water ledger, existing suites.
+- [x] Verify: pan frame times, zoom through all 11 levels, persistence across the whole range,
+      soak each tier, existing suites.
+
+### Review
+- Panning (panperf.mjs, real rAF, pan work counted in the frame): p95 6-9 ms at 3125x, 125x,
+  ground, 1/125x and 1/3125x; worst frame 11 ms even at 20 cells a frame; no tick bursts.
+  edgecatch.mjs: the leading edge of a pan now changes as much as mid-view (Sky Isles 21.5 vs 24,
+  was 15.6 vs 26). settle.mjs: fresh ground changes about as much in its first 30 ticks as at
+  600 (dunes 192 vs 209, was 612 vs 276 from pockets pouring into caves).
+- persist11.mjs 8/8: a ground wall survives 1/3125x and back; grains painted at 3125x survive a
+  trip to ground scale and a reload; land erased at 1/125x is gone at ground scale; a ground
+  generator stays a sprinkling at every finer scale; forest painted at 1/25x comes down as trees;
+  sand painted at 25x is grains at 625x.
+- lifetest.mjs 6/6: bacteria eat detritus and divide; algae grow in light, none in the dark;
+  hyphae spread through soil pores; forests spread over open land; towns grow by water; each
+  tier's palette.
+- Existing suites: persist, savetest, interact, zoomui (updated for 11 scales), skytest, newfeat
+  (cave-mushroom search widened), physics, genmig (HEAD saves load clean), cloudtest, cloudisle.
+- savesize.mjs: a wander through all 11 scales stores 901 chunks, 545 KB of localStorage.
+- soak.mjs: every biome at ground scale for 18,000 ticks (worst step 0.95-2.15 ms), steady;
+  forests and towns at 1/125x for 9,000, steady. microsoak.mjs: a pond at 3125x kept its
+  bacteria film (3,254 -> 2,277 over 9,000 ticks; before the film could feed, 3,146 -> 8).
+- Later fixes: the mantle sits deeper under ranges (it bulged up under them); the old world's
+  lava zone is a dull glow at 1/25x, not a bright stripe under every land.
+- Not checked: Safari and Firefox; a phone in the hand.

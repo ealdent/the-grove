@@ -1000,22 +1000,26 @@ function wetAround(x, y, i) {
   if (x + 1 < W && type[i + 1] === WATER) n++;
   return n;
 }
+const FILM = new Uint8Array(NT); [GRAIN, CLAY, CELL, HYPHA, ROCK, WOOD, LITTER, GLASS, WALL, BASALT].forEach(t => FILM[t] = 1);
 function microbeUpd(x, y, i) {
   if (!wetAround(x, y, i)) { if (rnd() < 0.004) spawn(i, rnd() < 0.5 ? DETRITUS : 0); else if (rnd() < 0.3) powder(x, y, i, 30, 0.2); return; }
-  if ((tick & 15) === (i & 15) && life[i] > 0) life[i]--;
-  if (life[i] === 0 && rnd() < 0.002) { spawn(i, rnd() < 0.4 ? DETRITUS : WATER); return; }
-  // food touching any side is eaten; well fed, it splits into the water beside it
+  // food touching any side is eaten; a film on a grain, crumb or cell lives on what seeps from it
+  // (just enough to hold steady); well fed, it splits into the water beside it
+  let film = false;
   for (const k of ORTHO) {
     const nx = x + NX[k], ny = y + NY[k];
     if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-    const j = ny * W + nx;
-    if (type[j] === DETRITUS && rnd() < 0.25) { spawn(j, WATER); life[i] = Math.min(255, life[i] + 60); return; }
+    const j = ny * W + nx, t = type[j];
+    if (t === DETRITUS && rnd() < 0.25) { spawn(j, WATER); life[i] = Math.min(255, life[i] + 60); return; }
+    if (FILM[t]) film = true;
   }
+  if ((tick & 15) === (i & 15)) { if (film) { if (life[i] < 110) life[i]++; } else if (life[i] > 0) life[i]--; }
+  if (life[i] === 0 && rnd() < 0.002) { spawn(i, rnd() < 0.4 ? DETRITUS : WATER); return; }
   const n = rn(x, y);
   if (n < 0 || type[n] !== WATER) return;
   if (life[i] > 120 && lastCounts[MICROBE] < 4000 && rnd() < 0.1) { spawn(n, MICROBE); life[n] = life[i] >> 1; life[i] >>= 1; return; }
-  // swimming: a run in one direction (aux), tumbling now and then, sinking towards food on the bottom
-  if (rnd() < 0.5) { const d = aux[i] & 7, j = i + NX[ORTHO[d & 3]] + NY[ORTHO[d & 3]] * W; if (rnd() < 0.08) aux[i] = ri(4); if (j >= 0 && j < N && type[j] === WATER) swap(i, j); else aux[i] = ri(4); }
+  // swimming: a run in one direction (aux), tumbling now and then; one in a film mostly stays put
+  if (rnd() < (film ? 0.04 : 0.5)) { const d = aux[i] & 7, j = i + NX[ORTHO[d & 3]] + NY[ORTHO[d & 3]] * W; if (rnd() < 0.08) aux[i] = ri(4); if (j >= 0 && j < N && type[j] === WATER) swap(i, j); else aux[i] = ri(4); }
 }
 // Algae feed on sunlight in water: they drift up towards it, divide when fed and die in the dark.
 function algaUpd(x, y, i) {
@@ -2419,7 +2423,7 @@ function cellAt(X, Y, s, C) {
   OSH = h3(Xc, Yc, 5 + level0(s)) & 255;
   if (s >= 20 && b !== B_BLANK) { macroCell(X, Y, s, C, Xc, Yc); return; }
   if (s < 0.02) { microCell(X, Y, s, C); return; }
-  if (b === B_BLANK) { if (Y >= SEAM) deepCell(X, Y, Xc, Yc); else if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
+  if (b === B_BLANK) { if (Y >= SEAM) deepCell(X, Y, Xc, Yc, 0); else if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
   for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + 3 ? SOIL : ROCK; return; }
   if (Y < h) {
     // standing water (sea, ponds, tar pits) with ice, kelp and fish
@@ -2467,7 +2471,7 @@ function cellAt(X, Y, s, C) {
   }
   // underground
   const d = Y - h;
-  if (Y >= SEAM) { deepCell(X, Y, Xc, Yc); return; }
+  if (Y >= SEAM) { deepCell(X, Y, Xc, Yc, C.E); return; }
   const layer = d < C.upD ? C.topT : C.lowT;
   OBG = d >= 1 ? (d < C.topD ? (layer === SAND ? 3 : 1) : 2) : 0;
   deepAt(X, Y);
@@ -2515,9 +2519,11 @@ function cellAt(X, Y, s, C) {
   OSH = (OSH & 0xfc) | ((band & 1) << 1) | (h3(Xc >> 1, Yc >> 1, 183 + level0(s)) & 1);
 }
 // under the old world's floor: crust, warming downwards, then the glowing mantle with magma in it
-function deepCell(X, Y, Xc, Yc) {
+// (Y is local; the mantle's top is a real depth, pushed down under ranges, which have roots, and
+// a little up under the sea, whose crust is thin)
+function deepCell(X, Y, Xc, Yc, E) {
   OBG = 2; OT = ROCK; OHZ = 0;
-  if (Y > MANTLE) { OHZ = 1; if (vn2(185, X / 21000, Y / 9000) > 0.8) { OT = LAVA; OHZ = 3; } }
+  if (Y - E > MANTLE + (E > 0 ? 0.5 : 0.3) * E) { OHZ = 1; if (vn2(185, X / 21000, Y / 9000) > 0.8) { OT = LAVA; OHZ = 3; } }
   OSH = (OSH & 0xfc) | (h3(Xc >> 1, Yc >> 1, 186) & 3);
 }
 /* ---------- the wide scales (1/25x and out) ----------
@@ -2526,7 +2532,7 @@ function deepCell(X, Y, Xc, Yc) {
    with ice on it in the cold, the cloud deck, and what lies deep. Y is local (see colAt). */
 function macroCell(X, Y, s, C, Xc, Yc) {
   const h = C.h, b = C.b, R = C.R;
-  if (Y >= SEAM) { deepCell(X, Y, Xc, Yc); return; }
+  if (Y >= SEAM) { deepCell(X, Y, Xc, Yc, C.E); return; }
   if (s < 60) for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + s ? SOIL : ROCK; OA = OT === SOIL ? 1 : 0; return; }
   if (Y < h) {
     if (Y >= C.wl) {
@@ -2550,7 +2556,7 @@ function macroCell(X, Y, s, C, Xc, Yc) {
   OBG = 2; OT = ROCK;
   if (s < 60) { // at 1/25x the biomes' deep features still show: hot rock, the oil, the volcano's insides
     deepAt(X, Y);
-    OHZ = Y > DP[3] ? 2 : Y > DP[2] || Y > FLOOR ? 1 : 0;
+    OHZ = Y > DP[2] || Y > FLOOR ? 1 : 0;
     if (b === B_VOLCANO) {
       const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
       if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6 || (Math.abs(dx) < 11 && Y > VPEAK - 30 && Y < vy0)) OHZ = 3;
