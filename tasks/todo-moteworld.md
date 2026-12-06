@@ -444,3 +444,50 @@ Causes found:
   cell of sand that slid at 1x is a 125-cell cliff at 125x (seen at a pond bank after running 1x,
   5x and 25x). Smoothing it needs shape-aware pasting of ground blocks.
 - Not checked: Safari and Firefox; a phone in the hand.
+
+## A much larger simulated area (2026-12-06, later still)
+
+Jason: "simulate a much larger area at once so that panning isn't so terrible for offscreen
+areas (weird effects will happen as you pan onto them)". The window was the view plus 40 cells,
+so anything a screen away was frozen (or freshly generated) until it came into view.
+
+- [x] Window about one screen past the view on every side (capped at 520k cells for big screens).
+- [x] Chunk slots sleep off-screen: a slot runs every tick while something in it moved (or a
+      change on its edge with a neighbour) in the last 40 ticks; otherwise 1 tick in 16. Heat has
+      its own clock (air/cloud drift doesn't count; things born hot or cold wake it; heat passed
+      across an edge wakes the neighbour). Slots in and within MARGIN of the view always run, so
+      what you see behaves exactly as before.
+- [x] Only the slots near the view load at once (zoom stays as quick as before); the rest are
+      UNLOADED (an inert filler nothing crosses) until prefetch loads them in spare frame time.
+- [x] Population caps scale with the window's area; fish up close: cap x areaK (max 3x), visitors
+      while few are near the view. HUD counts what is in view.
+- [x] Adaptive: when ticks run long on a machine, off-screen slots further than wakeR from the
+      view only doze.
+- [x] Verify: tick cost per biome and scale, pan-in churn, a spring left running while looking
+      away, panning frame times, regression suites.
+- [x] Found on the way: the open-sky pass walked every sky column every tick (25% of a tick with a
+      window full of sky); it now remembers where each column's walk stopped and only walks again
+      when that cell changes or the window loads or moves. Clouds now take the air's temperature.
+- [x] Tried and dropped: fast-forwarding freshly loaded off-screen chunks (extra passes a tick).
+      No measurable change in edgecatch at 3 or 6 cells a frame; the band metric is noisy.
+
+### Review
+- Window 840x600 at a 1280x800 screen (was 400x320): about one view past it each way.
+- Off-screen chunks asleep 64-75% of the time (calm meadow: 7-12% of off-screen chunks running).
+  Ticks: 0.8-2.7 ms in most worlds and scales, 4.5 ms in busy Sky Isles at 1x (was 0.35-1.3).
+  Without sleeping the same window cost 3.8-5.3 ms a tick. Zoom stays at 20-80 ms; the rest of the
+  window loads over the next frames (50-300 ms of work in all).
+- A spring in a glass cup, left running while you look one screen away for 600 ticks: the old page
+  1 -> 17 cells of water (it ran only while still in the small window), the new one 1 -> 80.
+- Window shifts cost the same (~1 ms); a save takes 9-12 ms (was 5-7); after a wander through all
+  scales a save holds 2.8x the chunks (1.8 MB vs 0.67 MB), since more ground gets simulated.
+- Panning frame work under the same load: median 8-10 ms vs 5-6 ms for the old page (p95 ~13.5
+  for both, set by the chunk loader's budget); at most 2 of 300 frames over 16 ms.
+- bigwin.mjs 5/5; suites all pass (persist11 8/8, interact 21/21, zoomui 14/14, newfeat 14/14,
+  fishtest 4/4, lifetest 7/7, skytest 8/8, cloudtest, cloudisle, physics, savetest, persist,
+  beetest, genmig). Test fixes: tests that never run frames now load the window as frames would;
+  fishtest read the view before zooming out, which only worked because the small window happened
+  to cover the spot.
+- Not fixed: freshly generated ground in some biomes keeps settling for 300-600 ticks (Frostbound
+  snow, Sky Isles soil and litter); at a brisk pan it gets about 85 ticks before it is seen, so a
+  little of that settling is still visible at the leading edge. Not checked on a phone in the hand.

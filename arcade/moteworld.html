@@ -243,7 +243,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
     <h2 id="helpTitle">MOTEWORLD</h2>
     <p>Every pixel is a mote that follows a few rules. Sand piles, water levels out, oil floats, smoke rises. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
     <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone, mushrooms in the dark. Plants need sunlight and something to hold on to; cut loose, they fall as litter and rot into soil. Flowers seed, bees pollinate, fire turns a forest to ash, and ash in water becomes soil again. Fish graze, lay roe and leave droppings; up close they are big fish chasing algae and bacteria, and what they leave, and their bodies when they die, feeds the bacteria, which free the nutrients the algae need.</p>
-    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x at a time down to 3125x, where sand is a heap of grains with bacteria in the water between them, soil is crumbs threaded with fungus and a leaf is a wall of cells. Zoom out to 1/3125x, past forests, towns and mountain ranges, until the sky turns to space above the land and the crust glows into the mantle below. Each scale has its own elements and life to build with, and what you change at one scale is still there at the others. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
+    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x at a time down to 3125x, where sand is a heap of grains with bacteria in the water between them, soil is crumbs threaded with fungus and a leaf is a wall of cells. Zoom out to 1/3125x, past forests, towns and mountain ranges, until the sky turns to space above the land and the crust glows into the mantle below. Each scale has its own elements and life to build with, and what you change at one scale is still there at the others. The world keeps going for about a screen past the edges of the view, so what you look away from carries on. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
     <p class="touch">Drag on the world to use the selected tool. Two fingers pan, a pinch zooms. Swipe the tool and element rows to see them all.</p>
     <div class="cols">
       <div><kbd>DRAG</kbd>paint</div>
@@ -293,8 +293,10 @@ const EMPTY = 0, WALL = 1, ROCK = 2, SAND = 3, SOIL = 4, MUD = 5, WATER = 6, OIL
   // the microscopic scales: grains, crumbs and bits, plant cells, and what lives among them
   GRAIN = 35, CLAY = 36, DETRITUS = 37, CELL = 38, MICROBE = 39, ALGA = 40, HYPHA = 41,
   // fish roe, at every scale from 25x in
-  EGG = 42;
-const NT = 43;
+  EGG = 42,
+  // not a material: what fills the part of the simulation window still waiting to load (never seen)
+  PEND = 43;
+const NT = 44;
 
 // label, category, density, flammability, fuel, hot, emissive, colours, description
 const DEF = [
@@ -341,6 +343,7 @@ const DEF = [
   ['ALGA', C_LIFE, 30, 0, 0, 0, 0, ['#7ad04a', '#5fbf3a', '#98e466', '#46a42c'], 'Single-celled algae. Grow in sunlit water, take up nutrients to divide, rise towards the light, and sink as detritus when they die. Fish graze them.'],
   ['HYPHA', C_STATIC, 255, 0.2, 8, 0, 0, ['#efe6cf', '#ddd2b6', '#fff8e6', '#c8b996'], 'Fungal threads. Creep along crumbs, grains and detritus in damp soil, branching where they find detritus to eat; never out into open water.'],
   ['EGG', C_LIFE, 31, 0, 0, 0, 0, ['#f7c77c', '#f0b464', '#fbd99e', '#e8a352'], 'Fish roe. Laid by well-fed fish, sticks to weed and stones, and hatches into fry if it stays wet and cool. Fish eat it too.'],
+  ['UNLOADED', C_STATIC, 255, 0, 0, 0, 0, ['#0c0a0e', '#0c0a0e', '#0c0a0e', '#0c0a0e'], 'Ground far off-screen that has not loaded yet.'],
 ];
 const LABEL = DEF.map(d => d[0]);
 const CAT = Uint8Array.from(DEF.map(d => d[1]));
@@ -352,8 +355,8 @@ const EMIS = Uint8Array.from(DEF.map(d => d[6]));
 const DESC = DEF.map(d => d[8]);
 function hex(h) { h = h.replace('#', ''); if (h.length === 3) h = h.replace(/./g, c => c + c); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 const BASE = DEF.map(d => d[7].map(hex));
-const ACIDPROOF = new Uint8Array(NT); [WALL, GLASS, GEN, VOID, ACID, STEAM, SMOKE, CLOUD, FIRE, WATER].forEach(t => ACIDPROOF[t] = 1);
-const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS, BASALT, GRAIN, CLAY, CELL].forEach(t => ACTIVE[t] = 0);
+const ACIDPROOF = new Uint8Array(NT); [WALL, GLASS, GEN, VOID, ACID, STEAM, SMOKE, CLOUD, FIRE, WATER, PEND].forEach(t => ACIDPROOF[t] = 1);
+const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS, BASALT, GRAIN, CLAY, CELL, PEND].forEach(t => ACTIVE[t] = 0);
 const SPECIAL = new Uint8Array(NT);
 [WATER, FIRE, LAVA, EMBER, PLANT, LEAF, FLOWER, CLOUD, STEAM, SMOKE, GLASS, GEN, VOID, WALL, WOOD, ICE, FISH, BEE, ACID, SAND,
   SOIL, FOREST, TOWN, GRAIN, CLAY, CELL, MICROBE, ALGA, HYPHA, EGG].forEach(t => SPECIAL[t] = 1);
@@ -442,6 +445,8 @@ const BGPAT = [0, 0, 0, 1, 1, 1, 0, 2, 3];
 
 function spawn(i, t, tt) {
   type[i] = t; life[i] = 0; aux[i] = 0; vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
+  wake(i);
+  if (TFIX[t] === TFIX[t]) slotHeat[SLOTOF[i]] = tick; // something born hot or cold: its heat has to spread
   temp[i] = tt === undefined ? t0(t, i) : tt;
   switch (t) {
     case WATER: case OIL: case ACID: case LAVA: aux[i] = ri(2); break;
@@ -470,6 +475,20 @@ function swap(a, b) {
   t = vel[a]; vel[a] = vel[b]; vel[b] = t;
   t = temp[a]; temp[a] = temp[b]; temp[b] = t;
   stamp[a] = tk; stamp[b] = tk;
+  wake(a); wake(b);
+}
+// something changed at cell i: its chunk is awake (see schedule), and so is the chunk next door
+// when the cell is on the edge between them (what was leaning on it may move now)
+function wake(i) {
+  const s = SLOTOF[i], e = EDGEOF[i];
+  slotAct[s] = tick;
+  if (e) {
+    const A = slotAct;
+    if (e & 1) A[s - 1] = tick;
+    if (e & 2) A[s + 1] = tick;
+    if (e & 4) { A[s - wcw] = tick; if (e & 1) A[s - wcw - 1] = tick; if (e & 2) A[s - wcw + 1] = tick; }
+    if (e & 8) { A[s + wcw] = tick; if (e & 1) A[s + wcw - 1] = tick; if (e & 2) A[s + wcw + 1] = tick; }
+  }
 }
 const NX = [-1, 0, 1, -1, 1, -1, 0, 1], NY = [-1, -1, -1, 0, 0, 1, 1, 1];
 function rn(x, y) {
@@ -756,7 +775,7 @@ function sapling(i, sp, k) {
   life[i] = Math.max(1, Math.round((e[0] + rnd() * (e[1] - e[0])) * k));
   vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
 }
-function setCell(k, t, a, l) { type[k] = t; aux[k] = a; life[k] = l; shade[k] = ri(256); vel[k] = 0; stamp[k] = tk; }
+function setCell(k, t, a, l) { wake(k); type[k] = t; aux[k] = a; life[k] = l; shade[k] = ri(256); vel[k] = 0; stamp[k] = tk; }
 function leafNear(x, y, treeLeaf, wet) {
   const k = (rnd() * 8) | 0, nx = x + NX[k], ny = y + NY[k];
   if (!inb(nx, ny)) return;
@@ -978,7 +997,7 @@ function fishUpd(x, y, i) {
     if (rnd() < 0.01) aux[i] ^= 1;
   }
   // spawning: grown, well fed and with room around it
-  if (life[i] > 190 && (aux[i] >> 1) >= FISH_ADULT && rnd() < 0.0015 && lastCounts[FISH] + lastCounts[EGG] < 100) {
+  if (life[i] > 190 && (aux[i] >> 1) >= FISH_ADULT && rnd() < 0.0015 && lastCounts[FISH] + lastCounts[EGG] < 100 * areaK) {
     let near = 0;
     for (let dy = -3; dy <= 3; dy++) for (let dx = -6; dx <= 6; dx++) { const xx = x + dx, yy = y + dy; if ((dx || dy) && inb(xx, yy) && type[yy * W + xx] === FISH) near++; }
     if (near <= 1) {
@@ -1032,6 +1051,7 @@ const SWIM_OK = new Uint8Array(NT); [WATER, ALGA, MICROBE, DETRITUS, EGG].forEac
 const MF_FOOD = new Float32Array(NT); MF_FOOD[ALGA] = 1; MF_FOOD[MICROBE] = 0.4; MF_FOOD[DETRITUS] = 0.6; MF_FOOD[EGG] = 2;
 let mfVisitT = 0;
 const mfLi = () => level + 5;
+const mfCap = li => Math.round(MF_MAX[li] * Math.min(3, areaK));
 const mfK = () => scaleOf(level) / scaleOf(FISH_L); // this level's cells per 25x cell, inverted
 const mfGrow = age => Math.min(1, 0.35 + 0.65 * age / (FISH_ADULT * 1024));
 // does the body fit here: water (or what floats in it) all round its outline and at its tail
@@ -1054,7 +1074,7 @@ function mfNew(x, y, food, age, src, dir) {
 }
 function mfAdd(x, y, food, age, src, dir) {
   const li = mfLi();
-  if (li < 0 || li > 2 || MF.length >= MF_MAX[li]) return false;
+  if (li < 0 || li > 2 || MF.length >= mfCap(li)) return false;
   const f = mfNew(x + 0.5, y + 0.5, food, age, src, dir), L = f.len * f.g;
   // room for the body here or close by
   for (let r = 0; r <= L; r += Math.max(1, L / 8)) for (let k = 0; k < (r ? 8 : 1); k++) {
@@ -1102,7 +1122,7 @@ function mfSync() {
       if (c.type[j] !== FISH) continue;
       const gx = cx * S + j % S, gy = cy * S + ((j / S) | 0);
       if (gx < gx0 || gx > gx1 || gy < gy0 || gy > gy1) continue;
-      if (MF.length >= MF_MAX[li]) return;
+      if (MF.length >= mfCap(li)) return;
       if (mfAdd((gx + 0.5) / k - wox - 0.5, (gy + 0.5) / k - woy - 0.5, c.life[j] / 255, (c.aux[j] >> 1) * 1024, 3, (c.aux[j] & 1) ? 1 : -1)) fishCell(gx, gy, WATER, 0, OSH & 1);
     }
   }
@@ -1113,11 +1133,14 @@ function mfVisit() {
   if (++mfVisitT < 60) return;
   mfVisitT = 0;
   const li = mfLi();
-  if (MF.length >= MF_WANT[li] || rnd() > 0.5) return;
+  const L = MF_LEN[li];
+  let near = 0;
+  for (const f of MF) if (f.x > offX - L && f.x < offX + VW + L && f.y > offY - L && f.y < offY + VH + L) near++;
+  if (near >= MF_WANT[li] || MF.length >= mfCap(li) || rnd() > 0.5) return;
   // just out of sight beside the view, heading into it
-  const L = MF_LEN[li], side = rnd() < 0.5 ? -1 : 1, x = side < 0 ? offX - 0.55 * L : offX + VW + 0.55 * L, xi = clamp(Math.floor(x - side * 0.3 * L), 0, W - 1);
+  const side = rnd() < 0.5 ? -1 : 1, x = side < 0 ? offX - 0.55 * L : offX + VW + 0.55 * L, xi = clamp(Math.floor(x - side * 0.3 * L), 0, W - 1);
   for (let tries = 0; tries < 12; tries++) {
-    const y = L * 0.3 + rnd() * (H - L * 0.6), yi = Math.floor(y), j = yi * W + xi;
+    const y = clamp(offY + L * 0.3 + rnd() * (VH - L * 0.6), L * 0.3, H - L * 0.6), yi = Math.floor(y), j = yi * W + xi;
     if (yi < 0 || yi >= H || type[j] !== WATER || bg[j]) continue;
     const f = mfNew(x, y, 0.6 + rnd() * 0.3, (FISH_ADULT + ri(40)) * 1024, 0, -side);
     if (mfFits(f, x, y, f.dir)) { MF.push(f); return; }
@@ -1211,7 +1234,7 @@ function mfStep() {
     const vx = f.x - f.dir * 0.22 * L, vy = f.y + 0.14 * L;
     if (f.gut >= MF_GUT[li]) { f.gut -= MF_GUT[li]; mfDrop(vx, vy, MF_POO[li], DETRITUS); mfDrop(vx, vy - 1, MF_POO[li] * 2, NUTR); }
     // spawning: grown and well fed, a clutch of roe
-    if (f.g >= 1 && f.food > 0.8 && rnd() < 0.00008 && MF.length < MF_MAX[li] - 2 && lastCounts[EGG] < 40) { mfDrop(vx, vy + 1, 3 + ri(3), EGG); f.food -= 0.3; }
+    if (f.g >= 1 && f.food > 0.8 && rnd() < 0.00008 && MF.length < mfCap(li) - 2 && lastCounts[EGG] < 40 * areaK) { mfDrop(vx, vy + 1, 3 + ri(3), EGG); f.food -= 0.3; }
     // gone out of the window
     if (f.x < -0.6 * L || f.x > W + 0.6 * L || f.y < -0.6 * L || f.y > H + 0.6 * L) mfLeave(q);
   }
@@ -1344,7 +1367,7 @@ function microbeUpd(x, y, i) {
   if (life[i] === 0 && rnd() < 0.002) { if (rnd() < 0.4) spawn(i, DETRITUS); else { spawn(i, WATER); aux[i] |= NUTR; } return; }
   const n = rn(x, y);
   if (n < 0 || type[n] !== WATER) return;
-  if (life[i] > 120 && lastCounts[MICROBE] < 4000 && rnd() < 0.1) { spawn(n, MICROBE); life[n] = life[i] >> 1; life[i] >>= 1; return; }
+  if (life[i] > 120 && lastCounts[MICROBE] < 4000 * areaK && rnd() < 0.1) { spawn(n, MICROBE); life[n] = life[i] >> 1; life[i] >>= 1; return; }
   // swimming: a run in one direction (aux), tumbling now and then; one in a film mostly stays put
   if (rnd() < (film ? 0.04 : 0.5)) { const d = aux[i] & 7, j = i + NX[ORTHO[d & 3]] + NY[ORTHO[d & 3]] * W; if (rnd() < 0.08) aux[i] = ri(4); if (j >= 0 && j < N && type[j] === WATER) swap(i, j); else aux[i] = ri(4); }
 }
@@ -1369,7 +1392,7 @@ function algaUpd(x, y, i) {
     const st = aux[i] & 3, v = rnd(), n = st && v < 0.3 && y > 0 ? i - W : !st && v < 0.2 && y + 1 < H ? i + W : rn(x, y);
     if (n < 0 || type[n] !== WATER) return;
     if ((aux[n] & NUTR) && (aux[i] & 3) < 3) { aux[n] &= ~NUTR; aux[i]++; return; }
-    if (life[i] > 160 && (aux[i] & 3) && lastCounts[ALGA] < 4000 && rnd() < 0.2) { aux[i]--; spawn(n, ALGA); life[n] = life[i] >> 1; life[i] >>= 1; return; }
+    if (life[i] > 160 && (aux[i] & 3) && lastCounts[ALGA] < 4000 * areaK && rnd() < 0.2) { aux[i]--; spawn(n, ALGA); life[n] = life[i] >> 1; life[i] >>= 1; return; }
     swap(i, n);
   }
 }
@@ -1551,7 +1574,7 @@ function genUpd(x, y, i) {
   if (shade[i] === 1 && e === LAVA) { volcano(i); return; }
   let rate = life[i] ? life[i] / 256 : 0.2;
   if (e === FISH || e === BEE || e === MICROBE || e === ALGA) {
-    if (lastCounts[e] > (e === BEE ? 40 : e === FISH ? 60 : 1500)) return;
+    if (lastCounts[e] > (e === BEE ? 40 : e === FISH ? 60 : 1500) * areaK) return;
     rate *= 0.06;
     if (e === BEE && vel[i] > 0 && rnd() < 0.02) { rate = 1; vel[i]--; } // nectar brought home raises another bee
   }
@@ -1623,7 +1646,7 @@ const PLANTISH = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS, FOREST].forEach
 const HOLDS = new Uint8Array(NT).fill(1);
 [EMPTY, PLANT, LEAF, FLOWER, MOSS, WATER, OIL, ACID, LAVA, STEAM, SMOKE, CLOUD, FIRE, FISH, BEE, SEED, FOREST, MICROBE, ALGA, DETRITUS, EGG].forEach(t => HOLDS[t] = 0);
 let held = new Uint32Array(0), heldQ = new Int32Array(0), heldGen = 0;
-function wither(i) { type[i] = LITTER; aux[i] = 0; life[i] = 0; vel[i] = 0; stamp[i] = tk; }
+function wither(i) { type[i] = LITTER; aux[i] = 0; life[i] = 0; vel[i] = 0; stamp[i] = tk; wake(i); }
 function plantSupport() {
   if (held.length !== N) { held = new Uint32Array(N); heldQ = new Int32Array(N); }
   const g = ++heldGen;
@@ -1677,11 +1700,27 @@ function dark(x, y) { return lightMap[y * W + x] === 0; }
 // built over open sky leaves sky under it, ground dug out while still covered keeps its backdrop,
 // and breaking through a cave roof turns the column below the hole to sky. A column whose top
 // edge is underground can't see up, so it is left as it is.
+// Ground still to load (UNLOADED) counts as open above the land's generated surface, as all of
+// the sky above the window does, and as roofing below it.
+// skyTop[x] is the row where the column's walk last stopped. Everything above it has no backdrop,
+// and only loading or shifting the window can give a cell one back (skyStale), so while that cell
+// is still there (or the column was open all the way down) there is nothing new to clear.
+let skyTop = new Int32Array(0), skyStale = true;
 function openSky() {
-  const topY = (woy + 0.5) * scaleOf(level);
+  const sc = scaleOf(level), topY = (woy + 0.5) * sc, full = skyStale || skyTop.length !== W;
+  if (skyTop.length !== W) skyTop = new Int32Array(W);
+  skyStale = false;
   for (let x = 0; x < W; x++) {
     if (woy > rowMin(level) && topY > surfY[x] + 2) continue;
-    for (let i = x; i < N && !OPAQUE[type[i]]; i += W) if (bg[i]) bg[i] = 0;
+    if (!full) { const r = skyTop[x]; if (r >= H) continue; const t = type[r * W + x]; if (OPAQUE[t] || t === PEND) continue; }
+    const land = Math.max(0, Math.floor(surfY[x] / sc - woy) - 2) * W + x;
+    let y = 0;
+    for (let i = x; i < N; i += W, y++) {
+      const t = type[i];
+      if (OPAQUE[t] || (t === PEND && i >= land)) break;
+      if (bg[i]) bg[i] = 0;
+    }
+    skyTop[x] = y;
   }
 }
 
@@ -1739,45 +1778,57 @@ function thermal(i, t, x, y) {
 }
 // One sweep per tick: each cell trades heat with its right and lower neighbours, so every
 // pair is visited once and the heat that leaves one cell arrives in the other. Rows of
-// empty sky already at the air's temperature are skipped, with a full refresh every 8 ticks.
+// empty sky already at the air's temperature are skipped, with a full refresh every 8 ticks,
+// and so are chunks off-screen whose temperatures have settled (heatRun, see schedule): a chunk
+// where something warmed or cooled noticeably stays awake, and wakes the chunk it passes heat to.
 let quiet = new Uint8Array(0);
 function heatPass() {
-  const T = temp, ty = type;
+  const T = temp, ty = type, run = heatRun, HA = slotHeat;
   if (quiet.length !== H) quiet = new Uint8Array(H);
   for (let y = 0; y < H; y++) {
-    const row = y * W, down = y + 1 < H;
+    const row = y * W, down = y + 1 < H, sr = ((y / S) | 0) * wcw, below = y % S === S - 1 && down ? wcw : 0;
     if (quiet[y] && (!down || quiet[y + 1]) && ((tick + y) & 7) !== 0) {
       let x = 0;
       while (x < W && ty[row + x] === 0) x++;
       if (x === W) continue;
     }
     let calm = 1;
-    for (let x = 0; x < W; x++) {
-      const i = row + x, a = ty[i], aT = amb[i] + dayVar;
-      let ti = T[i];
-      if (a === 0) { const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
-      else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
-      else if (a === LAVA) { const g = gref[i]; if (g > 500) ti += (g - ti) * GROUND_RELAX; }
-      else if (a === SNOW) {
-        const up = y > 0 && ty[i - W] === 0;
-        if (up || (x > 0 && ty[i - 1] === 0) || (x + 1 < W && ty[i + 1] === 0)) ti += (aT + (up && lightMap[i - W] ? SOLAR * sun : 0) - ti) * SNOW_AIR;
-      }
-      const ca = COND[a];
-      if (ca !== 0) {
-        if (x + 1 < W) {
-          const j = i + 1, b = ty[j], k = ca * COND[b];
-          if (k !== 0) { const d = ti - T[j]; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; } }
+    for (let bx = 0; bx < wcw; bx++) {
+      if (!run[sr + bx]) continue;
+      let warm = 0, side = 0, under = 0;
+      const xe = bx + 1 < wcw ? bx * S + S - 1 : -1;
+      for (let x = bx * S, x1 = x + S; x < x1; x++) {
+        const i = row + x, a = ty[i], aT = amb[i] + dayVar, was = T[i];
+        let ti = was;
+        // a cloud is air with droplets in it: it keeps the air's temperature (and leaves it behind as it drifts)
+        if (a === 0 || a === CLOUD) { const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
+        else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
+        else if (a === LAVA) { const g = gref[i]; if (g > 500) ti += (g - ti) * GROUND_RELAX; }
+        else if (a === SNOW) {
+          const up = y > 0 && ty[i - W] === 0;
+          if (up || (x > 0 && ty[i - 1] === 0) || (x + 1 < W && ty[i + 1] === 0)) ti += (aT + (up && lightMap[i - W] ? SOLAR * sun : 0) - ti) * SNOW_AIR;
         }
-        if (down) {
-          const j = i + W, b = ty[j], tj = T[j];
-          // still air barely conducts, but warm air under cooler air rises and carries its heat up
-          const k = (a === 0 && b === 0 && tj > ti) ? CONVECT : ca * COND[b];
-          if (k !== 0) { const d = ti - tj; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; } }
+        const ca = COND[a];
+        if (ca !== 0) {
+          if (x + 1 < W) {
+            const j = i + 1, b = ty[j], k = ca * COND[b];
+            if (k !== 0) { const d = ti - T[j]; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] += q * ICAP[b]; if (x === xe && (q > 0.05 || q < -0.05)) side = 1; } }
+          }
+          if (down) {
+            const j = i + W, b = ty[j], tj = T[j];
+            // still air barely conducts, but warm air under cooler air rises and carries its heat up
+            const k = (a === 0 && b === 0 && tj > ti) ? CONVECT : ca * COND[b];
+            if (k !== 0) { const d = ti - tj; if (d > 0.1 || d < -0.1) { const q = d * k; ti -= q * ICAP[a]; T[j] = tj + q * ICAP[b]; if (below && (q > 0.05 || q < -0.05)) under = 1; } }
+          }
         }
+        T[i] = ti;
+        if ((ti - was > 0.05 || was - ti > 0.05) && a !== 0 && a !== CLOUD) warm = 1; // the air's own drift is weather, not news
+        if (a !== 0 || ti - aT > 0.3 || aT - ti > 0.3) calm = 0;
+        if (ti > HI[a] || ti < LO[a]) thermal(i, a, x, y);
       }
-      T[i] = ti;
-      if (a !== 0 || ti - aT > 0.3 || aT - ti > 0.3) calm = 0;
-      if (ti > HI[a] || ti < LO[a]) thermal(i, a, x, y);
+      if (warm) HA[sr + bx] = tick;
+      if (side) HA[sr + bx + 1] = tick;
+      if (under) HA[sr + bx + below] = tick;
     }
     quiet[y] = calm;
   }
@@ -1941,28 +1992,58 @@ function driftVeil(d) {
   veilN = left;
 }
 
+// Which chunks of the window run this tick: those in and near the view always; one off-screen
+// only while something in it has moved in the last WAKE ticks (or something on its edge with a
+// chunk next door, see wake), and otherwise one tick in DOZE (staggered), so slow changes (a
+// plant growing, a puddle drying) still go on out there and wake it when they move something.
+// Heat keeps its own clock the same way: a chunk whose temperatures have settled is left be.
+const WAKE = 40, DOZE = 16;
+function schedule() {
+  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
+    const s = by * wcw + bx;
+    if (!winChunks[s]) { slotRun[s] = heatRun[s] = 0; continue; }
+    const on = slotLive[s] || (tick + bx * 7 + by * 5) % DOZE === 0, near = slotDist[s] <= wakeR;
+    const r = slotRun[s] = on || (near && tick - slotAct[s] < WAKE) ? 1 : 0;
+    heatRun[s] = on || (near && tick - slotHeat[s] < WAKE) ? 1 : 0;
+    if (r) slotCnt.fill(0, s * NT, s * NT + NT);
+  }
+}
 function step() {
   tick++; tk = (tick % 65535) + 1;
   env();
   if (boomQ.length) { const q = boomQ.splice(0, 12); for (let k = 0; k < q.length; k += 3) explode(q[k], q[k + 1], q[k + 2]); }
-  counts.fill(0);
+  schedule();
+  const run = slotRun, sc = slotCnt;
   for (let y = H - 1; y >= 0; y--) {
-    const row = y * W;
+    const row = y * W, sr = ((y / S) | 0) * wcw;
     if (rnd() < 0.5) {
-      for (let x = 0; x < W; x++) { const i = row + x, t = type[i]; if (t) { counts[t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+      for (let bx = 0; bx < wcw; bx++) {
+        const s = sr + bx;
+        if (!run[s]) continue;
+        const c0 = s * NT, x1 = bx * S + S;
+        for (let x = bx * S; x < x1; x++) { const i = row + x, t = type[i]; if (t) { sc[c0 + t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+      }
     } else {
-      for (let x = W - 1; x >= 0; x--) { const i = row + x, t = type[i]; if (t) { counts[t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+      for (let bx = wcw - 1; bx >= 0; bx--) {
+        const s = sr + bx;
+        if (!run[s]) continue;
+        const c0 = s * NT, x0 = bx * S;
+        for (let x = x0 + S - 1; x >= x0; x--) { const i = row + x, t = type[i]; if (t) { sc[c0 + t]++; if (ACTIVE[t] && stamp[i] !== tk) upd(t, x, y, i); } }
+      }
     }
   }
   heatPass();
   releaseBank();
-  if (tick % 20 === 0) updateLight();
+  if (tick % 20 === 0 || lightStale) { updateLight(); lightStale = false; }
   openSky();
   if (tick % 30 === 15) plantSupport();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
   if (microTier) mfStep();
+  // what each chunk held when it last ran (a sleeping chunk has not changed since)
+  counts.fill(0);
+  for (let s = 0; s < nS; s++) if (winChunks[s]) { const c0 = s * NT; for (let t = 1; t < NT; t++) counts[t] += sc[c0 + t]; }
   lastCounts.set(counts);
 }
 
@@ -3393,8 +3474,71 @@ function dropLoose() {
 }
 function storedChunks() { let n = 0; for (const m of MAPS) for (const c of m.values()) if (c.stored) n++; return n; }
 
-/* ---------- the simulation window around the camera ---------- */
+/* ---------- the simulation window around the camera ----------
+   The simulation runs well past the edges of the view, about a screen further each way, so
+   ground panned into view has been running all along: water has found its level, sand has
+   slid, fish have swum about. The window is a grid of chunk slots. Slots in and near the view
+   (within MARGIN) always run; one further out sleeps while nothing in or next to it moves (see
+   schedule). Only the slots near the view are loaded straight away: the rest are UNLOADED,
+   which nothing crosses, until prefetch loads them in the frames' spare time. */
 let level = 0, camX = 0, camY = 0, VW = 0, VH = 0, wcx0 = 0, wcy0 = 0, wcw = 0, wch = 0, wox = 0, woy = 0, offX = 0, offY = 0;
+// per slot: the last tick something changed in it, whether it runs this tick, whether it is in
+// or near the view, and its cells' counts by type when it last ran; per cell: its slot, and which
+// of its slot's edges it lies on (bits 1 left, 2 right, 4 top, 8 bottom)
+let nS = 0, SLOTOF = new Uint16Array(0), EDGEOF = new Uint8Array(0), slotAct = new Int32Array(0), slotRun = new Uint8Array(0), slotLive = new Uint8Array(0), slotCnt = new Uint32Array(0);
+// the same for heat: the last tick a temperature in it moved, and whether its heat runs this tick
+let slotHeat = new Int32Array(0), heatRun = new Uint8Array(0);
+// how many slots out from those near the view a slot can be and still wake: it shrinks when ticks
+// run long on this machine and grows back when there is time to spare (see frame)
+let slotDist = new Uint8Array(0), wakeR = 8;
+// areaK: the window's size against the 400x320 one the population caps were set for
+let areaK = 1, lightStale = false;
+const WIN_MAX = 520000;
+function reachOf() {
+  let rx = VW, ry = VH;
+  while ((VW + 2 * rx) * (VH + 2 * ry) > WIN_MAX) { rx *= 0.92; ry *= 0.92; }
+  return [Math.max(MARGIN + S, Math.round(rx)), Math.max(MARGIN + S, Math.round(ry))];
+}
+function slotArrays() {
+  nS = wcw * wch;
+  SLOTOF = new Uint16Array(N); EDGEOF = new Uint8Array(N);
+  for (let y = 0; y < H; y++) {
+    const r = ((y / S) | 0) * wcw, row = y * W, v = y % S, ev = (v === 0 && y > 0 ? 4 : 0) | (v === S - 1 && y + 1 < H ? 8 : 0);
+    for (let x = 0; x < W; x++) { const u = x % S; SLOTOF[row + x] = r + ((x / S) | 0); EDGEOF[row + x] = ev | (u === 0 && x > 0 ? 1 : 0) | (u === S - 1 && x + 1 < W ? 2 : 0); }
+  }
+  slotAct = new Int32Array(nS).fill(-1e9); slotRun = new Uint8Array(nS); slotLive = new Uint8Array(nS); slotCnt = new Uint32Array(nS * NT);
+  slotHeat = new Int32Array(nS).fill(-1e9); heatRun = new Uint8Array(nS); slotDist = new Uint8Array(nS);
+  areaK = Math.max(1, N / 128000);
+}
+// the slots in or within MARGIN of the view
+function markLive() {
+  slotLive.fill(0);
+  const x0 = Math.max(0, Math.floor((offX - MARGIN) / S)), x1 = Math.min(wcw - 1, Math.floor((offX + VW + MARGIN - 1) / S));
+  const y0 = Math.max(0, Math.floor((offY - MARGIN) / S)), y1 = Math.min(wch - 1, Math.floor((offY + VH + MARGIN - 1) / S));
+  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) {
+    const d = Math.max(x0 - bx, bx - x1, y0 - by, by - y1, 0);
+    slotDist[by * wcw + bx] = Math.min(255, d);
+    if (!d) slotLive[by * wcw + bx] = 1;
+  }
+}
+function loadLive() { for (let s = 0; s < nS; s++) if (slotLive[s] && !winChunks[s]) loadSlot(s % wcw, (s / wcw) | 0, true); }
+// a slot still to load: UNLOADED cells, which nothing moves into, burns, dissolves or conducts heat to
+function pendSlot(bx, by) {
+  const s = by * wcw + bx, x0 = bx * S, y0 = by * S;
+  winChunks[s] = null;
+  for (let v = 0; v < S; v++) {
+    const r = (y0 + v) * W + x0, e = r + S;
+    type.fill(PEND, r, e); life.fill(0, r, e); aux.fill(0, r, e); shade.fill(0, r, e); vel.fill(0, r, e); stamp.fill(0, r, e); edit.fill(0, r, e);
+    bg.fill(0, r, e); stars.fill(0, r, e); veil.fill(0, r, e); temp.fill(20, r, e); amb.fill(20, r, e); gref.fill(20, r, e);
+  }
+  slotCnt.fill(0, s * NT, s * NT + NT);
+}
+// slide a per-slot array (per values a slot) one slot sideways or up and down, as the window moves
+function shiftGrid(a, per, dx, dy) {
+  const rl = wcw * per;
+  if (dx) for (let by = 0; by < wch; by++) { const r = by * rl; if (dx > 0) a.copyWithin(r, r + per, r + rl); else a.copyWithin(r + per, r, r + rl - per); }
+  if (dy) { if (dy > 0) a.copyWithin(0, rl); else a.copyWithin(rl, 0, a.length - rl); }
+}
 // amb: each cell's air temperature before the day's swing; cbL: each column's cloud base, as an
 // absolute row at this level (steam above it turns to cloud)
 let winChunks = [], cbL = new Float32Array(0);
@@ -3411,13 +3555,15 @@ function blockSum(bx, by) {
   for (let v = 0; v < S; v++) { const r = (by * S + v) * W + bx * S; for (let u = 0; u < S; u++) h = Math.imul(h ^ (type[r + u] | (edit[r + u] << 6) | (bg[r + u] << 14)), 16777619); }
   return h;
 }
-function loadSlot(bx, by) {
-  const c = getChunk(level, wcx0 + bx, wcy0 + by), sc = scaleOf(level);
+function loadSlot(bx, by, inPlace) {
+  const c = getChunk(level, wcx0 + bx, wcy0 + by), sc = scaleOf(level), s = by * wcw + bx;
   c.win = true;
-  winChunks[by * wcw + bx] = c;
+  winChunks[s] = c;
+  slotAct[s] = tick; slotHeat[s] = tick; lightStale = true; skyStale = true;
   const x0 = bx * S, y0 = by * S;
   for (let v = 0; v < S; v++) {
     const gy = y0 + v, wrow = gy * W + x0, cr = v * S, ly = woy + gy;
+    if (inPlace) for (let i = wrow; i < wrow + S; i++) if (veil[i]) cloudBank += veil[i]; // cloud that slipped behind it while it waited
     type.set(c.type.subarray(cr, cr + S), wrow); life.set(c.life.subarray(cr, cr + S), wrow); aux.set(c.aux.subarray(cr, cr + S), wrow);
     shade.set(c.shade.subarray(cr, cr + S), wrow); temp.set(c.temp.subarray(cr, cr + S), wrow); bg.set(c.bg.subarray(cr, cr + S), wrow);
     edit.set(c.edit.subarray(cr, cr + S), wrow);
@@ -3459,19 +3605,23 @@ function buildWindow() {
   const cy0 = rowMin(level) / S, cy1 = rowMax(level) / S;
   wetK = level >= 2 ? Math.pow(5, 1 - level) : 1;
   microTier = tierOf(level) === 0;
-  wcw = Math.ceil((VW + 2 * MARGIN) / S) + 1;
-  wch = Math.min(Math.ceil((VH + 2 * MARGIN) / S) + 1, cy1 - cy0);
+  const [rx, ry] = reachOf();
+  wcw = Math.ceil((VW + 2 * rx) / S) + 1;
+  wch = Math.min(Math.ceil((VH + 2 * ry) / S) + 1, cy1 - cy0);
   wcx0 = Math.floor((camX + VW / 2) / S - wcw / 2);
   wcy0 = clamp(Math.floor((camY + VH / 2) / S - wch / 2), cy0, cy1 - wch);
   alloc(wcw * S, wch * S);
+  slotArrays();
   wox = wcx0 * S; woy = wcy0 * S;
   surfY = new Float32Array(W); cbL = new Float32Array(W); quiet = new Uint8Array(H);
   for (let x = 0; x < W; x++) colEnv(x);
-  winChunks = new Array(wcw * wch).fill(null);
-  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) loadSlot(bx, by);
-  nf = 0; boomQ.length = 0; counts.fill(0); lastCounts.fill(0); cloudBank = 0;
+  winChunks = new Array(nS).fill(null);
   offX = camX - wox; offY = camY - woy;
-  updateLight();
+  markLive();
+  // what is near the view now; the rest over the next frames (prefetch)
+  for (let by = 0; by < wch; by++) for (let bx = 0; bx < wcw; bx++) { if (slotLive[by * wcw + bx]) loadSlot(bx, by); else pendSlot(bx, by); }
+  nf = 0; boomQ.length = 0; counts.fill(0); lastCounts.fill(0); cloudBank = 0;
+  updateLight(); lightStale = false;
   openSky();
   mfSync();
   dropLoose();
@@ -3486,17 +3636,19 @@ function shiftWindow(dx, dy) {
     for (const a of A) for (let y = 0; y < H; y++) { const r = y * W; if (dx > 0) a.copyWithin(r, r + S, r + W); else a.copyWithin(r + S, r, r + W - S); }
     for (const a of [cbL, surfY]) { if (dx > 0) a.copyWithin(0, S); else a.copyWithin(S, 0, W - S); }
     for (let by = 0; by < wch; by++) { const row = winChunks.slice(by * wcw, by * wcw + wcw); if (dx > 0) { row.shift(); row.push(null); } else { row.pop(); row.unshift(null); } for (let bx = 0; bx < wcw; bx++) winChunks[by * wcw + bx] = row[bx]; }
+    for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [slotCnt, NT]]) shiftGrid(a, per, dx, 0);
     wcx0 += dx; wox = wcx0 * S;
     for (let x = enter * S; x < enter * S + S; x++) colEnv(x);
-    for (let by = 0; by < wch; by++) loadSlot(enter, by);
+    for (let by = 0; by < wch; by++) pendSlot(enter, by);
   }
   if (dy) {
     const leave = dy > 0 ? 0 : wch - 1, enter = dy > 0 ? wch - 1 : 0;
     for (let bx = 0; bx < wcw; bx++) saveSlot(bx, leave);
     for (const a of A) { if (dy > 0) a.copyWithin(0, S * W); else a.copyWithin(S * W, 0, N - S * W); }
     if (dy > 0) { winChunks.splice(0, wcw); winChunks.push(...new Array(wcw).fill(null)); } else { winChunks.splice(winChunks.length - wcw, wcw); winChunks.unshift(...new Array(wcw).fill(null)); }
+    for (const [a, per] of [[slotAct, 1], [slotHeat, 1], [slotLive, 1], [slotCnt, NT]]) shiftGrid(a, per, 0, dy);
     wcy0 += dy; woy = wcy0 * S;
-    for (let bx = 0; bx < wcw; bx++) loadSlot(bx, enter);
+    for (let bx = 0; bx < wcw; bx++) pendSlot(bx, enter);
   }
   // loose things in flight and the pointer move with the grid
   const sx = dx * S, sy = dy * S;
@@ -3512,8 +3664,7 @@ function shiftWindow(dx, dy) {
   for (const f of MF) { f.x -= sx; f.y -= sy; if (f.tx >= 0) { f.tx -= sx; f.ty -= sy; } }
   mfSync();
   quiet.fill(0);
-  updateLight();
-  openSky();
+  lightStale = true; skyStale = true;
   dropLoose();
 }
 // The window is not a wall. A mote leaving it (falling out of the bottom, flowing or sliding
@@ -3550,15 +3701,17 @@ function ensureView() {
   clampCam();
   const cy0 = rowMin(level) / S, cy1 = rowMax(level) / S;
   if (Math.abs(camX + VW / 2 - (wox + W / 2)) > W * 2 || Math.abs(camY + VH / 2 - (woy + H / 2)) > H * 2) { saveWindow(); buildWindow(); }
-  for (let guard = 0; guard < 80; guard++) {
-    const ox = camX - wox, oy = camY - woy;
-    if (ox < MARGIN) shiftWindow(-1, 0);
-    else if (ox + VW > W - MARGIN) shiftWindow(1, 0);
-    else if (oy < MARGIN && wcy0 > cy0) shiftWindow(0, -1);
-    else if (oy + VH > H - MARGIN && wcy0 + wch < cy1) shiftWindow(0, 1);
+  const give = S * 0.75;
+  for (let guard = 0; guard < 160; guard++) {
+    const dx = camX + VW / 2 - (wox + W / 2), dy = camY + VH / 2 - (woy + H / 2);
+    if (dx < -give) shiftWindow(-1, 0);
+    else if (dx > give) shiftWindow(1, 0);
+    else if (dy < -give && wcy0 > cy0) shiftWindow(0, -1);
+    else if (dy > give && wcy0 + wch < cy1) shiftWindow(0, 1);
     else break;
   }
   offX = camX - wox; offY = camY - woy;
+  markLive(); loadLive();
   dirty = true; uiDirty = true;
 }
 function panBy(dx, dy) { panVX = panVX * 0.6 + dx * 0.4; panVY = panVY * 0.6 + dy * 0.4; camX += dx; camY += dy; ensureView(); }
@@ -3567,6 +3720,13 @@ function panBy(dx, dy) { panVX = panVX * 0.6 + dx * 0.4; panVY = panVY * 0.6 + d
 let panVX = 0, panVY = 0;
 function prefetch(budget) {
   const t0 = performance.now(), cy0 = rowMin(level) / S, cy1 = rowMax(level) / S;
+  const wait = [], vx = (offX + VW / 2) / S - 0.5, vy = (offY + VH / 2) / S - 0.5;
+  for (let s = 0; s < nS; s++) if (!winChunks[s]) { const bx = s % wcw, by = (s / wcw) | 0; wait.push([bx, by, (bx - vx) ** 2 + (by - vy) ** 2]); }
+  if (wait.length) {
+    wait.sort((a, b) => a[2] - b[2]);
+    for (const [bx, by] of wait) { loadSlot(bx, by, true); if (performance.now() - t0 > budget) return; }
+    mfSync();
+  }
   const ring = [];
   for (let by = -1; by <= wch; by++) for (let bx = -1; bx <= wcw; bx++) {
     if (bx >= 0 && bx < wcw && by >= 0 && by < wch) continue;
@@ -4269,8 +4429,10 @@ function placeHere() { return world.blank ? 'blank' : BIOMES[biomeAt((camX + VW 
 function updHud(now) {
   const h = Math.floor(dayT * 24), m = Math.floor((dayT * 24 - h) * 60);
   const wa = Math.abs(wind) < 0.12 ? '--' : wind > 0 ? (wind > 0.5 ? '>>' : '>') : (wind < -0.5 ? '<<' : '<');
-  let motes = nf, green = lastCounts[PLANT] + lastCounts[LEAF] + lastCounts[FLOWER] + lastCounts[MOSS];
-  for (let t = 1; t < NT; t++) if (CAT[t] !== C_STATIC) motes += lastCounts[t];
+  const vc = viewCounts();
+  let motes = 0, green = vc[PLANT] + vc[LEAF] + vc[FLOWER] + vc[MOSS];
+  for (let t = 1; t < NT; t++) if (CAT[t] !== C_STATIC) motes += vc[t];
+  for (let k = 0; k < nf; k++) { const x = fx[k] - offX, y = fy[k] - offY; if (x >= 0 && y >= 0 && x < VW && y < VH) motes++; }
   const state = running ? '' : 'PAUSED  ';
   hudA.textContent = state + LEVEL_NAME[level] + '  DAY ' + dayN + ' ' + pad(h) + ':' + pad(m) + '  WIND ' + wa + '  ' + fmt(motes) + ' MOTES  ' + fmt(green) + ' GREEN';
   const place = placeHere();
@@ -4284,7 +4446,14 @@ function updHud(now) {
   if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
   fpsEl.textContent = running && !suspended ? fps + ' FPS' : '';
 }
-let raf = 0, last = 0, acc = 0;
+// what is in view, by type
+const VCNT = new Uint32Array(NT);
+function viewCounts() {
+  VCNT.fill(0);
+  for (let y = Math.max(0, offY); y < Math.min(H, offY + VH); y++) { const r = y * W; for (let x = Math.max(0, offX); x < Math.min(W, offX + VW); x++) VCNT[type[r + x]]++; }
+  return VCNT;
+}
+let raf = 0, last = 0, acc = 0, tickAvg = 0, tuneN = 0;
 function frame(now) {
   raf = requestAnimationFrame(frame);
   let dt = now - last; last = now;
@@ -4297,6 +4466,16 @@ function frame(now) {
     while (acc >= TICK) {
       step(); acc -= TICK; stepped++;
       if (performance.now() - t0 > 14) { acc = Math.min(acc, TICK); break; }
+    }
+    // keep ticks inside the frame: off-screen activity reaches less far when they run long
+    if (stepped) {
+      tickAvg += ((performance.now() - t0) / stepped - tickAvg) * 0.05;
+      if (++tuneN >= 20) {
+        tuneN = 0;
+        const budget = Math.min(4, 9 / SPEEDS[speedIdx]);
+        if (tickAvg > budget && wakeR > 0) wakeR--;
+        else if (tickAvg < budget * 0.6 && wakeR < 8) wakeR++;
+      }
     }
   }
   if (pt.down) {
@@ -4373,6 +4552,7 @@ window.__mote = {
   arrays: () => ({ type, life, aux, bg, temp, edit, veil }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
+  slots: () => ({ wcw, wch, live: Array.from(slotLive), run: Array.from(slotRun), heat: Array.from(heatRun), act: Array.from(slotAct), loaded: winChunks.map(c => c ? 1 : 0), dist: Array.from(slotDist), areaK, wakeR, tickAvg }), viewCounts: () => Object.fromEntries(LABEL.map((l, t) => [l, viewCounts()[t]]).filter(e => e[1])),
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
 };
 })();
