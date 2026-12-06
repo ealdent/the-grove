@@ -1634,7 +1634,9 @@ function genUpd(x, y, i) {
 const FLANK = new Uint8Array(NT); [0, BASALT, CINDER, ASH, SNOW, SOIL, SAND, STEAM, SMOKE, FIRE, MUD].forEach(t => FLANK[t] = 1);
 function eruption() { const slot = Math.floor(tick / 600); return hf(slot, 991, 3) < 0.22 ? 0.4 + hf(slot, 992, 3) : 0; }
 function volcano(i) {
-  const sc = scaleOf(level), cap = Math.max(2, Math.round(13 / sc)); // the crater is 13 ground cells deep
+  // the crater is 13 ground cells deep above the vent (from 25x in the vent is the two cells at
+  // the middle of the 1x one, a cell lower, so the column is that much taller)
+  const sc = scaleOf(level), cap = sc < 0.1 ? Math.round(14 / sc) - 1 : Math.max(2, Math.round(13 / sc));
   let j = i - W, n = 0;
   while (j >= 0 && type[j] === LAVA && n < cap) { j -= W; n++; }
   const power = eruption();
@@ -1645,7 +1647,7 @@ function volcano(i) {
   if (rnd() >= (life[i] / 256) * power) return;
   // magma rises from below too: a gap opened in the throat under the vent fills again
   if (i + W < N && (type[i + W] === 0 || CAT[type[i + W]] === C_GAS)) { spawn(i + W, LAVA); return; }
-  if (n >= cap) { spill(j + W, Math.min(200, Math.round(40 / sc))); return; }
+  if (n >= cap) { spill(j + W, Math.round(40 / sc), sc); return; }
   if (j < 0) return;
   const tj = type[j];
   if (tj === WATER) { spawn(j, STEAM); return; }
@@ -1654,15 +1656,18 @@ function volcano(i) {
   if ((tj === 0 || CAT[tj] === C_GAS) && rnd() < 0.08 * power) { const jy = (j / W) | 0; launch(j - jy * W + 0.5, jy - 0.6, (rnd() - 0.5) * 2.4, -2 - rnd() * 2.4 * power, LAVA, 0, ri(256)); }
 }
 // a full crater: walk out along the lake's surface to its edge and pour over, or melt in
-function spill(top, reach) {
+// (the rim is as many cells thick as the scale makes it, so up close a breach melts through that
+// many more cells a go: it opens in the same time at 25x as at 1x)
+function spill(top, reach, sc) {
   const y = (top / W) | 0, x = top - y * W, d = rnd() < 0.5 ? -1 : 1;
+  let melt = Math.max(1, Math.round(1 / sc));
   for (let k = 1; k < reach; k++) {
     const nx = x + d * k;
     if (nx < 0 || nx >= W) return;
     const j = y * W + nx, t = type[j];
     if (t === LAVA) { if (j + W < N && type[j + W] === 0) return; continue; } // already pouring over here
     if (t === 0 || CAT[t] === C_GAS) { spawn(j, LAVA); return; }
-    if (FLANK[t] || (t === ROCK && rnd() < 0.03)) spawn(j, LAVA);
+    if (FLANK[t] || (t === ROCK && rnd() < Math.min(1, 0.03 / sc))) { spawn(j, LAVA); if (--melt > 0) continue; }
     return;
   }
 }
