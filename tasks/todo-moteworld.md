@@ -274,3 +274,28 @@ obstacle (a trunk, a canopy, a cliff) held that row for as long as the wind blew
 cloudtest.mjs (blank world, steady west wind, 1,500 ticks): clouds end up past the tree (HEAD:
 48 cells still pinned) and over a 30-cell cliff (HEAD: 24 pinned); the tree's trunk matches a
 control tree's (52/52). physics, newfeat 14/14, interact 21/21, skytest 9/9, soak all biomes clean.
+
+## Abrupt biome borders (2026-12-05)
+Report (Frostbound/Hollow Deep at landscape scale): the change from one biome to the next is a
+straight vertical seam underground. Cause: only the ground line, temperature and top-layer depth
+blended across a border; cave size, moss, cave lakes, lava level, hot rock, pockets and sand
+lenses all switched at the border's midpoint column, as did trees, grass and clouds.
+
+- [x] Underground settings per biome (DEEPP) mixed by deepAt(X, Y) across a wider stretch
+      (+-0.22 of a region) along a border that wanders with depth; the lava, hot-rock and
+      cave-water levels also wobble where they slope, so they don't rule a straight line.
+- [x] Surface: each side's top layer thins out towards the other, sand lying over soil (no more
+      deep-sand cliffs against soil); trees come from either side by chance weighted to the
+      nearer one; grass, flowers, cacti and clouds thin out or fill in.
+- [x] Saves: chunks carry the generator version (13th field). An older chunk over coarse cells
+      that were never stored takes the new generator's cells as its baseline; a new chunk under
+      an older saved coarse chunk takes what that holds (hand edits still come down). Without
+      this, reconcile would redraw everything the new generator moved in 5x5 blocks.
+
+### Review
+blend.mjs (borders at landscape, HEAD vs new): glacier>cavern, cavern>volcano, cavern>dunes,
+glacier>dunes, dunes>oil all change gradually; others were already similar underneath.
+blendground.mjs: same at ground scale. blendsim.mjs: border stable over 2,400 ticks, pan cost
+0.29 vs 0.27 ms. genmig.mjs (save on HEAD, load on new): 8/8 incl. a ground-only save; with the
+migration removed, 5,701 saved cells and ~3,000 fresh cells get redrawn. newfeat 14/14,
+savetest 9/9, persist 5/5, zoomui 12/12, interact 21/21, skytest 8/8, physics, soak all clean.

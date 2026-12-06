@@ -1885,6 +1885,10 @@ const BIOMES = [
   { id: 'isles', name: 'SKY ISLES', temp: 20, trees: 0.45, grass: 0.62, flowers: 0.15, clouds: 0.68 },
   { id: 'blank', name: 'BLANK SLATE', temp: 20, trees: 0, grass: 0, flowers: 0, clouds: 9 },
 ];
+// what lies deep under each biome: cave threshold (lower is more cave), caves hold lava below,
+// rock runs warm below, rock runs hot below, caves hold water below, then how much moss rims
+// the caves, how many powder and oil pockets and drips there are, and how many sand lenses
+const DEEPP = BIOMES.map((b, i) => i === B_CAVERN ? [0.54, 880, 846, 862, 760, 1, 1, 0] : [0.7, 950, 922, 940, 1100, 0, 0, i === B_MEADOW ? 1 : 0]);
 function rawBiome(r) { return r === 0 ? world.start : h3(r, 11, 3) % NBIO; }
 function biomeOf(r) {
   if (world.blank) return B_BLANK;
@@ -1989,6 +1993,24 @@ function heightAt(X) {
   return w === 0 ? ha : ha * (1 - w) + biomeHeight(biomeOf(rb), X, rb) * w;
 }
 function biomeAt(X) { blendAt(X); return biomeOf(bW < 0.5 ? bRA : bRB); }
+// Underground, neighbouring regions shade into each other across a much wider stretch than the
+// ground line does, along a border that wanders with depth, so caves, cave lakes, moss and the
+// lava sea change over a hundred landscape cells instead of at one column. DP gets the mix.
+const DEEP = 0.22, DP = new Float32Array(8);
+function deepAt(X, Y) {
+  let e = X / REGION;
+  if (Math.abs(e - Math.round(e)) < DEEP + 0.08) e += (vn2(191, X / 150, Y / 80) - 0.5) * 0.14;
+  const k = Math.round(e), dd = e - k;
+  let a, b = -1, w = 0;
+  if (dd > -DEEP && dd < DEEP) { a = biomeOf(k - 1); b = biomeOf(k); w = sstep(-DEEP, DEEP, dd); } else a = biomeOf(Math.floor(e));
+  const A = DEEPP[a];
+  if (w === 0) { DP.set(A); return; }
+  const B = DEEPP[b];
+  for (let q = 0; q < 8; q++) DP[q] = A[q] + (B[q] - A[q]) * w;
+  // where those levels slope from one side's depth to the other's, they wander rather than rule a line
+  const j = (vn1(197, X / 31) - 0.5) * 112 * w * (1 - w);
+  DP[1] += j; DP[2] += j; DP[3] += j; DP[4] += j;
+}
 function spawnX() {
   const R = regionInfo(0);
   if (R.b === B_VOLCANO || R.b === B_ISLES) return R.c;
@@ -2012,7 +2034,8 @@ function treeAt(k) {
   let t = null;
   const bx = k * TS + 3 + hf(k, 401, 0) * (TS - 6);
   blendAt(bx);
-  const r = bW < 0.5 ? bRA : bRB, b = biomeOf(r), B = BIOMES[b];
+  // across a border either side's trees can stand, more of the nearer side's
+  const r = hf(k, 406, 0) < bW ? bRB : bRA, b = biomeOf(r), B = BIOMES[b];
   if (B.trees > 0 && b !== B_ISLES && hf(k, 402, 0) < B.trees) {
     const R = regionInfo(r), base = Math.max(heightAt(bx + 0.5), heightAt(bx + 1.5));
     const sl = Math.abs(heightAt(bx + 3) - heightAt(bx - 3)) / 6;
@@ -2045,23 +2068,29 @@ function topLayer(b, X, h, C) {
   }
   return ROCK;
 }
-function newCol() { return { X: 0, h: 0, b: 0, r: 0, R: null, temp: 20, wl: 1e9, fluid: WATER, under: false, topT: ROCK, topD: 0, slope: 0, snowD: 0, iceD: 0, isl: null, islTop: 0, islBot: 0, trees: [] }; }
+const TOPRANK = t => t === SAND ? 2 : t === SOIL ? 1 : 0;
+function newCol() { return { X: 0, h: 0, b: 0, r: 0, R: null, dunes: 0, lowT: ROCK, upD: 0, grass: 0, flowers: 0, clouds: 1, temp: 20, wl: 1e9, fluid: WATER, under: false, topT: ROCK, topD: 0, slope: 0, snowD: 0, iceD: 0, isl: null, islTop: 0, islBot: 0, trees: [] }; }
 const COL = newCol(), COLP = newCol();
 function colAt(X, C) {
   blendAt(X);
   const ra = bRA, rb = bRB, w = bW, ba = biomeOf(ra), bb = biomeOf(rb);
   C.X = X; C.r = w < 0.5 ? ra : rb; C.b = w < 0.5 ? ba : bb;
   const R = C.R = regionInfo(C.r), b = C.b;
-  C.temp = BIOMES[ba].temp * (1 - w) + BIOMES[bb].temp * w;
+  const Ba = BIOMES[ba], Bb = BIOMES[bb];
+  C.temp = Ba.temp * (1 - w) + Bb.temp * w;
+  C.grass = Ba.grass * (1 - w) + Bb.grass * w; C.flowers = Ba.flowers * (1 - w) + Bb.flowers * w; C.clouds = Ba.clouds * (1 - w) + Bb.clouds * w;
+  C.dunes = (ba === B_DUNES ? 1 - w : 0) + (bb === B_DUNES ? w : 0);
   const h = C.h = w === 0 ? biomeHeight(ba, X, ra) : biomeHeight(ba, X, ra) * (1 - w) + biomeHeight(bb, X, rb) * w;
   C.slope = Math.abs(heightAt(X + 2) - heightAt(X - 2)) / 4;
   C.wl = h > SEA ? SEA : 1e9; C.fluid = WATER;
   for (const p of R.ponds) if (Math.abs(X - p.x) < p.w + 1 && p.lvl < h && p.lvl < C.wl) { C.wl = p.lvl; C.fluid = p.fluid; }
   C.under = C.wl < h;
-  // the top layer comes from the dominant biome; its depth blends across a region boundary
-  C.topT = topLayer(b, X, h, C);
-  const dA = TOPD, dB = w === 0 ? dA : (topLayer(b === ba ? bb : ba, X, h, C), TOPD);
-  C.topD = Math.round(b === ba ? dA * (1 - w) + dB * w : dB * (1 - w) + dA * w);
+  // across a border each side's top layer thins out towards the other, sand lying over soil
+  let ta = topLayer(ba, X, h, C), da = TOPD * (1 - w), tb = ta, db = 0;
+  if (w > 0) { tb = topLayer(bb, X, h, C); db = TOPD * w; }
+  if (ta === tb) { da += db; db = 0; } else if (TOPRANK(tb) > TOPRANK(ta)) { const t = ta; ta = tb; tb = t; const q = da; da = db; db = q; }
+  const up = Math.round(da), all = Math.round(da + db);
+  C.topT = up ? ta : all ? tb : ROCK; C.lowT = tb; C.upD = up; C.topD = all;
   const surfT = C.temp - LAPSE * (SEA - h);
   C.snowD = !C.under && surfT < 0 ? (C.slope > 1.6 ? 1 : clamp(Math.round(2 - surfT / 5), 1, 7)) : 0;
   C.iceD = C.under && C.wl < SEA && C.temp - LAPSE * (SEA - C.wl) < 0 ? 2 : 0;
@@ -2080,9 +2109,7 @@ function cellAt(X, Y, s, C) {
   OT = 0; OA = 0; OL = 0; OBG = 0; OHZ = 0;
   const Xi = Math.floor(X), Yi = Math.floor(Y), Xc = Math.floor(X / s), Yc = Math.floor(Y / s), h = C.h, b = C.b, R = C.R;
   OSH = h3(Xc, Yc, 5 + level0(s)) & 255;
-  if (Y > 940) OHZ = 2; else if (Y > 922) OHZ = 1;
-  if (b === B_CAVERN) { if (Y > 862) OHZ = 2; else if (Y > 846) OHZ = 1; }
-  if (b === B_BLANK) { if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; } return; }
+  if (b === B_BLANK) { if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
   if (C.isl && Y >= C.islTop && Y <= C.islBot) { OT = Y < C.islTop + 3 ? SOIL : ROCK; return; }
   if (Y < h) {
     // standing water (sea, ponds, tar pits) with ice, kelp and fish
@@ -2119,14 +2146,17 @@ function cellAt(X, Y, s, C) {
     // a scattering of clouds along the cloud base, about as wet as the old one-screen worlds' skies
     if (Y > SEA - 200 && Y < CLOUD_BASE - 6) {
       const band = 1 - Math.abs(Y - (SEA - 173)) / 27, cn = vn2(151, X / 70, Y / 14) * 0.7 + vn2(152, X / 23, Y / 7) * 0.3;
-      const thr = BIOMES[b].clouds;
+      const thr = C.clouds;
       if (cn * (0.6 + 0.4 * band) > thr) { OT = CLOUD; OL = cn > thr + 0.08 ? 8 + (OSH % 5) : 3 + (OSH % 4); }
     }
     return;
   }
   // underground
   const d = Y - h;
-  OBG = d >= 1 ? (d < C.topD ? (C.topT === SAND ? 3 : 1) : 2) : 0;
+  const layer = d < C.upD ? C.topT : C.lowT;
+  OBG = d >= 1 ? (d < C.topD ? (layer === SAND ? 3 : 1) : 2) : 0;
+  deepAt(X, Y);
+  OHZ = Y > DP[3] ? 2 : Y > DP[2] ? 1 : 0;
   if (b === B_VOLCANO) {
     const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
     // the throat, the chamber and the crater bowl stay hot, so crust in the crater remelts and drains
@@ -2148,22 +2178,22 @@ function cellAt(X, Y, s, C) {
     const p = R.res, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry;
     if (ex * ex + ey * ey < 1) { OT = OIL; OBG = 2; OA = OSH & 1; return; }
   }
-  if (d < C.topD) { OT = C.topT; return; }
+  if (d < C.topD) { OT = layer; return; }
   if (OHZ !== 3 && isCave(X, Y, d, C, s)) { // no caves in the hot rock round a magma chamber and its throat
     OBG = 2;
-    if (Y > 950 || (b === B_CAVERN && Y > 880)) { OT = LAVA; return; }
-    if (b === B_CAVERN && Y > 760) { OT = WATER; OA = OSH & 1; return; }
-    if (b === B_CAVERN && CAVE_N < CAVE_T + 0.013) { OT = MOSS; OL = 60; }
+    if (Y > DP[1]) { OT = LAVA; return; }
+    if (Y > DP[4]) { OT = WATER; OA = OSH & 1; return; }
+    if (CAVE_N < CAVE_T + 0.013 * DP[5]) { OT = MOSS; OL = 60; }
     return;
   }
   const deep = d - C.topD;
-  if (b === B_CAVERN && deep > 30 && s < 2.5) {
-    const pn = vn2(171, X / 18, Y / 12);
-    if (pn > 0.86) { OT = POWDER; return; }
-    if (pn < 0.09) { OT = OIL; OA = OSH & 1; return; }
-    if ((h3(Xc, Yc, 211) % Math.max(2, Math.round(1400 / (s * s)))) === 0 && Y < 740 && isCave(X, Y + s, d + s, C, s)) { OT = GEN; OA = WATER; OL = 4; OSH = 0; return; }
+  if (DP[6] > 0 && deep > 30 && s < 2.5) {
+    const pn = vn2(171, X / 18, Y / 12), pw = DP[6];
+    if (pn > 1 - 0.14 * pw) { OT = POWDER; return; }
+    if (pn < 0.09 * pw) { OT = OIL; OA = OSH & 1; return; }
+    if ((h3(Xc, Yc, 211) % Math.max(2, Math.round(1400 / (s * s)))) === 0 && (h3(Xc, Yc, 212) & 255) < pw * 256 && Y < 740 && isCave(X, Y + s, d + s, C, s)) { OT = GEN; OA = WATER; OL = 4; OSH = 0; return; }
   }
-  if (b === B_MEADOW && deep > 22 && s < 2.5 && vn2(173, X / 22, Y / 15) > 0.84) { OT = SAND; return; }
+  if (DP[7] > 0 && deep > 22 && s < 2.5 && vn2(173, X / 22, Y / 15) > 1 - 0.16 * DP[7]) { OT = SAND; return; }
   OT = ROCK;
   const band = ((Y + vn1(181, X / 36) * 7 + vn2(182, X / 7, Y / 7) * 5) / 6) | 0;
   OSH = (OSH & 0xfc) | ((band & 1) << 1) | (h3(Xc >> 1, Yc >> 1, 183 + level0(s)) & 1);
@@ -2171,7 +2201,7 @@ function cellAt(X, Y, s, C) {
 let CAVE_N = 0, CAVE_T = 0;
 function isCave(X, Y, d, C, s) {
   if (d - C.topD <= 9 || (C.under && d < 26)) return false;
-  CAVE_T = (C.b === B_CAVERN ? 0.54 : 0.7) - (Y > 930 ? 0.08 : 0);
+  CAVE_T = DP[0] - (Y > 930 ? 0.08 : 0); // DP from deepAt for this cell
   // the fine octave is narrower than a landscape cell, so there it is left at its average
   CAVE_N = vn2(161, X / 46, Y / 30) * 0.72 + (s < 2.5 ? vn2(162, X / 13, Y / 11) : 0.5) * 0.28;
   return CAVE_N > CAVE_T;
@@ -2181,15 +2211,15 @@ const level0 = s => s > 1.5 ? 1 : s < 0.7 ? 2 : 0;
 function cover(X, Y, s, C, top, ground) {
   if (Y < top - 12) return false;
   const gi = Math.floor(X);
-  if (C.b === B_DUNES && ground === SAND) {
+  if (C.dunes > 0 && ground === SAND) {
     const k = Math.floor(X / 23), cx = k * 23 + 6 + hf(k, 121, 0) * 11;
-    if (hf(k, 122, 0) < 0.4 && X >= cx && X < cx + 2 && Y >= top - 5 - hf(k, 123, 0) * 7) { OT = PLANT; OA = SP_CACTUS; return true; }
+    if (hf(k, 122, 0) < 0.4 * C.dunes && X >= cx && X < cx + 2 && Y >= top - 5 - hf(k, 123, 0) * 7) { OT = PLANT; OA = SP_CACTUS; return true; }
     return false;
   }
   if (ground !== SOIL || C.snowD) return false;
-  const B = BIOMES[C.b], g = hf(gi, 111, 0);
-  if (g >= B.grass) return false;
-  const flower = g < B.flowers;
+  const g = hf(gi, 111, 0);
+  if (g >= C.grass) return false;
+  const flower = g < C.flowers;
   let gh = flower ? 2 + Math.floor(hf(gi, 113, 0) * 4) : 1 + Math.floor(hf(gi, 112, 0) * 3);
   if (s < 1) gh *= 0.55 + 0.9 * hf(Math.floor(X / s), 114, gi); // separate blades up close
   if (Y < top - gh) return false;
@@ -2236,7 +2266,20 @@ function newChunk(L, cx, cy) {
   const n = S * S;
   return { L, cx, cy, type: new Uint8Array(n), life: new Uint8Array(n), aux: new Uint8Array(n), shade: new Uint8Array(n), edit: new Uint8Array(n),
     bg: new Uint8Array(n), hz: new Uint8Array(n), temp: new Float32Array(n), colT: new Float32Array(S), sig: new Uint16Array(CB * CB),
-    stored: false, dirty: false, win: false, base: 0, enc: null };
+    stored: false, dirty: false, win: false, base: 0, enc: null, gv: GEN_V };
+}
+// Which generator made a chunk. Saved chunks keep their cells when the generator changes, so the
+// signature (sig) linking a chunk to the coarser cells above it has to be taken from whatever
+// the other level actually holds, or reconcile would redraw everything the new generator moved.
+const GEN_V = 2;
+function procSig(c) {
+  const pcx = Math.floor(c.cx / 5), pcy = Math.floor(c.cy / 5), pt = procTypes(c.L + 1, pcx, pcy);
+  const ox = c.cx * CB - pcx * S, oy = c.cy * CB - pcy * S, p = mapOf(c.L + 1).get(ckey(pcx, pcy));
+  for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
+    const pj = (oy + v) * S + ox + u;
+    // under an older saved chunk, start from what it holds (hand edits still come down)
+    c.sig[v * CB + u] = p && p.gv < GEN_V && !p.edit[pj] ? p.type[pj] : pt[pj];
+  }
 }
 // what a chunk holds as generated (cells plus the cave-mushroom pass), cached briefly so the
 // 25 finer chunks under one coarse chunk can share it as their starting signature
@@ -2265,11 +2308,7 @@ function genChunk(L, cx, cy, raw) {
     }
   }
   if (L <= 0) caveMushrooms(c, s);
-  if (L < LV_MAX && !raw) { // what the coarser level holds here, as generated
-    const pcx = Math.floor(cx / 5), pcy = Math.floor(cy / 5), pt = procTypes(L + 1, pcx, pcy);
-    const ox = cx * CB - pcx * S, oy = cy * CB - pcy * S;
-    for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) c.sig[v * CB + u] = pt[(oy + v) * S + ox + u];
-  }
+  if (L < LV_MAX && !raw) procSig(c); // what the coarser level holds here, as generated
   return c;
 }
 // on a cave floor (stone backdrop, air with solid ground under it), now and then a mushroom
@@ -2539,11 +2578,12 @@ function encodeChunk(c) {
     if (d > 8 || d < -8) hot.push(j, Math.round(c.temp[j]));
     if (t === GEN) gens.push(j, c.shade[j]);
   }
-  return [c.L, c.cx, c.cy, c.dirty ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), bytes(new Uint8Array(c.sig.buffer)), hot.join(','), gens.join(','), rle(c.bg)];
+  return [c.L, c.cx, c.cy, c.dirty ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), bytes(new Uint8Array(c.sig.buffer)), hot.join(','), gens.join(','), rle(c.bg), c.gv];
 }
 function decodeChunk(r) {
-  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b] = r;
+  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv] = r;
   const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
+  c.gv = gv || 1;
   unrle(t, c.type); unrle(l, c.life); unrle(a, c.aux); unrle(e, c.edit); unbytes(g, new Uint8Array(c.sig.buffer));
   if (b) unrle(b, c.bg); // saves from before backdrops were kept regenerate theirs (open holes clear again on sight)
   for (let j = 0; j < n; j++) {
@@ -2662,6 +2702,11 @@ function newWorld(id, seed, saved, drop) {
   level = 0;
   if (saved) {
     for (const r of saved.chunks) { const c = decodeChunk(r); mapOf(c.L).set(ckey(c.cx, c.cy), c); }
+    // an older chunk over coarse cells that were never stored: those now come from the new
+    // generator, so it takes them as its baseline rather than being redrawn from them
+    for (const m of MAPS) for (const c of m.values()) {
+      if (c.gv < GEN_V && c.L < LV_MAX && !mapOf(c.L + 1).has(ckey(Math.floor(c.cx / 5), Math.floor(c.cy / 5)))) { procSig(c); c.enc = null; }
+    }
     level = clamp(saved.level | 0, LV_MIN, LV_MAX); camX = saved.camX | 0; camY = saved.camY | 0;
     dayT = +saved.dayT || dayT; dayN = saved.dayN | 0 || 1; world.edits = saved.edits | 0; zoomMemo = saved.zoomMemo || {};
   } else {
@@ -3228,7 +3273,7 @@ window.__mote = {
   get W() { return W; }, get H() { return H; }, get tick() { return tick; }, get nf() { return nf; },
   get world() { return world; }, get prewarm() { return prewarm; },
   get level() { return level; }, get cam() { return [camX, camY]; }, get view() { return [VW, VH, offX, offY]; }, get origin() { return [wox, woy]; },
-  get cloudBank() { return cloudBank; }, eruption: () => eruption(), chunkAt: (L, cx, cy) => mapOf(L).get(ckey(cx, cy)) || null,
+  get cloudBank() { return cloudBank; }, eruption: () => eruption(), chunkAt: (L, cx, cy) => mapOf(L).get(ckey(cx, cy)) || null, gen: (L, cx, cy) => genChunk(L, cx, cy, true).type,
   zoom: (d, x, y) => zoomBy(d, x, y), pan: panBy, travel: travelTo, stored: storedChunks,
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
