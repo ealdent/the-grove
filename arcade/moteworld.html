@@ -1865,7 +1865,7 @@ function stampAt(name, cx, by, sc, force) {
      was edited by hand (erasing empty sky above your backyard included).
    ===================================================================== */
 const S = 40, CB = S / 5, LV_MIN = -1, LV_MAX = 1, LH0 = 1000, SEA = 600, REGION = 1100, BLEND = 0.1;
-const VPEAK = SEA - 330, LAPSE = 0.06, CLOUD_BASE = SEA - 140, MARGIN = 10;
+const VPEAK = SEA - 330, LAPSE = 0.06, CLOUD_BASE = SEA - 140, MARGIN = 40;
 const HZT = [0, 900, 1180, 1200];
 const LEVEL_NAME = { '-1': 'CLOSE-UP 5x', 0: 'GROUND 1x', 1: 'LANDSCAPE 1/5x' };
 const scaleOf = L => Math.pow(5, L);
@@ -2085,7 +2085,7 @@ function topLayer(b, X, h, C) {
   return ROCK;
 }
 const TOPRANK = t => t === SAND ? 2 : t === SOIL ? 1 : 0;
-function newCol() { return { X: 0, h: 0, b: 0, r: 0, R: null, dunes: 0, lowT: ROCK, upD: 0, grass: 0, flowers: 0, clouds: 1, temp: 20, wl: 1e9, fluid: WATER, under: false, topT: ROCK, topD: 0, slope: 0, snowD: 0, iceD: 0, isl: null, islTop: 0, islBot: 0, trees: [] }; }
+function newCol() { return { X: 0, h: 0, b: 0, r: 0, R: null, dunes: 0, lowT: ROCK, upD: 0, grass: 0, flowers: 0, clouds: 1, temp: 20, wl: 1e9, fluid: WATER, under: false, topT: ROCK, topD: 0, slope: 0, snowD: 0, iceD: 0, isls: [], trees: [] }; }
 const COL = newCol(), COLP = newCol();
 function colAt(X, C) {
   blendAt(X);
@@ -2110,11 +2110,13 @@ function colAt(X, C) {
   const surfT = C.temp - LAPSE * (SEA - h);
   C.snowD = !C.under && surfT < 0 ? (C.slope > 1.6 ? 1 : clamp(Math.round(2 - surfT / 5), 1, 7)) : 0;
   C.iceD = C.under && C.wl < SEA && C.temp - LAPSE * (SEA - C.wl) < 0 ? 2 : 0;
-  C.isl = null;
+  // every island over this column (one can float above another), highest first
+  C.isls.length = 0;
   if (b === B_ISLES) for (const s of R.islands) {
     const q = (X - s.x) / s.rx;
-    if (q > -1 && q < 1) { C.isl = s; C.islTop = islandTop(s, X); C.islBot = s.y + Math.pow(1 - q * q, 0.7) * s.depth; break; }
+    if (q > -1 && q < 1) C.isls.push({ top: islandTop(s, X), bot: s.y + Math.pow(1 - q * q, 0.7) * s.depth });
   }
+  if (C.isls.length > 1) C.isls.sort((a, b) => a.top - b.top);
   C.trees.length = 0;
   for (let k = Math.floor((X - 12) / TS); k <= Math.floor((X + 12) / TS); k++) { const t = treeAt(k); if (t && Math.abs(X - t.x - 1) < t.rx + 1.5) C.trees.push(t); }
   for (const t of R.trees) if (Math.abs(X - t.x - 1) < t.rx + 1.5) C.trees.push(t);
@@ -2126,7 +2128,7 @@ function cellAt(X, Y, s, C) {
   const Xi = Math.floor(X), Yi = Math.floor(Y), Xc = Math.floor(X / s), Yc = Math.floor(Y / s), h = C.h, b = C.b, R = C.R;
   OSH = h3(Xc, Yc, 5 + level0(s)) & 255;
   if (b === B_BLANK) { if (Y >= h) { OT = ROCK; OBG = Y >= h + 1 ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
-  if (C.isl && Y >= C.islTop && Y <= C.islBot) { OT = Y < C.islTop + 3 ? SOIL : ROCK; return; }
+  for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + 3 ? SOIL : ROCK; return; }
   if (Y < h) {
     // standing water (sea, ponds, tar pits) with ice, kelp and fish
     if (Y >= C.wl) {
@@ -2148,9 +2150,11 @@ function cellAt(X, Y, s, C) {
         if (q <= 1 && !(q > 0.7 && (h3(Xc, Yc, 405) & 3) === 0)) { OT = LEAF; OA = 1; return; }
       }
     }
-    if (C.isl) {
-      if (Y < C.islTop && cover(X, Y, s, C, C.islTop, SOIL)) return;
-      if (Y > C.islBot && hf(Xi, 224, 0) < 0.1 && Y < C.islBot + 6 + hf(Xi, 225, 0) * 18) { OT = PLANT; OA = SP_VINE; return; }
+    if (C.isls.length) {
+      for (const q of C.isls) {
+        if (Y < q.top && cover(X, Y, s, C, q.top, SOIL)) return;
+        if (Y > q.bot && hf(Xi, 224, 0) < 0.1 && Y < q.bot + 6 + hf(Xi, 225, 0) * 18) { OT = PLANT; OA = SP_VINE; return; }
+      }
       for (const f of R.falls) if (near(X - f.x, 0.5, s) && Y >= f.y && Y < f.y + Math.max(1, s)) { OT = GEN; OA = WATER; OL = 6; OSH = 0; return; }
     }
     if (!C.under) {
@@ -2275,14 +2279,18 @@ function genTemp(t, Y, colT, hz) {
 }
 
 /* ---------- chunks ---------- */
-let MAPS = [new Map(), new Map(), new Map()];
-const ckey = (cx, cy) => (cx + 0x40000) * 0x80000 + (cy + 0x40000);
+const newMaps = () => Array.from({ length: LV_MAX - LV_MIN + 1 }, () => new Map());
+let MAPS = newMaps();
+// string keys: at the finest scales chunk indices run past what a packed number can hold
+const ckey = (cx, cy) => cx + ',' + cy;
 const mapOf = L => MAPS[L - LV_MIN];
+// every chunk lookup ticks this clock, so the least recently used loose chunks go first
+let useClock = 0;
 function newChunk(L, cx, cy) {
   const n = S * S;
   return { L, cx, cy, type: new Uint8Array(n), life: new Uint8Array(n), aux: new Uint8Array(n), shade: new Uint8Array(n), edit: new Uint8Array(n),
     bg: new Uint8Array(n), hz: new Uint8Array(n), temp: new Float32Array(n), colT: new Float32Array(S), sig: new Uint16Array(CB * CB),
-    stored: false, dirty: false, win: false, base: 0, enc: null, gv: GEN_V };
+    stored: false, dirty: false, win: false, base: 0, enc: null, gv: GEN_V, sigOK: false, seen: 0 };
 }
 // Which generator made a chunk. Saved chunks keep their cells when the generator changes, so the
 // signature (sig) linking a chunk to the coarser cells above it has to be taken from whatever
@@ -2296,12 +2304,25 @@ function procSig(c) {
     // under an older saved chunk, start from what it holds (hand edits still come down)
     c.sig[v * CB + u] = p && p.gv < GEN_V && !p.edit[pj] ? p.type[pj] : pt[pj];
   }
+  c.sigOK = true;
+}
+// The signature is only needed once something coarser has been stored (or the chunk is saved),
+// so a fresh chunk works it out then rather than generating its parent up front.
+function ensureSig(c) { if (!c.sigOK && c.L < LV_MAX) procSig(c); }
+// has anything above this chunk, at any coarser scale, been changed and kept?
+function ancestorStored(L, cx, cy) {
+  for (let k = L + 1; k <= LV_MAX; k++) {
+    cx = Math.floor(cx / 5); cy = Math.floor(cy / 5);
+    const p = mapOf(k).get(ckey(cx, cy));
+    if (p && p.stored) return true;
+  }
+  return false;
 }
 // what a chunk holds as generated (cells plus the cave-mushroom pass), cached briefly so the
 // 25 finer chunks under one coarse chunk can share it as their starting signature
 const procCache = new Map();
 function procTypes(L, cx, cy) {
-  const k = ckey(cx, cy) * 4 + (L - LV_MIN);
+  const k = L + ':' + ckey(cx, cy);
   let t = procCache.get(k);
   if (!t) {
     t = genChunk(L, cx, cy, true).type;
@@ -2324,7 +2345,6 @@ function genChunk(L, cx, cy, raw) {
     }
   }
   if (L <= 0) caveMushrooms(c, s);
-  if (L < LV_MAX && !raw) procSig(c); // what the coarser level holds here, as generated
   return c;
 }
 // on a cave floor (stone backdrop, air with solid ground under it), now and then a mushroom
@@ -2349,11 +2369,14 @@ function getChunk(L, cx, cy) {
   const m = mapOf(L), k = ckey(cx, cy);
   let c = m.get(k);
   if (!c) { c = genChunk(L, cx, cy); m.set(k, c); }
-  if (L < LV_MAX) reconcile(c);
+  c.seen = ++useClock;
+  // with nothing coarser changed, the levels above are pure generation and already agree
+  if (L < LV_MAX && ancestorStored(L, cx, cy)) reconcile(c);
   return c;
 }
 // bring a chunk in step with the coarser cells above it
 function reconcile(c) {
+  ensureSig(c);
   const p = getChunk(c.L + 1, Math.floor(c.cx / 5), Math.floor(c.cy / 5));
   const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S;
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
@@ -2402,15 +2425,22 @@ function pushUp(c) {
     c.sig[v * CB + u] = p.type[pj] | (p.edit[pj] << 8);
   }
   if (changed) { p.stored = true; p.dirty = true; p.enc = null; }
-  c.enc = null;
+  c.sigOK = true; c.enc = null;
 }
 function foldUp(L) {
   if (L >= LV_MAX) return;
   for (const c of [...mapOf(L).values()]) if (c.dirty) { pushUp(c); c.dirty = false; }
 }
-// forget chunks that can be regenerated: never changed by the simulation or by hand
+// Forget chunks that can be regenerated (never changed by the simulation or by hand), keeping
+// the most recently used few hundred: the ring just past the window that prefetch made, and the
+// coarser chunks that finer ones were checked against, so panning back and forth is cheap.
+const LOOSE_KEEP = 360;
 function dropLoose() {
-  for (const m of MAPS) for (const [k, c] of m) if (!c.stored && !c.win) m.delete(k);
+  const loose = [];
+  for (const m of MAPS) for (const c of m.values()) if (!c.stored && !c.win) loose.push(c);
+  if (loose.length <= LOOSE_KEEP) return;
+  loose.sort((a, b) => a.seen - b.seen);
+  for (let k = 0; k < loose.length - LOOSE_KEEP; k++) { const c = loose[k]; mapOf(c.L).delete(ckey(c.cx, c.cy)); }
 }
 function storedChunks() { let n = 0; for (const m of MAPS) for (const c of m.values()) if (c.stored) n++; return n; }
 
@@ -2538,10 +2568,19 @@ function shiftWindow(dx, dy) {
 // and waits there until the window comes back over it.
 function stash(lx, ly, t, l, a, sh, T, drop) {
   if (ly < 0 || ly >= rowsOf(level)) return false;
-  const c = getChunk(level, Math.floor(lx / S), Math.floor(ly / S)), u = lx - c.cx * S;
+  let c = getChunk(level, Math.floor(lx / S), Math.floor(ly / S));
+  const u = lx - c.cx * S;
   let v = ly - c.cy * S;
   if (c.type[v * S + u] !== 0) return false;
-  if (drop) while (v + 1 < S && c.type[(v + 1) * S + u] === 0) v++;
+  // fall down the column to where it would land, through a few chunks if need be (never into
+  // the live window, whose copy would overwrite it)
+  if (drop) for (let hops = 0; ; ) {
+    while (v + 1 < S && c.type[(v + 1) * S + u] === 0) v++;
+    if (v + 1 < S || hops >= 3 || (c.cy + 1) * S >= rowsOf(level)) break;
+    const n = getChunk(level, c.cx, c.cy + 1);
+    if (n.win || n.type[u] !== 0) break;
+    c = n; v = 0; hops++;
+  }
   const j = v * S + u;
   c.type[j] = t; c.life[j] = l; c.aux[j] = a; c.shade[j] = sh; c.temp[j] = T; c.edit[j] = 0;
   c.stored = true; c.dirty = true; c.enc = null;
@@ -2568,7 +2607,30 @@ function ensureView() {
   offX = camX - wox; offY = camY - woy;
   dirty = true; uiDirty = true;
 }
-function panBy(dx, dy) { camX += dx; camY += dy; ensureView(); }
+function panBy(dx, dy) { panVX = panVX * 0.6 + dx * 0.4; panVY = panVY * 0.6 + dy * 0.4; camX += dx; camY += dy; ensureView(); }
+// In spare time each frame, generate the chunks just past the window (ahead of the way the view
+// is moving first), so sliding the window only copies cells and never stalls on generation.
+let panVX = 0, panVY = 0;
+function prefetch(budget) {
+  const t0 = performance.now(), LCH = rowsOf(level) / S;
+  const ring = [];
+  for (let by = -1; by <= wch; by++) for (let bx = -1; bx <= wcw; bx++) {
+    if (bx >= 0 && bx < wcw && by >= 0 && by < wch) continue;
+    const cy = wcy0 + by;
+    if (cy < 0 || cy >= LCH) continue;
+    // nearest the leading side first
+    const lead = (bx < 0 ? -1 : bx >= wcw ? 1 : 0) * Math.sign(panVX) + (by < 0 ? -1 : by >= wch ? 1 : 0) * Math.sign(panVY);
+    ring.push([wcx0 + bx, cy, -lead]);
+  }
+  ring.sort((a, b) => a[2] - b[2]);
+  for (const [cx, cy] of ring) {
+    const m = mapOf(level), c = m.get(ckey(cx, cy));
+    if (c) { c.seen = ++useClock; continue; }
+    getChunk(level, cx, cy);
+    if (performance.now() - t0 > budget) return;
+  }
+  panVX *= 0.9; panVY *= 0.9;
+}
 
 /* ---------- saving to this browser ----------
    Each world (biome + seed) is saved under its own key, the four most recent kept. Only
@@ -2587,6 +2649,7 @@ const bytes = a => btoa(String.fromCharCode.apply(null, Array.from(a)));
 const unbytes = (b64, a) => { const str = atob(b64); for (let k = 0; k < str.length; k++) a[k] = str.charCodeAt(k); };
 const LIQ = new Uint8Array(NT); [WATER, OIL, ACID, LAVA].forEach(t => LIQ[t] = 1);
 function encodeChunk(c) {
+  ensureSig(c);
   const n = S * S, s = scaleOf(c.L), aux2 = new Uint8Array(n), hot = [], gens = [];
   for (let j = 0; j < n; j++) {
     const t = c.type[j];
@@ -2601,7 +2664,7 @@ function decodeChunk(r) {
   const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv] = r;
   const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
   c.gv = gv || 1;
-  unrle(t, c.type); unrle(l, c.life); unrle(a, c.aux); unrle(e, c.edit); unbytes(g, new Uint8Array(c.sig.buffer));
+  unrle(t, c.type); unrle(l, c.life); unrle(a, c.aux); unrle(e, c.edit); unbytes(g, new Uint8Array(c.sig.buffer)); c.sigOK = true;
   if (b) unrle(b, c.bg); // saves from before backdrops were kept regenerate theirs (open holes clear again on sight)
   for (let j = 0; j < n; j++) {
     const tt = c.type[j], v = (j / S) | 0, u = j - v * S;
@@ -2711,7 +2774,7 @@ function newWorld(id, seed, saved, drop) {
   if (bi < 0 || bi >= NBIO) bi = 0;
   world = { id: blank ? 'blank' : BIOMES[bi].id, seed, start: bi, blank, edits: 0 };
   regionCache.clear(); treeCache.clear(); procCache.clear(); zoomMemo = {};
-  MAPS = [new Map(), new Map(), new Map()];
+  MAPS = newMaps();
   windBase = (hf(1, 2, 3) - 0.5) * 0.6; windPh = hf(4, 5, 6) * 6.28; dayT = 0.29 + hf(7, 8, 9) * 0.07;
   tick = 0; tk = 1; dayN = 1; nf = 0; boomQ.length = 0;
   [VW, VH] = measure();
@@ -3222,7 +3285,8 @@ function frame(now) {
   let stepped = 0;
   const t0 = performance.now();
   if (running) {
-    acc += dt * SPEEDS[speedIdx];
+    // a slow frame is made up for by a tick or two, never a burst of them
+    acc = Math.min(acc + dt * SPEEDS[speedIdx], (SPEEDS[speedIdx] + 1.5) * TICK);
     while (acc >= TICK) {
       step(); acc -= TICK; stepped++;
       if (performance.now() - t0 > 14) { acc = Math.min(acc, TICK); break; }
@@ -3237,7 +3301,11 @@ function frame(now) {
   if (uiDirty) drawUI();
   if (now - hudT > 200) { updHud(now); hudT = now; }
   if (now - lastSave > 10000) persist();
+  prefetch(Math.max(0.5, Math.min(4, 12 - (performance.now() - t0))));
+  frameLog[frameN++ & 127] = performance.now() - t0; stepLog[(frameN - 1) & 127] = stepped;
 }
+const frameLog = new Float32Array(128), stepLog = new Uint8Array(128);
+let frameN = 0;
 const bgRun = new URLSearchParams(location.search).has('bg');
 let suspended = false;
 window.addEventListener('pagehide', () => persist());
@@ -3290,7 +3358,7 @@ window.__mote = {
   get W() { return W; }, get H() { return H; }, get tick() { return tick; }, get nf() { return nf; },
   get world() { return world; }, get prewarm() { return prewarm; },
   get level() { return level; }, get cam() { return [camX, camY]; }, get view() { return [VW, VH, offX, offY]; }, get origin() { return [wox, woy]; },
-  get cloudBank() { return cloudBank; }, eruption: () => eruption(), chunkAt: (L, cx, cy) => mapOf(L).get(ckey(cx, cy)) || null, gen: (L, cx, cy) => genChunk(L, cx, cy, true).type,
+  get cloudBank() { return cloudBank; }, frames: () => ({ n: frameN, ms: Array.from(frameLog), steps: Array.from(stepLog) }), prefetch, eruption: () => eruption(), chunkAt: (L, cx, cy) => mapOf(L).get(ckey(cx, cy)) || null, gen: (L, cx, cy) => genChunk(L, cx, cy, true).type,
   zoom: (d, x, y) => zoomBy(d, x, y), pan: panBy, travel: travelTo, stored: storedChunks,
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),

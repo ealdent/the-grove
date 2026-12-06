@@ -321,3 +321,39 @@ on an island under a passing cloud. cloudtest.mjs: clouds pass behind a tree and
 in their rows (max 1 cell off; HEAD 9); the tree is untouched. ledger.mjs: window water declines
 the same as HEAD (5,595 -> 3,292 vs 5,589 -> 3,187). newfeat 14/14, savetest 9/9, persist 5/5,
 zoomui 12/12, interact 21/21, skytest 8/8, physics, soak all biomes clean (worst step 1.6 ms).
+
+## Eleven scales, scale-specific elements and life, off-screen generation (2026-12-06)
+Jason: "continue with changing the types of elements and life etc that we can build at different
+scales and now expand to 2000x down to (1/2000)x. fix any bugs you encounter, ensure world gen
+continues off screen so it's not like rapid catch up when you pan, and keep it performant."
+
+Scales are 5x apart, so the range is levels -5..+5: 3125x down to 1/3125x (the nearest steps that
+cover 2000x both ways). Three tiers share one engine and one material table:
+- MICRO (-5..-3): sand as grains with pores, soil as clay crumbs, plant tissue as cells; life is
+  microbes, algae and fungal hyphae.
+- GROUND (-2..+1): today's materials and life.
+- MACRO (+2..+5): continents, oceans, mountain ranges, forests and towns, a cloud deck, the
+  atmosphere fading into space, crust and a glowing mantle.
+
+- [x] Panning: prefetch chunks beyond the window in spare frame time, keep recently used loose
+      chunks (LRU) instead of regenerating parent chains, skip reconcile when no ancestor is
+      stored and work out a chunk's signature only when needed, a live margin of a whole chunk
+      (was 10 cells), motes leaving the window fall through several chunks instead of hanging
+      at a chunk's bottom row, and no tick burst after a slow frame.
+      edgecatch.mjs (same world columns, per view band, landscape, panning right): Sky Isles
+      leading edge 15.6 vs 26 changes/column-frame mid-view before, 21.5 vs 24 after.
+      Also fixed: a Sky Isles island floating above another one in the same columns wasn't
+      drawn at all, leaving its trees hanging in the air.
+- [ ] Levels -5..+5: string chunk keys, an 11-level map set, a tall world (space above, crust
+      and mantle below), safe coordinates at 3125x, per-level labels, saves.
+- [ ] Macro elevation E(X) (continents, ocean basins, ranges, hills) that shifts each column's
+      local profile; biomes chosen by elevation and climate (new OPEN SEA biome); temperatures
+      and the cloud base follow it. Old saved worlds keep a flat macro field so their chunks fit.
+- [ ] Macro tier generator with level-of-detail (no sub-cell caves or blades), FOREST and TOWN.
+- [ ] Micro tier generator from the ground material at each point, GRAIN, CLAY, DETRITUS,
+      CELL, MICROBE, ALGA, HYPHA.
+- [ ] Crossing tiers: fold maps (grain -> sand, canopy -> forest) and refine patterns (forest ->
+      trees, sand -> grains); only blocks that changed fold up.
+- [ ] Per-scale element palettes and stamps, HUD and help text.
+- [ ] Verify: pan frame times, zoom through all 11 levels, persistence across the whole range,
+      soak each tier, water ledger, existing suites.
