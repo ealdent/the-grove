@@ -545,3 +545,35 @@ with DOM stubs (`tmp/moteworld/nh.mjs`), which gave fast before/after tests for 
       row; loaded air starts at the day's temperature.
 - [x] Census out of the cell loop; buried grains and pooled liquids exit early; roaming animals
       do not keep off-screen chunks awake; cloudless bands skipped when drifting clouds.
+### Left as they are
+- [ ] The Glass Dunes vent shaft opens two cells into the sand bed, so sand runs down it onto the
+      lava when first seen (settles in about 100 ticks). It reads as the biome's glass-maker; ask.
+- [ ] Cave mushrooms differ between 1x and 5x: every level grows its own plants (plantsOwn).
+- [ ] Kept chunks stay in memory whole (now at most 3000 a world) rather than as their encoding.
+
+### Review
+- Found by review (6 reviewers, ~65 findings, each checked against the code before fixing), by
+  fuzzing (~25 seeds of 200-250 actions; the stale-encoding save bug showed up as "reload changed
+  the view") and by the Node engine tests written for each fix.
+- Before/after, old code against new, by test: nh-sim 8 of 9 checks fail on 200b753 and pass now
+  (roe temperature, burning plank, gas motes, mote landing, bacteria wrap, grain on leaves, wide
+  scale convection, water's heat bank); nh-gen: hives with bees 159/260 -> 247/247, island
+  springs 40/126 -> 126/126, tanks whole 0/94 -> 80/80, geysers 83/129 -> 129/129, micro chunks
+  order-dependent (157 of 1764 cells) -> 0; nh-pores: soil pores drawn as sky 0.25-0.5 units down
+  17k-37k cells -> 0; nh-panwither: 130 litter cells from 150 pan cycles -> 0; nh-crater: lava
+  out of a brim-full 25x crater 0 -> 207 cells; uitest 9/9 (new).
+- Settling of fresh ground, cells changed in the first 100 ticks: Frostbound 515 -> 25 (5x: 703
+  -> 16), Sky Isles 297 -> 1, Tar Flats 1145 -> 45 (the rest is the tank's pump).
+- Ticks in Chrome (840x600 window), ms: meadow 2.16 -> 1.37, cavern 1.95 -> 1.33, volcano 2.02 ->
+  1.24, isles 4.54 -> 2.10, glacier 2.74 -> 1.60 at 1x; 0.84-2.19 -> 0.21-1.15 at 125x; 1.89-2.72
+  -> 1.03-1.42 at 1/125x. Panning frame work p95 10.3-10.4 -> 7.9-8.1 ms.
+- Saves: the all-scales wander 1.83 MB / 2829 chunks -> 0.78 MB / 1688 (463 chars a chunk, was
+  648). Old saves load (nh-save, genmig).
+- Suites: all pass (bigwin, uitest, persist11, savetest, fishtest, lifetest, beetest, persist,
+  newfeat, skytest, interact, zoomui, touchzoom, physics, cloudtest, cloudisle, smoke, genmig);
+  live input fuzz 3 seeds clean. Test changes: tests that never run frames load the window
+  first; interact's bomb now counts motes with time held still (a burning beam overhead is solid
+  now and stopped them); nh-save allows a few regenerated cells when an old save meets GEN_V 6.
+- One tickprof run showed zooms of 2-3.6 s in two worlds; 116 zooms per version afterwards never
+  exceeded 50 ms (first zoom of a session ~185 ms, audio start-up, as before). Not reproduced.
+- Not checked, by request: phones in the hand, Safari, Firefox.
