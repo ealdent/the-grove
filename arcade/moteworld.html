@@ -338,7 +338,7 @@ const DEF = [
   ['DETRITUS', C_POWDER, 34, 0.3, 10, 0, 0, ['#4f3a28', '#3f2e20', '#614833', '#33261b'], 'Bits of dead plants and animals, and droppings. Sinks in water; bacteria and fungi eat it and free its nutrients for the algae. At ground scale it rots away.'],
   ['CELL', C_STATIC, 255, 0.25, 12, 0, 0, ['#55b24c', '#43a03e', '#6ac45c', '#33862e'], 'Plant tissue up close, cell by cell, each in its own wall.'],
   ['MICROBE', C_LIFE, 30, 0, 0, 0, 0, ['#d97ab0', '#c4659c', '#ec9ccb', '#a9508a'], 'Bacteria. Swim in water, eat detritus, free its nutrients into the water and divide. Starve, dry out or cook and they die.'],
-  ['ALGA', C_LIFE, 29, 0, 0, 0, 0, ['#7ad04a', '#5fbf3a', '#98e466', '#46a42c'], 'Single-celled algae. Grow in sunlit water, take up nutrients to divide, rise towards the light, and sink as detritus when they die. Fish graze them.'],
+  ['ALGA', C_LIFE, 30, 0, 0, 0, 0, ['#7ad04a', '#5fbf3a', '#98e466', '#46a42c'], 'Single-celled algae. Grow in sunlit water, take up nutrients to divide, rise towards the light, and sink as detritus when they die. Fish graze them.'],
   ['HYPHA', C_STATIC, 255, 0.2, 8, 0, 0, ['#efe6cf', '#ddd2b6', '#fff8e6', '#c8b996'], 'Fungal threads. Creep along crumbs, grains and detritus in damp soil, branching where they find detritus to eat; never out into open water.'],
   ['EGG', C_LIFE, 31, 0, 0, 0, 0, ['#f7c77c', '#f0b464', '#fbd99e', '#e8a352'], 'Fish roe. Laid by well-fed fish, sticks to weed and stones, and hatches into fry if it stays wet and cool. Fish eat it too.'],
 ];
@@ -1002,10 +1002,10 @@ function eggUpd(x, y, i) {
     swap(i, i + W);
   }
 }
-// Detritus feeds the bacteria up close. From 25x out there are none to see, so it rots by
-// itself: into the water as nutrients, or into soil on land. Up close it seeps a little too.
+// Detritus feeds the bacteria. They show only at 3125x, so everywhere else it rots by itself:
+// into the water as nutrients (up close or under water), or into soil on land.
 function detritusUpd(x, y, i) {
-  if (rnd() < (microTier ? 0.00004 : 0.002)) {
+  if (rnd() < (level <= -5 ? 0.00004 : 0.002)) {
     const n = rn(x, y);
     if (n >= 0 && type[n] === WATER) { spawn(i, WATER); aux[i] |= NUTR; return; }
   }
@@ -1198,7 +1198,7 @@ function mfStep() {
     // its mouth
     const mx = f.x + f.dir * (0.36 * L + 0.4), my = f.y + 0.04 * L, r = Math.max(0.9, 0.07 * L), r2 = r * r;
     let got = 0;
-    if (f.food < 0.99) for (let y = Math.floor(my - r); y <= my + r; y++) for (let x = Math.floor(mx - r); x <= mx + r; x++) {
+    if (f.food < 0.95) for (let y = Math.floor(my - r); y <= my + r; y++) for (let x = Math.floor(mx - r); x <= mx + r; x++) {
       if (x < 0 || y < 0 || x >= W || y >= H) continue;
       const dx = x + 0.5 - mx, dy = y + 0.5 - my;
       if (dx * dx + dy * dy > r2) continue;
@@ -1211,7 +1211,7 @@ function mfStep() {
     const vx = f.x - f.dir * 0.22 * L, vy = f.y + 0.14 * L;
     if (f.gut >= MF_GUT[li]) { f.gut -= MF_GUT[li]; mfDrop(vx, vy, MF_POO[li], DETRITUS); mfDrop(vx, vy - 1, MF_POO[li] * 2, NUTR); }
     // spawning: grown and well fed, a clutch of roe
-    if (f.g >= 1 && f.food > 0.7 && rnd() < 0.0003 && lastCounts[EGG] < 80) { mfDrop(vx, vy + 1, 3 + ri(3) + li * 0, EGG); f.food -= 0.25; }
+    if (f.g >= 1 && f.food > 0.8 && rnd() < 0.00008 && MF.length < MF_MAX[li] - 2 && lastCounts[EGG] < 40) { mfDrop(vx, vy + 1, 3 + ri(3), EGG); f.food -= 0.3; }
     // gone out of the window
     if (f.x < -0.6 * L || f.x > W + 0.6 * L || f.y < -0.6 * L || f.y > H + 0.6 * L) mfLeave(q);
   }
@@ -1348,15 +1348,16 @@ function microbeUpd(x, y, i) {
   // swimming: a run in one direction (aux), tumbling now and then; one in a film mostly stays put
   if (rnd() < (film ? 0.04 : 0.5)) { const d = aux[i] & 7, j = i + NX[ORTHO[d & 3]] + NY[ORTHO[d & 3]] * W; if (rnd() < 0.08) aux[i] = ri(4); if (j >= 0 && j < N && type[j] === WATER) swap(i, j); else aux[i] = ri(4); }
 }
-// Algae feed on sunlight in water and drift up towards it. To divide they need nutrients, which
-// they take up from the water (aux bits 0-1 hold up to three); bacteria free them from detritus,
-// crumbs of soil leach them, fish leave them. An alga lives a few thousand ticks (aux bits 2-7,
-// its age in 256-tick steps), less in the dark, and sinks as detritus when it dies.
+// Algae feed on sunlight in water. To divide they need nutrients, which they take up from the
+// water (aux bits 0-1 hold up to three); bacteria free them from detritus, crumbs of soil leach
+// them, fish leave them. Like real plankton they rise towards the light while they hold some
+// and sink when they have none, down to where the nutrients are. An alga lives several
+// thousand ticks (aux bits 2-7, its age in 256-tick steps) and sinks as detritus when it dies.
 function algaUpd(x, y, i) {
   if (!wetAround(x, y, i)) { if (rnd() < 0.004) spawn(i, DETRITUS); else if (rnd() < 0.3) powder(x, y, i, 29, 0.2); return; }
   const lit = !dark(x, y);
   if ((tick & 15) === (i & 15)) {
-    if (lit) { if (life[i] < 250) life[i] += 1 + (light * 3 | 0); } else if (life[i] > 0) life[i]--;
+    if (lit && light > 0.15) { if (life[i] < 250) life[i] += 1 + (light * 3 | 0); } else if (life[i] > 0 && (!lit || (tick & 63) < 16)) life[i]--; // nights cost a little
     if (((tick >> 4) & 15) === ((i >> 4) & 15)) {
       const age = (aux[i] >> 2) + 1;
       if (age > 36 + (shade[i] & 15)) { spawn(i, DETRITUS); return; }
@@ -1365,7 +1366,7 @@ function algaUpd(x, y, i) {
   }
   if (!lit && life[i] === 0 && rnd() < 0.003) { spawn(i, DETRITUS); return; }
   if (rnd() < 0.12) {
-    const up = y > 0 && rnd() < 0.4 ? i - W : -1, n = up >= 0 ? up : rn(x, y);
+    const st = aux[i] & 3, v = rnd(), n = st && v < 0.3 && y > 0 ? i - W : !st && v < 0.2 && y + 1 < H ? i + W : rn(x, y);
     if (n < 0 || type[n] !== WATER) return;
     if ((aux[n] & NUTR) && (aux[i] & 3) < 3) { aux[n] &= ~NUTR; aux[i]++; return; }
     if (life[i] > 160 && (aux[i] & 3) && lastCounts[ALGA] < 4000 && rnd() < 0.2) { aux[i]--; spawn(n, ALGA); life[n] = life[i] >> 1; life[i] >>= 1; return; }
@@ -1455,6 +1456,7 @@ function waterUpd(x, y, i) {
       const nt = type[n];
       if (nt === SOIL && rnd() < 0.3) { type[n] = MUD; spawn(i, 0); return; }
       if (nt === CLAY && rnd() < 0.05) aux[i] |= NUTR; // crumbs of soil leach nutrients
+      else if (nt === WATER && ((aux[i] ^ aux[n]) & NUTR)) { aux[i] ^= NUTR; aux[n] ^= NUTR; } // and they spread through still water
       if (nt === ASH && rnd() < 0.08) spawn(n, SOIL);
     }
   }
@@ -3002,7 +3004,7 @@ function microRefine(bulk, X, Y, s, wet) {
       OT = CLAY; OSH = ((cid >>> 20) & 3) | (f1 > 0.34 * g ? 0x80 : 0) | ((cid >>> 9) % 5 === 0 ? 0x40 : 0);
       return;
     }
-    OT = pore; OA = pore === WATER && hh % 3 === 0 ? NUTR : 0;
+    OT = pore; OA = pore === WATER && hh % 6 === 0 ? NUTR : 0;
     if (fine && hh % 211 === 0) { OT = DETRITUS; return; }
     // fungal threads wind through the pores, a cell wide at any scale where they show at all
     if (fine && Math.abs(vn2(911, X / 0.045, Y / 0.045) - 0.5) < 22 * s) { OT = HYPHA; OL = 0; return; }
@@ -3020,7 +3022,7 @@ function microRefine(bulk, X, Y, s, wet) {
     if (hh % (fine ? 700 : 1600) === 0) { OT = ALGA; OL = 80; }
     else if (finest && hh % 260 === 1) { OT = MICROBE; OL = 90; }
     else if (hh % (fine ? 1500 : 2600) === 2) OT = DETRITUS;
-    OA = OT === WATER ? (hh & 1) | (hh % 6 === 3 ? NUTR : 0) : OT === ALGA ? 1 : 0;
+    OA = OT === WATER ? (hh & 1) | (hh % 40 === 3 ? NUTR : 0) : OT === ALGA ? 1 : 0;
     return;
   }
   if (bulk === ROCK || bulk === BASALT || bulk === ICE || bulk === GLASS) { vor(X, Y, 0.025, 913); OSH = (VID >>> 20) & 3; return; } // crystal facets
