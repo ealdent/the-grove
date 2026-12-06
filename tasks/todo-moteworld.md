@@ -299,3 +299,25 @@ blendground.mjs: same at ground scale. blendsim.mjs: border stable over 2,400 ti
 0.29 vs 0.27 ms. genmig.mjs (save on HEAD, load on new): 8/8 incl. a ground-only save; with the
 migration removed, 5,701 saved cells and ~3,000 fresh cells get redrawn. newfeat 14/14,
 savetest 9/9, persist 5/5, zoomui 12/12, interact 21/21, skytest 8/8, physics, soak all clean.
+
+## Clouds behind the islands (2026-12-05)
+Report (Sky Isles, landscape): clouds pile up against the floating islands and climb them in
+streaks. Jason: clouds should be behind everything, while rain still lands on things. Cause: the
+previous fix (f2996cc) pushed a cloud up any solid face, so a cloud meeting an island crawled up
+its side and smeared into single-row streaks.
+
+- [x] A hidden cloud layer (veil, window state): a cloud run that meets anything but open air,
+      steam or smoke slips behind it a cell at a time; the hidden water moves on with the wind
+      and comes out as cloud in open air with sky behind it (never into a cave). Replaces both
+      the tree hop and the climbing.
+- [x] Only open cloud rains, so rain still falls on whatever a cloud is passing behind.
+- [x] Hidden cloud is banked (comes back from upwind) when its chunk leaves the window; digging
+      out what hides it lets it out where it is.
+
+### Review
+cloudisle.mjs (blank world, steady wind): a 36-cell cloud goes behind a 40-wide island and comes
+out whole in its own rows, 0 cells above the island (HEAD: 36 climbed over it), 31 drops of rain
+on an island under a passing cloud. cloudtest.mjs: clouds pass behind a tree and a cliff and stay
+in their rows (max 1 cell off; HEAD 9); the tree is untouched. ledger.mjs: window water declines
+the same as HEAD (5,595 -> 3,292 vs 5,589 -> 3,187). newfeat 14/14, savetest 9/9, persist 5/5,
+zoomui 12/12, interact 21/21, skytest 8/8, physics, soak all biomes clean (worst step 1.6 ms).

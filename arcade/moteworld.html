@@ -404,7 +404,7 @@ SINK[OIL] = 0.4; SINK[LAVA] = 0.12; [STEAM, SMOKE, CLOUD, FIRE, BEE].forEach(t =
    GRID
    ===================================================================== */
 let W = 0, H = 0, N = 0;
-let type, life, aux, shade, vel, stamp, bg, bgv, stars, temp, gref, edit;
+let type, life, aux, shade, vel, stamp, bg, bgv, stars, temp, gref, edit, veil;
 let tick = 0, tk = 1;
 const counts = new Uint32Array(NT), lastCounts = new Uint32Array(NT);
 let world = { id: 'meadow', seed: 0, start: 0, blank: false };
@@ -414,6 +414,7 @@ function alloc(w, h) {
   type = new Uint8Array(N); life = new Uint8Array(N); aux = new Uint8Array(N); shade = new Uint8Array(N);
   vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N); stars = new Uint8Array(N);
   bgv = new Uint8Array(N); temp = new Float32Array(N).fill(20); gref = new Float32Array(N).fill(20); edit = new Uint8Array(N);
+  veil = new Uint8Array(N); veilN = 0;
 }
 function inb(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
 function hash2(a, b) { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
@@ -1382,14 +1383,16 @@ function releaseBank() {
   if (cloudRow[2]) { if (cloudBank > 40 && rnd() < 0.05) seedCloud(wind >= 0 ? 1 : -1); }
   else if (rnd() < Math.min(0.5, cloudBank / 300)) { const x = ri(W); if (type[x] === 0) { spawn(x, airAt(x) < 1 ? SNOW : WATER); cloudBank--; } }
 }
-// Clouds are vapour. They drift through trees, flowers, seeds and bees: the front cell hops to
-// the first open cell past them, up to a canopy's width. Steam and smoke trade places with them.
-// Against rock or anything else solid, the wind pushes them up the face and over rather than
-// pinning them there.
-const CLOUDTHRU = new Uint8Array(NT); [PLANT, LEAF, FLOWER, SEED, BEE].forEach(t => CLOUDTHRU[t] = 1);
+// Clouds are a backdrop to everything but other vapour. A run that meets anything except open
+// air, steam or smoke slips behind it a cell at a time: that cell's water goes into the veil
+// under whatever hides it, moves on behind with the wind, and comes out as cloud again in open
+// air with sky behind it (not into a cave). Only open cloud rains, so rain still lands on
+// whatever a cloud is passing behind.
 const CLOUDSWAP = new Uint8Array(NT); [0, STEAM, SMOKE].forEach(t => CLOUDSWAP[t] = 1);
+let veilN = 0;
 function driftClouds() {
   const d = wind > 0.12 ? 1 : wind < -0.12 ? -1 : 0;
+  if (veilN) driftVeil(d);
   if (!d) return;
   for (let y = 0; y < H; y++) {
     const row = y * W;
@@ -1399,25 +1402,38 @@ function driftClouds() {
       const lead = x;
       while (x >= 0 && x < W && type[row + x] === CLOUD) x -= d;
       const tail = x + d, ahead = lead + d;
-      if (ahead < 0 || ahead >= W) { cloudBank += life[row + lead]; spawn(row + lead, 0); }
+      let from = lead;
+      if (ahead < 0 || ahead >= W) { cloudBank += life[row + lead]; spawn(row + lead, 0); from = lead - d; }
       else if (!CLOUDSWAP[type[row + ahead]]) {
-        let dest = -1;
-        if (CLOUDTHRU[type[row + ahead]]) {
-          for (let k = ahead + d, n = 0; k >= 0 && k < W && n < 12; k += d, n++) {
-            const t = type[row + k];
-            if (t === 0) { dest = row + k; break; }
-            if (!CLOUDTHRU[t]) break;
-          }
-        }
-        if (dest < 0 && y > 0) { if (type[row - W + ahead] === 0) dest = row - W + ahead; else if (type[row - W + lead] === 0) dest = row - W + lead; }
-        if (dest < 0) continue;
-        swap(row + lead, dest);
-        for (let p = lead - d; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
-        continue;
+        if (veil[row + ahead]) continue; // the hidden cloud in there has not moved on yet
+        veil[row + ahead] = Math.max(1, life[row + lead]); veilN++;
+        spawn(row + lead, 0); from = lead - d;
       }
-      for (let p = ahead < 0 || ahead >= W ? lead - d : lead; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
+      for (let p = from; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
     }
   }
+}
+// the hidden part of a cloud, leading side first so nothing moves twice
+function driftVeil(d) {
+  let left = 0;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let n = 0; n < W; n++) {
+      const x = d < 0 ? n : W - 1 - n, i = row + x, v = veil[i];
+      if (!v) continue;
+      const t = type[i];
+      // whatever hid it is gone (dug out, burnt, fallen away): there it is
+      if (t === 0 && !bg[i]) { spawn(i, CLOUD); life[i] = v; veil[i] = 0; continue; }
+      if (t === CLOUD) { life[i] = Math.min(250, life[i] + v); veil[i] = 0; continue; }
+      const nx = x + d;
+      if (d && (nx < 0 || nx >= W)) { cloudBank += v; veil[i] = 0; continue; }
+      const j = i + d, u = type[j];
+      if (d && u === 0 && !bg[j]) { spawn(j, CLOUD); life[j] = v; veil[i] = 0; }
+      else if (d && u !== CLOUD && !veil[j]) { veil[j] = v; veil[i] = 0; left++; }
+      else left++;
+    }
+  }
+  veilN = left;
 }
 
 function step() {
@@ -2401,7 +2417,7 @@ function storedChunks() { let n = 0; for (const m of MAPS) for (const c of m.val
 /* ---------- the simulation window around the camera ---------- */
 let level = 0, camX = 0, camY = 0, VW = 0, VH = 0, wcx0 = 0, wcy0 = 0, wcw = 0, wch = 0, wox = 0, woy = 0, offX = 0, offY = 0;
 let winChunks = [], colAmb = new Float32Array(0), rowLapse = new Float32Array(0), cloudRow = new Uint8Array(0);
-function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit]; }
+function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit, veil]; }
 function colEnv(x) {
   const X = (wox + x + 0.5) * scaleOf(level);
   blendAt(X); colAmb[x] = BIOMES[biomeOf(bRA)].temp * (1 - bW) + BIOMES[biomeOf(bRB)].temp * bW;
@@ -2424,7 +2440,7 @@ function loadSlot(bx, by) {
     type.set(c.type.subarray(cr, cr + S), wrow); life.set(c.life.subarray(cr, cr + S), wrow); aux.set(c.aux.subarray(cr, cr + S), wrow);
     shade.set(c.shade.subarray(cr, cr + S), wrow); temp.set(c.temp.subarray(cr, cr + S), wrow); bg.set(c.bg.subarray(cr, cr + S), wrow);
     edit.set(c.edit.subarray(cr, cr + S), wrow);
-    vel.fill(0, wrow, wrow + S); stamp.fill(0, wrow, wrow + S);
+    vel.fill(0, wrow, wrow + S); stamp.fill(0, wrow, wrow + S); veil.fill(0, wrow, wrow + S);
     for (let u = 0; u < S; u++) {
       const i = wrow + u, lx = wox + x0 + u, hz = c.hz[cr + u];
       gref[i] = hz ? HZT[hz] : colAmb[x0 + u] - rowLapse[gy];
@@ -2443,6 +2459,7 @@ function saveSlot(bx, by) {
     c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
     c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
     c.bg.set(bg.subarray(wrow, wrow + S), cr);
+    for (let u = wrow; u < wrow + S; u++) if (veil[u]) { cloudBank += veil[u]; veil[u] = 0; } // cloud hidden here comes back from upwind
   }
   if (blockSum(bx, by) !== c.base) { c.stored = true; c.dirty = true; }
   c.win = false;
@@ -3278,7 +3295,7 @@ window.__mote = {
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
   set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; else if (k === 'windBase') windBase = v; syncUI(); syncTop(); dirty = true; },
-  arrays: () => ({ type, life, aux, bg, temp, edit }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
+  arrays: () => ({ type, life, aux, bg, temp, edit, veil }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
