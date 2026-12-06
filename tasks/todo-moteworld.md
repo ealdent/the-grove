@@ -589,17 +589,56 @@ of 85 at 1/5x, ~20 at 1x, 2-4 at 5x, none at 25x), then a 12/48/150-cell body at
 "visitors" made up at the view's edge. Nothing seen at one scale is there at the next. Plankton
 specks at 125x/625x/3125x are three unrelated populations too. Sand, kelp and the floor do scale.
 
-### Plan
-- [ ] One fish population, home scale 1x: an adult is one cell there (1 unit long).
-- [ ] 5x and in: the same fish as bodies 5/25/125/625/3125 cells long, taken out of the 1x cells
-      under the window and put back where they swam (no made-up visitors, no one-cell fish there).
-- [ ] 1/5x: a faint fleck exactly where each 1x fish is (derived from the 1x generator; kept in
-      step both ways); feeding and spawning limits by sea area, not by cell count.
-- [ ] Bodies larger than the window: terrain from the 1x level past the window's edge; skin
-      detail (scales, growth rings) so 625x and 3125x read as a huge fish.
-- [ ] Plankton up close: flocs with a real size, the same ones at 125x, 625x and 3125x; single
-      algae and bacteria only where a cell is small enough to be one.
-- [ ] GEN_V 7; old saves' one-cell fish at 5x/25x become bodies.
-- [ ] Look into the meadow pond that flooded its valley after a trip out to 1/125x and back.
-- [ ] Tests: a fish followed down every scale stays the same fish at 5x its size; counts agree
-      between 1/5x and 1x; suite, fuzz.
+### Done
+- [x] One fish population, home scale 1x: a grown fish is a cell there with its tail over the
+      next (FISH_L 0, FISH_LEN 2).
+- [x] 5x and in: the same fish as bodies 10/50/250/1250/6250 cells long (`MF`), taken out of the
+      1x cells under the window (`mfSync`) and put back where they swam (`mfLeave`); where in its
+      cell each was is kept (`mfSpot`) so it stays under the cursor through a zoom. No visitors,
+      no one-cell fish closer than 1x; a FISH cell found there (painted, a generator's, an old
+      save's) becomes a body. Past the window's edge a body goes by the 1x cells (`homeAt`).
+- [x] The 1x fish in a ring round the window keep swimming a cell at a time (`mfRing`), so real
+      fish drift into a close view and can come back.
+- [x] 1/5x: a fleck (it glints) exactly where each 1x fish is: `fleckAt` asks the 1x generator;
+      pushUp sets and clears flecks by presence; feeding and spawning limits by sea area (`seaK`).
+- [x] Under 1x a fish's cell reads as water (`under`), so it is never pasted and redraws nothing.
+- [x] Skin detail: iris, gill cover, lateral line; from 625x skin cells, pigment cells and growth
+      rings on the scales. A tiny figure for young fish at 5x.
+- [x] Plankton up close: clumps with a real size (`floc`), the same ones at 125x, 625x, 3125x;
+      single algae and bacteria only at 3125x. Roe folds up a scale as one cell per block.
+- [x] Specks no longer leave a pale streak in the water under them (`waterShade`).
+- [x] GEN_V 7; old saves' one-cell fish at 5x/25x become bodies; fish saved swimming at 125x
+      (as 25x cells) come back as 1x fish (`mfl` in the save).
+- [x] The flooded valley: from 1/25x out the weather moves no water into or out of the land
+      (rain is marked `RAINF` and soaks in where it lands, the sun's vapour leaves the sea its
+      cell, no new snow); at 1/5x a fifth as much falls and rises.
+- [x] Cave water stops five cells short of the hot rock and the lava sea (it boiled off at first
+      sight, five times faster at 1/5x).
+- [x] Found by the live fuzz, there before: Space after clicking a tool pressed the button again
+      instead of pausing (`kbFocus`).
+
+### Review
+- Engine tests (Node, tmp/moteworld): nh-fishscale 11 checks (one fish followed in to 3125x is in
+  the same 1x cell at 10/50/250/1250/6250 cells; straight back out all 95 fish are in the cells
+  they were in; 400 ticks at 5x and 25x lose and make none; flecks match the 1x fish 68 of 68 as
+  generated, and after 300 ticks at each scale; apart from fish every generated cell is what it
+  was, 32,000 cells), nh-fishtrip (shoals of 5 to 113 painted at 1x all there at 5x and 25x and
+  all back), nh-ring (arrivals 51 at 5x and 11 at 25x in 12,000 ticks, none lost; a fish three
+  cells outside a 125x window swims in), nh-plankton (30 of 30 algae clumps and 9 of 9 detritus
+  flecks at 125x are at 625x and 3125x; before: 3 of 6 and 0 of 1 by chance), nh-oldsea (saves
+  from 1de1197 at 5x and 125x), nh-flood, nh-fishlife.
+- Flood, the same pond after 900 ticks at each of 1/5x, 1/25x, 1/125x: 533 -> 2,631 cells before,
+  533 -> 532 now; a second world 198 -> 461 before, 198 -> 260 now (rain at 1/5x is real).
+- Cave water touching lava or hot rock as generated, one cavern box at 1x: 465 + 1,784 cells
+  before, 0 now; its lake at 1/5x lost 398 cells in 300 ticks before, 9 now (and none to steam).
+- Browser: fishtest 4/4 (rewritten for the new model), fishact 5/5 (hover, bomb, paint, eraser,
+  generator against bodies, real mouse), uitest 9/9, bigwin, persist, persist11, savetest,
+  newfeat, skytest, interact, zoomui, touchzoom, physics, lifetest, beetest, cloudtest,
+  cloudisle, smoke, genmig (its decoder taught the format-2 runs); fuzz 6 seeds clean, live fuzz
+  2 seeds clean after the Space fix.
+- Cost in Chrome, sea, old against new: ticks 3.21 -> 2.98 ms at 1x, 3.46 -> 2.27 at 5x, 5.11 ->
+  5.98 at 125x, 7.17 -> 7.49 at 3125x (all slots awake, noise about 10%); zoom in 33-35 ms both.
+- Left: a 1x cell of sand or detritus still comes down as a 5x5 square per scale; eggs are one
+  cell at every scale (a clutch, not sized); the sim's time is per cell, so a body crosses its
+  own length in about the same number of ticks at every scale. Not checked: phones, Safari,
+  Firefox.

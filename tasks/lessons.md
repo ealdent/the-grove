@@ -178,3 +178,22 @@
 - Inspiration-is-not-a-surface correction (analog design system, 2026-12-01): Jason's brief named "old coffee table design books on rich textured paper", and I put literal paper grain (tooth, clouding, pinholes, flecks) over every sheet and made texture the main control. He wanted the paper as a vibe: "i don't want an actual paper texture on the page". The print should show only at the borders of shapes and components, as a subtle fuzzy absorption of ink. Rules: (1) when a brief names a material or a medium as inspiration, do not simulate its surface everywhere by default; in the first round put a flat version beside the textured one, or ask where the material should show. (2) Carry the reference in the forms first (edges, corners, overlaps, color) and keep fills flat until asked otherwise. (3) When he names references (two film title sequences here), look at frames before building and say plainly which ones could not be loaded.
 - A `@container (max-width: N)` condition measures the query container's **content box**, so on a padded card the breakpoint is the card's width minus its padding. `max-width:349px` on a sheet with 20 px of padding fired at 389 px, not 349, and switched the 390 px phone layout as well as the 360 px one it was written for (analog design system, 2026-12-02; live for about six minutes before I saw it in a capture of the published page). After a responsive fix, look at the widths on **both sides** of the new breakpoint, not only the one being fixed, and make the check script assert the layout itself (the column count, the gap being protected) at every width. I had captured the 375 px page and not opened it.
 - Moteworld light-map regression (2026-12-06, found by my own review, not by Jason): to save a recompute I replaced `updateLight()` in the window shift with a "stale, redo next tick" flag, but the redo ran after the cell updates, so for one tick every plant read light from 40 cells away and panning withered them. Rule: any per-cell array that is not recomputed at once must move with the window like the cells do; and a deferred recompute has to run before the first reader, not merely "next tick". The existing suite did not catch it (no test panned and then counted plants); the fix came with a test that does.
+
+## Moteworld: one thing, one size, at every scale (2026-12-06)
+
+Jason asked for fish that are "big ... but still there" up close. I gave each scale its own
+fish: one cell from 1/5x to 25x, then bodies of 12, 48 and 150 cells with extras made up at the
+view's edge. He came back: "they should become huge fish, this is like the same size fish that
+isn't visible at different scales".
+
+- In a zoomable world a thing has one real size. Pick the scale where it is one cell; closer
+  in it is 5x bigger per step (and may fill the screen: that is the point), further out it is
+  smaller than a cell and shown as a fleck or not at all.
+- It is the same thing at every scale: what is seen at one must be found at the next, in the
+  same place. Never give a scale its own stand-in population, and never make things up to fill
+  an empty view.
+- Check a multi-scale feature by following one object through every zoom step and back, not
+  by judging each scale's picture alone. Each one looked fine alone.
+- The same class of fault hides wherever a coarse scale simulates: one cell of rain at 1/25x
+  is a lake at 1x. Ask of every coarse-scale process what its one cell means when pasted down.
+
