@@ -380,3 +380,42 @@ cover 2000x both ways). Three tiers share one engine and one material table:
 - Later fixes: the mantle sits deeper under ranges (it bulged up under them); the old world's
   lava zone is a dull glow at 1/25x, not a bright stripe under every land.
 - Not checked: Safari and Firefox; a phone in the hand.
+
+## Fish at every scale, life cycles, scale artifacts (2026-12-06, later)
+Jason, with two shots (125x: white branching "coral" in a pond; 25x: a green slab standing in the
+water): "noticing some scaling effect issues where micro scale isn't translating correctly to
+macro ... the fish are big at the smaller scale but they should still be there, they would be
+even more visible of course and a huge component of the micro ecosystem because they produce
+detritis and eat algae and micro stuff. life should reproduce etc. spend some time making the
+interactions and lifecycle of these things much more realistic and improving the simulation scale"
+
+Causes found:
+- The white coral is fungal threads: hyphaUpd counts WATER as damp, so a thread grows into open
+  water from any thread already there, branching forever.
+- The green slab is a cactus that grew at 1x, pasted down as solid 5x5 blocks at 5x and again at
+  25x (25 cells wide). Plants are per-scale (each level generates its own), but plant growth at a
+  coarser level was pasted into the finer ones whole, with every cell a growing tip.
+
+- [x] Threads grow only along solid damp things (crumbs, grains, detritus, cells, wood, litter),
+      never out into open water or air; a thread with nothing solid beside it rots away.
+- [x] Up close plants have shape: generated plants are drawn at true size, so a cactus at 25x
+      was a 50-cell slab with a slanted top (this was the slab in the shot). Cacti get a level
+      domed top, ribs and spines; trunks bark; a 25x canopy is single leaves on a net of twigs;
+      kelp a stipe with blades. GEN_V 4.
+- [x] Plants stay per scale: a coarser level's growth or die-back (plant, leaf, flower, moss,
+      litter) doesn't paste down; hand edits still do, with one growing tip per block.
+- [x] Fish at the ground scales live a life: feed (plankton in sunlit water, algae, bacteria,
+      detritus, seeds, drowned bees, kelp), age, lay eggs when well fed and not crowded, starve or
+      die old into detritus. New EGG element; detritus rots at ground scales (soil on land,
+      dissolves in water).
+- [x] Fish at the microscopic scales: the 25x fish swim in as big multi-cell fish (about 9 cells
+      long at 125x, 34 at 625x, 120 at 3125x), borrowed from the 25x level and written back when
+      they leave or you zoom out, so a fish you zoom in on is the same fish. They avoid grains and
+      the surface, chase food, eat algae, bacteria, detritus and eggs, leave droppings (detritus),
+      lay eggs that hatch into fry, and die into a fish-shaped heap of detritus.
+- [x] Nutrient cycle at the microscopic scales: water carries nutrients (aux bit); bacteria
+      eating detritus release them, crumbs of soil leach them; algae need them to divide, age
+      and die into detritus. Bacteria starve into detritus too.
+- [x] Palettes, hover names, help text; saves keep borrowed fish.
+- [ ] Verify: repro of both shots, lifetest, a fish ledger across zooms, micro soaks (populations
+      persist, no runaway), ground fish soak, perf at each micro scale, persist suites.
