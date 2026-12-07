@@ -642,3 +642,27 @@ specks at 125x/625x/3125x are three unrelated populations too. Sand, kelp and th
   cell at every scale (a clutch, not sized); the sim's time is per cell, so a body crosses its
   own length in about the same number of ticks at every scale. Not checked: phones, Safari,
   Firefox.
+
+## Richer, finer picture (2026-12-06, late night)
+
+Jason: "increase the detail and graphics quality. i originally said 8-bit but let's shoot for a
+bit less grainy and more rich. be sure to optimize performance if fps starts to dip".
+
+Read as: finer cells (more of them on screen), smoother and deeper colour and light, still a
+world of motes. Not a new art style.
+
+### Plan
+- [ ] Finer grid: cells a whole number of device pixels, about 105-130k in view (was 61-72k).
+- [ ] GPU picture at the display's own resolution (WebGL2 on its own canvas); the canvas-2D
+      path stays as the fallback (`?gl=0`, no WebGL2, lost context, the Node harness).
+- [ ] Smooth sky (no dither bands), soft sun and moon, round stars.
+- [ ] Light: sky light falls off into the ground and caves; lava, fire and glowcaps light
+      what is near them; soft bloom.
+- [ ] Shapes: corners rounded where stuff meets open air or water, so slopes and lone motes
+      are not staircases and squares.
+- [ ] Soft gases: cloud, steam, smoke and fire as a soft layer.
+- [ ] Water: smooth depth, a thin bright surface, a slow shimmer.
+- [ ] Less grain: narrower per-cell shade spread; slow, world-anchored tint instead.
+- [ ] Performance: measure ticks, picture cost and frame times old against new; a governor that
+      lowers the GPU resolution, then the cell count, when frames run long.
+- [ ] All existing tests; gallery old against new at every tier, day and night.

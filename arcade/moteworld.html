@@ -77,6 +77,11 @@ kbd { font:inherit; color:var(--dim); }
 }
 #screen canvas { position:absolute; inset:0; width:100%; height:100%; image-rendering:crisp-edges; image-rendering:pixelated; }
 #glow { mix-blend-mode:screen; pointer-events:none; opacity:.8; }
+/* the GPU picture, at the display's own resolution; the two canvases above are its stand-in where there is no WebGL2 */
+#screen #gl { display:none; image-rendering:auto; }
+#screen.glon #gl { display:block; }
+#screen.glon #cv, #screen.glon #glow { visibility:hidden; }
+#screen.glon #zfx { image-rendering:auto; }
 #ui { pointer-events:none; }
 #zfx { pointer-events:none; opacity:0; will-change:transform, opacity; }
 #screen.panning { cursor:grab; }
@@ -204,6 +209,7 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
     <div id="screen">
       <canvas id="cv" aria-label="Moteworld simulation. Drag to paint the selected element; pan and zoom to explore." role="img"></canvas>
       <canvas id="glow" aria-hidden="true"></canvas>
+      <canvas id="gl" aria-hidden="true"></canvas>
       <canvas id="ui" aria-hidden="true"></canvas>
       <canvas id="zfx" aria-hidden="true"></canvas>
       <div id="crt"></div>
@@ -355,6 +361,10 @@ const EMIS = Uint8Array.from(DEF.map(d => d[6]));
 const DESC = DEF.map(d => d[8]);
 function hex(h) { h = h.replace('#', ''); if (h.length === 3) h = h.replace(/./g, c => c + c); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 const BASE = DEF.map(d => d[7].map(hex));
+// A material's four shades are a spread about its own colour. It is kept narrow: at this cell size
+// a wide one reads as grain, and the picture's slower variation comes from its light (see RENDER).
+function calm(a, k) { const m = [0, 1, 2].map(n => (a[0][n] + a[1][n] + a[2][n] + a[3][n]) / 4); return a.map(c => c.map((v, n) => Math.round(m[n] + (v - m[n]) * k))); }
+[ROCK, SAND, SOIL, MUD, ICE, SNOW, ASH, POWDER, BASALT, CINDER, LITTER, MOSS, LEAF, PLANT, SEED, GRAIN, CLAY, DETRITUS, CELL, HYPHA, WALL, OIL].forEach(t => BASE[t] = calm(BASE[t], 0.55));
 const ACIDPROOF = new Uint8Array(NT); [WALL, GLASS, GEN, VOID, ACID, STEAM, SMOKE, CLOUD, FIRE, WATER, PEND].forEach(t => ACIDPROOF[t] = 1);
 const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS, BASALT, GRAIN, CLAY, CELL, PEND].forEach(t => ACTIVE[t] = 0);
 const SPECIAL = new Uint8Array(NT);
@@ -376,7 +386,7 @@ const SPCOL = [
   ['#3f9e4c', '#4cb05a', '#358a42', '#5ac268'],
   ['#5c8c2a', '#6a9c34', '#4e7c22', '#78ac3e'],
   ['#d9cfb8', '#c8bca4', '#e6ddc9', '#b9ab92'],
-].map(a => a.map(hex));
+].map(a => calm(a.map(hex), 0.6));
 const FLCOL = ['#e8413c', '#ffd23f', '#ff7ab8', '#a066f2', '#f6f3ea', '#ff8a2a'].map(hex);
 const WATERCOL = [
   ['#4589e6', '#3f83e3', '#4b90ea', '#3a7ee2'],
@@ -1349,7 +1359,7 @@ const mixP = (c, d, k) => mix(c, d & 255, (d >>> 8) & 255, (d >>> 16) & 255, k);
 // a young fish at 5x is only a few cells: drawn as a tiny figure rather than a shape
 function mfSprite(P, f, L, base, back, belly, fin) {
   const n = Math.max(1, Math.round(L)), d = f.dir, cx = Math.floor(f.x), cy = Math.floor(f.y), wag = n >= 5 && Math.sin(f.ph) > 0.4 ? 1 : 0;
-  const put = (u, v, c) => { const gx = cx + u * d - offX, gy = cy + v - offY; if (gx >= 0 && gy >= 0 && gx < VW && gy < VH) P[gy * VW + gx] = c === 1 ? mixP(P[gy * VW + gx], fin, 0.78) : c; };
+  const put = (u, v, c) => { const gx = cx + u * d - offX, gy = cy + v - offY; if (gx >= 0 && gy >= 0 && gx < VW && gy < VH) { const p = gy * VW + gx; P[p] = c === 1 ? mixP(P[p], fin, 0.78) : c; if (DOUT) DOUT[p] = (DOUT[p] & 0xFF00) | 2; } };
   if (n <= 1) { put(0, 0, base); return; }
   if (n === 2) { put(-1, 0, 1); put(0, 0, base); return; }
   if (n === 3) { put(-1, 0, 1); put(0, 0, base); put(1, 0, base); return; }
@@ -1423,6 +1433,7 @@ function mfDraw(P) {
       const p = (gy - offY) * VW + gx - offX;
       if (c === 1) c = mixP(P[p], L >= 25 && (Math.floor(v / Math.min(4, Math.max(1.5, 0.025 * L))) & 1) ? mix(fin, 60, 20, 10, 0.2) : fin, 0.78); // fins show the water through
       P[p] = fry ? mixP(P[p], c, 0.7) : c;
+      if (DOUT) DOUT[p] = (DOUT[p] & 0xFF00) | 2; // a body, not water: it holds its edge and does not shimmer
     }
   }
 }
@@ -2293,6 +2304,8 @@ function step() {
 const cv = $('#cv'), glowCv = $('#glow'), uiCv = $('#ui');
 const ctx = cv.getContext('2d'), gctx = glowCv.getContext('2d'), uctx = uiCv.getContext('2d');
 let img, px32, gimg, gl32, uimg, ui32;
+// the GPU picture's buffers (see renderGL): GLON says it is the one in use
+let GLON = false, px8, gl8, dat32, dat8, soft32, soft8, WD = new Uint8Array(0), curVX = 0, EMO = 0, DOUT = null;
 const pk = (r, g, b) => ((255 << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0;
 const pkA = (r, g, b, a) => (((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0;
 function mix(c, r, g, b, k) {
@@ -2302,8 +2315,10 @@ function mix(c, r, g, b, k) {
 }
 const LIT = new Uint32Array(NT * 4), SPL = new Uint32Array(28), FLL = new Uint32Array(6), WL = new Uint32Array(12), FIREL = new Uint32Array(5);
 const SKY = new Uint32Array(1024 * 4), BGL = new Uint32Array(4 * 4);
+const EARTH = calm([[50, 35, 25], [44, 31, 22], [60, 43, 30], [38, 26, 19]], 0.6), STONE = calm([[38, 42, 54], [33, 37, 48], [46, 50, 63], [27, 30, 40]], 0.6);
+const SANDB = calm([[135, 113, 62], [126, 105, 56], [144, 121, 68], [117, 97, 51]], 0.6);
 let CACTSPINE = 0, litK = 1, litKB = 1, MORTAR = 0, WSURF = 0, CLOUDL = new Uint32Array(6), KELPLEAF = 0, LEAFTOP = 0, FISHTAIL = 0, BEEDARK = 0, WINGC = 0;
-const WETSAND = new Uint32Array(4), WETSANDC = ['#b8954c', '#aa8843', '#c4a25a', '#9a7a3a'].map(hex);
+const WETSAND = new Uint32Array(4), WETSANDC = calm(['#b8954c', '#aa8843', '#c4a25a', '#9a7a3a'].map(hex), 0.55);
 // mushroom caps: brown, brown, red, red with a white fleck; the glowing kind is unlit
 const CAPL = new Uint32Array(6), CAPCOL = ['#8a5a36', '#a26c42', '#c8402e', '#de5a3c', '#f2ece0', '#6a4428'].map(hex);
 const GLOWCAP = [pk(110, 240, 226), pk(70, 200, 210)], GLOW_CAP = pk(40, 150, 150);
@@ -2359,8 +2374,13 @@ function skyAt(alt) {
   const l = SKY_K[SKY_K.length - 1]; return [l[1], l[2]];
 }
 const lit = (c, k, kb) => pk(c[0] * k, c[1] * k, c[2] * kb);
+// dayK, dayKB: the day's light on what the sky lights (blue holds on longest). The canvas picture
+// bakes it into every colour; the GPU picture's colours are unlit and it lights them itself.
+let dayK = 1, dayKB = 1, SKYT = [0, 0, 0], SKYB = [0, 0, 0];
+const WRAMP = new Uint32Array(64), WRAMPC = ['#4d92ea', '#2f6fd6', '#2558b8', '#173f8f'].map(hex);
 function computeLighting() {
-  const k = 0.36 + 0.64 * sun, kb = Math.min(1, k + (1 - k) * 0.45);
+  dayK = 0.36 + 0.64 * sun; dayKB = Math.min(1, dayK + (1 - dayK) * 0.45);
+  const k = GLON ? 1 : dayK, kb = GLON ? 1 : dayKB;
   litK = k; litKB = kb;
   for (let t = 0; t < NT; t++) for (let s = 0; s < 4; s++) {
     const c = BASE[t][s];
@@ -2381,9 +2401,15 @@ function computeLighting() {
   BEEDARK = pk(34, 28, 24);
   WINGC = lit([232, 244, 255], k, kb);
   const cl = [[243, 246, 251], [229, 234, 243], [205, 212, 226], [190, 198, 214], [150, 160, 180], [128, 138, 160]];
-  for (let s = 0; s < 6; s++) CLOUDL[s] = lit(cl[s], k, kb);
-  // sky with ordered dither between quantised bands
+  for (let s = 0; s < 6; s++) CLOUDL[s] = lit(cl[s], dayK, dayKB);
+  // water by how much of it lies overhead: from the shallows down to 16 cells, in quarter cells
+  for (let q = 0; q < 64; q++) {
+    const d = q / 4, u = d < 4 ? d / 4 : d < 9 ? 1 + (d - 4) / 5 : 2 + (d - 9) / 6.75, n = Math.floor(u), f = u - n, a = WRAMPC[n], b = WRAMPC[Math.min(3, n + 1)];
+    WRAMP[q] = lit([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f], k, kb);
+  }
   const sc = skyAt(sunAlt), top = sc[0], bot = sc[1];
+  SKYT = top; SKYB = bot;
+  // sky with ordered dither between quantised bands
   const bands = 9, band = [];
   for (let b = 0; b < bands; b++) { const t = b / (bands - 1); band.push(pk(top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t)); }
   const hh = Math.max(1, VH * 0.88);
@@ -2394,8 +2420,6 @@ function computeLighting() {
   // backdrops: 1 earth, 2 stone, 3 sand (variation index from bgv). Sand gets its own, a dune
   // in shadow, so a hole dug or blasted through a dune shows the dune behind rather than a black hill
   const kk = k * 0.9, kbb = kb * 0.9;
-  const EARTH = [[50, 35, 25], [44, 31, 22], [60, 43, 30], [38, 26, 19]], STONE = [[38, 42, 54], [33, 37, 48], [46, 50, 63], [27, 30, 40]];
-  const SANDB = [[135, 113, 62], [126, 105, 56], [144, 121, 68], [117, 97, 51]];
   for (let v = 0; v < 4; v++) { BGL[4 + v] = lit(EARTH[v], kk, kbb); BGL[8 + v] = lit(STONE[v], kk, kbb); BGL[12 + v] = lit(SANDB[v], kk, kbb); }
 }
 // The canvas shows the camera's view (VW x VH) of the simulation window (W x H). Grid cell
@@ -2420,7 +2444,11 @@ function skyRows() {
 }
 // water's colour by how much of it lies overhead, with its slow shimmer (what drifts or swims
 // in the water overhead counts as water: a speck of algae does not leave a pale streak under it)
+// (the GPU picture: by the water over this column and the two beside it, so a ripple on the surface
+// does not stripe the depths, and the water pales towards a shore)
+function wcol() { const x = curVX, d = WD[x] * 2 + WD[x > 0 ? x - 1 : x] + WD[x + 1 < VW ? x + 1 : x] - 4; return WRAMP[d < 0 ? 0 : d > 63 ? 63 : d]; }
 function waterShade(i, x) {
+  if (GLON) return wcol();
   const deep = (i >= 3 * W && WETBORN[type[i - 3 * W]]) ? ((i >= 7 * W && WETBORN[type[i - 7 * W]]) ? 2 : 1) : 0;
   return WL[deep * 4 + ((shade[i] + ((tick + x * 3) >> 5)) & 3)];
 }
@@ -2428,6 +2456,11 @@ function special(t, i, x, y, p) {
   switch (t) {
     case WATER: {
       if (vel[i] > 1) return WL[(shade[i] & 1) * 2];
+      if (GLON) { // (the GPU picture draws the surface line and the shimmer itself)
+        if (temp[i] > 88 && rnd() < (temp[i] - 88) * 0.03) return WSURF;
+        const wc = wcol();
+        return microTier && (aux[i] & NUTR) ? mix(wc, 60, 150, 96, 0.14) : wc;
+      }
       if (i >= W) { const u = type[i - W]; if (u === 0 || CAT[u] === C_GAS) return WSURF; }
       if (temp[i] > 88 && rnd() < (temp[i] - 88) * 0.03) return WSURF; // bubbles in water near the boil
       const wc = waterShade(i, x);
@@ -2457,7 +2490,7 @@ function special(t, i, x, y, p) {
     }
     case LEAF: {
       if (aux[i] & 2) { // mushroom cap
-        if (aux[i] & 4) { gl32[p] = GLOW_CAP; return GLOWCAP[shade[i] & 1]; }
+        if (aux[i] & 4) { gl32[p] = GLOW_CAP; EMO = 255; return GLOWCAP[shade[i] & 1]; }
         const red = (aux[i] >> 3) & 1;
         return red && (shade[i] & 7) === 0 ? CAPL[4] : CAPL[red * 2 + (shade[i] & 1)];
       }
@@ -2473,16 +2506,17 @@ function special(t, i, x, y, p) {
     case SMOKE: return mix(behind(i, p), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
     case GLASS: {
       const g = ((x + y + (shade[i] & 1)) % 7) === 0;
+      if (GLON && !bg[i]) return pkA(210, 244, 255, g ? 191 : 92); // open sky behind: the GPU picture's own
       return mix(behind(i, p), 210, 244, 255, g ? 0.75 : 0.36);
     }
     case GEN: {
       const e = aux[i];
-      if (e === LAVA && shade[i] === 1) { gl32[p] = LAVAG[5]; return LAVAC[4 + (((tick >> 3) + x) & 1)]; }
+      if (e === LAVA && shade[i] === 1) { gl32[p] = LAVAG[5]; EMO = 255; return LAVAC[4 + (((tick >> 3) + x) & 1)]; }
       const on = (((tick >> 4) + x + y) & 1) === 0;
       if (!e) return on ? LIT[GEN * 4] : pk(40, 34, 20);
       return on ? LIT[GEN * 4 + 1] : (EMIS[e] ? LIT[e * 4] : LIT[e * 4 + 2]);
     }
-    case VOID: return rnd() < 0.035 ? pk(140, 80, 255) : LIT[VOID * 4 + (shade[i] & 3)];
+    case VOID: if (rnd() < 0.035) { EMO = 255; return pk(140, 80, 255); } return LIT[VOID * 4 + (shade[i] & 3)];
     case WALL: {
       const m = (y & 3) === 0 || ((x + ((y >> 2) & 1) * 4) & 7) === 0;
       return m ? MORTAR : LIT[WALL * 4 + (shade[i] & 3)];
@@ -2503,7 +2537,7 @@ function special(t, i, x, y, p) {
       // roofs on every third row, walls with windows between; the windows light up at night
       if (y % 3 === 0) return (x & 1) ? LIT[TOWN * 4 + 1] : LIT[TOWN * 4 + 3];
       if (((x + y) & 1) === 0 && (shade[i] & 3) !== 0) {
-        if (nightK > 0.25) { gl32[p] = GLOW_WIN; return WINLIT; }
+        if (nightK > 0.25) { gl32[p] = GLOW_WIN; EMO = 255; return WINLIT; }
         return MORTAR;
       }
       return LIT[TOWN * 4 + ((shade[i] & 2) ? 2 : 0)];
@@ -2546,11 +2580,16 @@ function renderHeat() {
     const x = (fx[k] | 0) - offX, y = (fy[k] | 0) - offY;
     if (x >= 0 && y >= 0 && x < VW && y < VH) P[y * VW + x] = HVM[hvIndex(TFIX[ft[k]] === TFIX[ft[k]] ? TFIX[ft[k]] : 20)];
   }
+  if (GLON) { glDraw(true); return; }
   ctx.putImageData(img, 0, 0);
   gctx.putImageData(gimg, 0, 0);
 }
 function render() {
-  if (heatView) { renderHeat(); return; }
+  if (heatView) renderHeat();
+  else if (GLON) renderGL();
+  else render2D();
+}
+function render2D() {
   computeLighting();
   skyRows();
   const P = px32;
@@ -2612,9 +2651,10 @@ function render() {
   const go = (0.5 + 0.45 * (1 - sun)).toFixed(2);
   if (go !== glowOp) { glowOp = go; glowCv.style.opacity = go; }
 }
+const skyR = () => Math.max(3, Math.round(Math.min(VW, VH) * 0.035));
+const skyPath = u => [VW * (0.06 + 0.88 * u), VH * 0.78 - Math.sin(u * Math.PI) * VH * 0.66];
 function drawSunMoon() {
-  const r = Math.max(3, Math.round(Math.min(VW, VH) * 0.035));
-  const path = (u) => [VW * (0.06 + 0.88 * u), VH * 0.78 - Math.sin(u * Math.PI) * VH * 0.66];
+  const r = skyR(), path = skyPath;
   if (dayT > 0.22 && dayT < 0.78) {
     const [sx, sy] = path((dayT - 0.22) / 0.56);
     const red = 1 - sstep(0.05, 0.4, sunAlt);
@@ -2647,6 +2687,364 @@ function disc(cx, cy, r, colFn, glow) {
       if (glow) gl32[y * VW + x] = GLOW_SUN;
     }
   }
+}
+
+/* ---------- the GPU picture ----------
+   Each frame the cells in view are painted into four small buffers, one value a cell: its colour
+   unlit (px32), what kind of thing it is and whether the sky lights it (dat32), what glows (gl32)
+   and the gases as a layer of their own (soft32). The GPU draws the picture from them at the
+   display's own resolution: a smooth sky with its sun, moon and stars; sky light that falls off
+   into the ground and stops at a cave's dark; the light of whatever glows on what is near it; a
+   bloom; corners rounded where stuff meets open air or water; soft gases; water that shimmers.
+   Where there is no WebGL2 (or with ?gl=0) the canvas picture above is the whole of it. */
+const GL_VS = `#version 300 es
+in vec2 aP; uniform float uFlip; out vec2 vUV;
+void main() { vUV = vec2(aP.x * .5 + .5, .5 + aP.y * .5 * uFlip); gl_Position = vec4(aP, 0., 1.); }`;
+// a 9-tap gaussian in five fetches, over two textures at once
+const GL_BLUR = `#version 300 es
+precision highp float;
+uniform sampler2D uA, uB; uniform vec2 uStep; in vec2 vUV;
+layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
+void main() {
+  vec2 a = uStep * 1.3846153846, b = uStep * 3.2307692308;
+  oA = texture(uA, vUV) * .2270270270 + (texture(uA, vUV + a) + texture(uA, vUV - a)) * .3162162162 + (texture(uA, vUV + b) + texture(uA, vUV - b)) * .0702702703;
+  oB = texture(uB, vUV) * .2270270270 + (texture(uB, vUV + a) + texture(uB, vUV - a)) * .3162162162 + (texture(uB, vUV + b) + texture(uB, vUV - b)) * .0702702703;
+}`;
+const GL_FIN = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uC, uD, uS, uG1, uL1, uG2, uL2;
+uniform vec2 uView;
+uniform float uPx, uAmb, uTime, uAltTop, uAltStep, uHor, uBloom, uFlat;
+uniform ivec2 uOff;
+uniform vec3 uSkyT, uSkyB, uDay, uSunIn, uSunOut;
+uniform vec4 uSun, uMoon;
+in vec2 vUV;
+out vec4 o;
+const float TAU = 6.2831853;
+vec3 skyC, glowL;
+float lit, occ;
+float hash(uvec2 p) {
+  uint h = p.x * 0x9E3779B1u ^ p.y * 0x85EBCA77u;
+  h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+  return float(h >> 8) * (1. / 16777216.);
+}
+// smooth noise fixed to the world, on a lattice of 2^b cells
+float vn(ivec2 c, vec2 f, int b) {
+  uvec2 w = uvec2(c + uOff), l = w >> uint(b);
+  vec2 t = (vec2(w & uvec2((1 << b) - 1)) + f) / float(1 << b);
+  t = t * t * (3. - 2. * t);
+  return mix(mix(hash(l), hash(l + uvec2(1u, 0u)), t.x), mix(hash(l + uvec2(0u, 1u)), hash(l + uvec2(1u, 1u)), t.x), t.y);
+}
+// the same, on a lattice 2^bx cells wide and 2^by tall: bands
+float vb(ivec2 c, vec2 f, int bx, int by) {
+  uvec2 w = uvec2(c + uOff), l = uvec2(w.x >> uint(bx), w.y >> uint(by));
+  vec2 t = (vec2(w.x & uint((1 << bx) - 1), w.y & uint((1 << by) - 1)) + f) / vec2(float(1 << bx), float(1 << by));
+  t = t * t * (3. - 2. * t);
+  return mix(mix(hash(l), hash(l + uvec2(1u, 0u)), t.x), mix(hash(l + uvec2(0u, 1u)), hash(l + uvec2(1u, 1u)), t.x), t.y);
+}
+vec3 skyAt(vec2 cp, vec2 f, float star) {
+  vec3 c = mix(uSkyT, uSkyB, clamp(cp.y / uHor, 0., 1.));
+  float sp = smoothstep(25000., 150000., uAltTop - cp.y * uAltStep), aa = .5 / uPx;
+  c = mix(c, vec3(.012, .016, .047), sp);
+  if (star > 0.) c = mix(c, vec3(1., .98, .92), smoothstep(.34, .08, length(f - .5)) * star);
+  if (uSun.w > 0.) {
+    float d = distance(cp, uSun.xy), r = d / uSun.z, h = max(r - 1., 0.);
+    c += uSunOut * (exp(-h * 1.3) * .30 + exp(-h * .33) * .13) * uSun.w;
+    c = mix(c, mix(uSunIn, uSunOut, smoothstep(.5, .95, r)), smoothstep(uSun.z + aa, uSun.z - aa, d));
+  }
+  if (uMoon.w > 0.) {
+    vec2 q = (cp - uMoon.xy) / uMoon.z;
+    float r = length(q), h = max(r - 1., 0.);
+    float cr = smoothstep(.34, .26, distance(q, vec2(-.3, -.22))) + smoothstep(.22, .15, distance(q, vec2(.36, .24))) + smoothstep(.15, .09, distance(q, vec2(-.02, .52)));
+    vec3 mc = mix(vec3(.886, .91, .957), vec3(.69, .72, .8), min(cr, 1.) * .8) * (1. - .16 * smoothstep(.3, 1., r)) * uMoon.w;
+    c += vec3(.5, .58, .78) * exp(-h * 1.6) * .10 * uMoon.w;
+    c = mix(c, mc, smoothstep(1. + aa / uMoon.z, 1. - aa / uMoon.z, r));
+  }
+  return c;
+}
+// one cell's stuff, lit, at a point (f is measured from that cell's corner)
+vec3 shade(vec4 C, vec4 D, ivec2 c, vec2 f, float top, float bot) {
+  int cls = int(D.r * 255. + .5), rk = cls & 3;
+  vec3 a = C.rgb, lv = mix(vec3(uAmb * .93, uAmb * .97, uAmb * 1.07), uDay * vec3(1.08, 1.05, .99), lit);
+  if (rk == 0) {
+    if ((cls & 8) != 0) return a * 1.3 * (lv * (1. - .3 * smoothstep(.1, .75, occ)) + glowL);
+    return mix(skyC, a * lv, C.a);
+  }
+  vec3 r;
+  if (rk == 1) {
+    if ((cls & 4) != 0) {
+      vec2 w = vec2((c + uOff) & 1023) + f;
+      float ph = uTime * TAU / 600.;
+      float s = sin(w.x * TAU * 93. / 1024. + ph * 130. + sin(w.y * TAU * 60. / 1024. + ph * 75.) * 1.4) * sin(w.y * TAU * 150. / 1024. - ph * 110. + w.x * TAU * 20. / 1024.);
+      a *= 1. + .05 * s;
+      a = mix(a, vec3(.66, .86, 1.), top * .8);
+    }
+    r = a * (lv + glowL * .8);
+  } else {
+    float n = vn(c, f, 4) - .5, n2 = vn(c + ivec2(37, 91), f, 2) - .5;
+    if ((cls & 32) != 0) { // the ground: beds a few cells thick that run on sideways, warmer and cooler by turns
+      float warp = (vn(c + ivec2(11, 5), f, 5) - .5) * 14.;
+      float bed = vb(c + ivec2(0, int(floor(warp))), vec2(f.x, f.y + fract(warp)), 6, 2) - .5, bed2 = vb(c + ivec2(77, 13), f, 5, 3) - .5;
+      a *= 1. + .20 * bed + .12 * bed2 + .10 * n + .05 * n2;
+      a *= vec3(1. + .09 * bed2 + .04 * n, 1., 1. - .09 * bed2 - .04 * n);
+    } else {
+      a *= 1. + .12 * n + .06 * n2;
+      a *= vec3(1. + .05 * n, 1., 1. - .05 * n);
+    }
+    a *= 1. + .15 * top - .12 * bot;
+    r = a * (lv * mix(.93, 1.04, smoothstep(.98, .45, occ)) + glowL);
+  }
+  r = mix(skyC, r, C.a);
+  return mix(r, a, D.a);
+}
+void main() {
+  vec2 cp = vUV * uView;
+  ivec2 mx = ivec2(uView) - 1, ci = min(ivec2(cp), mx);
+  vec2 f = cp - vec2(ci);
+  vec4 C = texelFetch(uC, ci, 0);
+  if (uFlat > .5) { o = vec4(C.rgb, 1.); return; }
+  vec4 D = texelFetch(uD, ci, 0);
+  int cls = int(D.r * 255. + .5), rk = cls & 3;
+  ivec2 q = ivec2(f.x < .5 ? -1 : 1, f.y < .5 ? -1 : 1);
+  ivec2 ih = clamp(ci + ivec2(q.x, 0), ivec2(0), mx), iv = clamp(ci + ivec2(0, q.y), ivec2(0), mx), id = clamp(ci + q, ivec2(0), mx);
+  int rh = int(texelFetch(uD, ih, 0).r * 255. + .5) & 3, rv = int(texelFetch(uD, iv, 0).r * 255. + .5) & 3, rd = int(texelFetch(uD, id, 0).r * 255. + .5) & 3;
+  vec3 g1 = texture(uG1, vUV).rgb, g2 = texture(uG2, vUV).rgb;
+  // the sky's light comes from above: it and the shade are read a little way up, so tops are lit and undersides are not
+  vec2 up = vec2(0., 1. / uView.y);
+  occ = mix(texture(uL1, vUV).b, texture(uL1, vUV - up * 2.).b, .6);
+  lit = smoothstep(.02, .5, mix(texture(uL2, vUV).g, texture(uL2, vUV - up * 4.).g, .6));
+  glowL = g1 * .8 + g2 * 1.5;
+  skyC = skyAt(cp, f, (cls & 16) != 0 ? D.a : 0.);
+  float top = 0., bot = 0.;
+  if (rk > 0 && rv == 0) {
+    if (q.y < 0) top = rk == 1 ? smoothstep(.3, .12, f.y) : smoothstep(.5, 0., f.y);
+    else if (rk == 2) bot = smoothstep(.5, 1., f.y);
+  }
+  vec3 col = shade(C, D, ci, f, top, bot);
+  // corners: cut where this cell's stuff juts into two sides of something thinner, filled where two sides of something denser meet
+  vec2 c2 = abs(f - .5);
+  float dist = (length(c2) - .5) * uPx;
+  if (dist > -.5) {
+    bool cut = rh < rk && rv < rk && rd < rk, fill = rh > rk && rv > rk;
+    if (cut || fill) {
+      ivec2 io = cut ? (rh > rv ? ih : iv) : (rh < rv ? ih : iv);
+      col = mix(col, shade(texelFetch(uC, io, 0), texelFetch(uD, io, 0), io, f - vec2(io - ci), 0., 0.), clamp(dist + .5, 0., 1.));
+    }
+  }
+  vec2 h = .5 / uView;
+  vec4 s = (texture(uS, vUV + h) + texture(uS, vUV - h) + texture(uS, vUV + vec2(h.x, -h.y)) + texture(uS, vUV + vec2(-h.x, h.y))) * .25;
+  s = min(s * 1.25, 1.);
+  col = col * (1. - s.a) + s.rgb;
+  vec3 b = min((g1 * .3 + g2 * .5) * uBloom, 1.) * (1. - .6 * dot(col, vec3(.299, .587, .114)));
+  col = 1. - (1. - col) * (1. - b);
+  col = clamp(mix(vec3(dot(col, vec3(.299, .587, .114))), col, 1.1), 0., 1.);
+  col = mix(col, col * col * (3. - 2. * col), .16);
+  o = vec4(col + (hash(uvec2(gl_FragCoord.xy)) - .5) / 255., 1.);
+}`;
+const glCv = $('#gl');
+let gl = null, GLR = null, glScale = 1;
+(function glInit() {
+  if (/[?&]gl=0\b/.test(location.search || '')) return;
+  let g = null;
+  try { g = glCv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false }); } catch (e) { g = null; }
+  if (!g || typeof g.createShader !== 'function') return;
+  try {
+    const sh = (type, src) => { const s = g.createShader(type); g.shaderSource(s, src); g.compileShader(s); if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s)); return s; };
+    const prog = (fs, names) => {
+      const p = g.createProgram();
+      g.attachShader(p, sh(g.VERTEX_SHADER, GL_VS)); g.attachShader(p, sh(g.FRAGMENT_SHADER, fs)); g.bindAttribLocation(p, 0, 'aP'); g.linkProgram(p);
+      if (!g.getProgramParameter(p, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(p));
+      const u = {}; for (const n of names) u[n] = g.getUniformLocation(p, n);
+      return { p, u };
+    };
+    const R = { w: 0, h: 0, tex: null, fbo: null };
+    R.blur = prog(GL_BLUR, ['uA', 'uB', 'uStep', 'uFlip']);
+    R.fin = prog(GL_FIN, ['uC', 'uD', 'uS', 'uG1', 'uL1', 'uG2', 'uL2', 'uView', 'uPx', 'uAmb', 'uTime', 'uAltTop', 'uAltStep', 'uHor', 'uBloom', 'uFlat', 'uOff', 'uSkyT', 'uSkyB', 'uDay', 'uSunIn', 'uSunOut', 'uSun', 'uMoon', 'uFlip']);
+    g.useProgram(R.blur.p); g.uniform1i(R.blur.u.uA, 7); g.uniform1i(R.blur.u.uB, 8); g.uniform1f(R.blur.u.uFlip, 1);
+    g.useProgram(R.fin.p); ['uC', 'uD', 'uS', 'uG1', 'uL1', 'uG2', 'uL2'].forEach((n, k) => g.uniform1i(R.fin.u[n], k)); g.uniform1f(R.fin.u.uFlip, -1);
+    g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
+    g.enableVertexAttribArray(0); g.vertexAttribPointer(0, 2, g.FLOAT, false, 0, 0);
+    g.disable(g.DEPTH_TEST); g.disable(g.BLEND); g.pixelStorei(g.UNPACK_ALIGNMENT, 1);
+    gl = g; GLR = R; GLON = true;
+    $('#screen').classList.add('glon');
+    glCv.setAttribute('role', 'img'); glCv.setAttribute('aria-label', cv.getAttribute('aria-label') || 'Moteworld simulation'); glCv.removeAttribute('aria-hidden');
+    glCv.addEventListener('webglcontextlost', e => { e.preventDefault(); glOff(); });
+  } catch (e) { gl = null; GLON = false; console.warn('Moteworld: the GPU picture is off', e); }
+})();
+// (a lost context is not waited for: the canvas picture takes over)
+function glOff() {
+  if (!GLON) return;
+  GLON = false; gl = null;
+  $('#screen').classList.remove('glon');
+  zfx.width = VW; zfx.height = VH;
+  dirty = true;
+}
+// How long the GPU takes over a frame, timed once the picture's size has settled (reading a pixel
+// back makes the call wait for it). If that is most of a frame the picture gets fewer pixels: three
+// quarters as many across, then half. It never goes back up: a GPU that slow stays that slow.
+let glSettle = 0;
+function glTune() {
+  if (!GLON || glScale <= 0.5) return;
+  const px = new Uint8Array(4), wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  render(); wait(); // (the first draw may still be compiling)
+  const t0 = performance.now();
+  for (let k = 0; k < 3; k++) { glDraw(heatView); wait(); }
+  glMs = (performance.now() - t0) / 3;
+  if (glMs > 8) { glScale = glScale > 0.75 ? 0.75 : 0.5; fit(); }
+}
+let glMs = 0;
+// textures, one value a cell: 0 colour, 1 kind and light, 2 gases, 3 glow, then three pairs to blur through
+function glSize() {
+  const g = gl, R = GLR;
+  if (R.tex) { R.tex.forEach(t => g.deleteTexture(t)); R.fbo.forEach(f => g.deleteFramebuffer(f)); }
+  R.tex = []; R.fbo = [];
+  for (let k = 0; k < 10; k++) {
+    const t = g.createTexture();
+    g.bindTexture(g.TEXTURE_2D, t);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA8, VW, VH, 0, g.RGBA, g.UNSIGNED_BYTE, null);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE); g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+    R.tex.push(t);
+  }
+  for (let k = 0; k < 3; k++) {
+    const f = g.createFramebuffer();
+    g.bindFramebuffer(g.FRAMEBUFFER, f);
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, R.tex[4 + k * 2], 0);
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT1, g.TEXTURE_2D, R.tex[5 + k * 2], 0);
+    g.drawBuffers([g.COLOR_ATTACHMENT0, g.COLOR_ATTACHMENT1]);
+    R.fbo.push(f);
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER, null);
+  R.w = VW; R.h = VH;
+}
+function glDraw(flat) {
+  const g = gl, R = GLR;
+  if (!g || g.isContextLost()) { glOff(); render(); return; }
+  if (R.w !== VW || R.h !== VH) glSize();
+  const T = R.tex, bind = (unit, k) => { g.activeTexture(g.TEXTURE0 + unit); g.bindTexture(g.TEXTURE_2D, T[k]); };
+  const up = (k, a) => { bind(k, k); g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, VW, VH, g.RGBA, g.UNSIGNED_BYTE, a); };
+  up(0, px8);
+  if (!flat) {
+    up(1, dat8); up(2, soft8); up(3, gl8);
+    // glow and light, blurred near (tex 6, 7) and wide (tex 8, 9)
+    g.useProgram(R.blur.p); g.viewport(0, 0, VW, VH);
+    const pass = (a, b, f, sx, sy) => { g.bindFramebuffer(g.FRAMEBUFFER, R.fbo[f]); bind(7, a); bind(8, b); g.uniform2f(R.blur.u.uStep, sx, sy); g.drawArrays(g.TRIANGLES, 0, 3); };
+    pass(3, 1, 0, 1 / VW, 0); pass(4, 5, 1, 0, 1 / VH);
+    pass(6, 7, 0, 2.5 / VW, 0); pass(4, 5, 2, 0, 2.5 / VH); pass(8, 9, 0, 2.5 / VW, 0); pass(4, 5, 2, 0, 2.5 / VH);
+    bind(7, 3); bind(8, 3);
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER, null); g.viewport(0, 0, glCv.width, glCv.height);
+  g.useProgram(R.fin.p);
+  bind(0, 0); bind(1, 1); bind(2, 2); bind(3, 6); bind(4, 7); bind(5, 8); bind(6, 9);
+  const u = R.fin.u, s = scaleOf(level), r = skyR();
+  g.uniform1f(u.uFlat, flat ? 1 : 0);
+  g.uniform2f(u.uView, VW, VH); g.uniform1f(u.uPx, glCv.width / VW);
+  g.uniform2i(u.uOff, (wox + offX) & 0xFFFFF, (woy + offY) & 0xFFFFF);
+  g.uniform3f(u.uSkyT, SKYT[0] / 255, SKYT[1] / 255, SKYT[2] / 255); g.uniform3f(u.uSkyB, SKYB[0] / 255, SKYB[1] / 255, SKYB[2] / 255);
+  g.uniform3f(u.uDay, dayK, dayK, dayKB); g.uniform1f(u.uAmb, 0.06 + 0.8 * dayK);
+  g.uniform1f(u.uTime, (tick % 36000) / 60);
+  g.uniform1f(u.uAltTop, SEA - camY * s); g.uniform1f(u.uAltStep, s); g.uniform1f(u.uHor, Math.max(1, VH * 0.88));
+  g.uniform1f(u.uBloom, 0.5 + 0.45 * (1 - sun));
+  if (dayT > 0.22 && dayT < 0.78) {
+    const [sx, sy] = skyPath((dayT - 0.22) / 0.56), red = 1 - sstep(0.05, 0.4, sunAlt);
+    g.uniform4f(u.uSun, sx, sy, r, 1);
+    g.uniform3f(u.uSunIn, 1, (250 - red * 40) / 255, (214 - red * 90) / 255); g.uniform3f(u.uSunOut, 1, (214 - red * 70) / 255, (96 - red * 40) / 255);
+  } else g.uniform4f(u.uSun, 0, 0, 1, 0);
+  const mt = (dayT + 0.5) % 1;
+  if (mt > 0.22 && mt < 0.78) { const [mx, my] = skyPath((mt - 0.22) / 0.56); g.uniform4f(u.uMoon, mx, my, Math.max(2, r - 1), 0.55 + 0.45 * nightK); }
+  else g.uniform4f(u.uMoon, 0, 0, 1, 0);
+  g.drawArrays(g.TRIANGLES, 0, 3);
+}
+// what kind of thing a cell is to the GPU picture. Byte 0: 0 open (sky, backdrop, gas), 1 liquid,
+// 2 anything else; +4 water (it shimmers and has a surface), +8 an underground backdrop, +16 a star,
+// +32 the ground itself (it is drawn in beds).
+// Byte 1: the sky lights it. Byte 2: it shades what is beside it. Byte 3: how much of its colour is
+// its own light (or, for a star, how bright).
+const DCLS = new Uint32Array(NT);
+for (let t = 1; t < NT; t++) DCLS[t] = (CAT[t] === C_LIQUID ? 1 : 2) | (t === WATER ? 4 : 0) | (OPAQUE[t] ? 0xFF0000 : 0);
+[ROCK, SOIL, MUD, SAND, BASALT, CINDER, ASH].forEach(t => DCLS[t] |= 32);
+const pm = (r, g, b, a) => pkA(r * a, g * a, b * a, a * 255); // a gas: colour times cover, and cover
+function renderGL() {
+  computeLighting();
+  skyRows();
+  const P = px32, G = gl32, D = dat32, SF = soft32, LM = lightMap.length === N ? lightMap : null;
+  G.fill(0); SF.fill(0);
+  fishN = 0; beeN = 0;
+  const nk = nightK, far = level > FISH_L, gk = dayK, gb = dayKB;
+  // how much water lies over the top row of the view, column by column
+  const gy0 = Math.max(0, offY);
+  for (let vx = 0; vx < VW; vx++) {
+    let n = 0;
+    if (gy0 < H) for (let j = (gy0 - 1) * W + vx + offX; n < 15 && j >= 0 && WETBORN[type[j]]; j -= W) n++;
+    WD[vx] = n;
+  }
+  for (let vy = 0; vy < VH; vy++) {
+    const gy = vy + offY, prow = vy * VW;
+    curVY = vy;
+    if (gy < 0) { P.fill(0, prow, prow + VW); D.fill(0xFF00, prow, prow + VW); WD.fill(0); continue; } // above the world: sky
+    if (gy >= H) { P.fill(BEYOND, prow, prow + VW); D.fill(0xFF0002, prow, prow + VW); continue; }
+    const row = gy * W, wy = gy + woy, sk = Math.max(nk, SPACEK[vy]);
+    // (open air ends a column's water; a stone or a grain in it does not)
+    for (let vx = 0, i = row + offX; vx < VW; vx++, i++) { const t = type[i]; if (WETBORN[t]) { if (WD[vx] < 16) WD[vx]++; } else if (t === 0 || CAT[t] === C_GAS) WD[vx] = 0; }
+    for (let vx = 0; vx < VW; vx++) {
+      const gx = vx + offX, i = row + gx, p = prow + vx, t = type[i], lb = !LM || LM[i] ? 0xFF00 : 0;
+      if (t === 0 || CAT[t] === C_GAS) {
+        const b = bg[i];
+        if (b) { P[p] = BGL[b * 4 + bgv[i]]; D[p] = 8 | lb; }
+        else {
+          P[p] = 0;
+          const st = stars[i];
+          D[p] = st && sk > 0.04 ? 16 | lb | ((255 * Math.min(1, sk * (((tick >> 3) + i * 7) % 13 === 0 ? 0.35 : 1) * (0.3 + st * 0.2))) << 24) : lb;
+        }
+        if (t === CLOUD) { const l = life[i], c = CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + (shade[i] & 1)]; SF[p] = pm(c & 255, (c >>> 8) & 255, (c >>> 16) & 255, 0.93); }
+        else if (t === FIRE) {
+          G[p] = GLOW_FIRE;
+          const l = life[i];
+          let k = (aux[i] & ANCH) ? 1 + ri(3) : l > 18 ? 0 : l > 12 ? 1 : l > 7 ? 2 : l > 3 ? 3 : 4;
+          if (!(aux[i] & ANCH) && rnd() < 0.3 && k < 4) k++;
+          SF[p] = FIREL[k];
+        }
+        else if (t === STEAM) SF[p] = pm(223 * gk, 233 * gk, 243 * gb, 0.3 + (shade[i] & 3) * 0.06);
+        else if (t === SMOKE) SF[p] = pm(70 * gk, 70 * gk, 78 * gb, Math.min(0.88, 0.34 + life[i] / 110));
+        continue;
+      }
+      curVX = vx; EMO = 0;
+      let c = SPECIAL[t] ? special(t, i, gx + wox, wy, p) : LIT[t * 4 + (shade[i] & 3)], em = EMIS[t] ? 255 : EMO;
+      const T = temp[i];
+      if (T > 420 && !EMIS[t]) { // hot solids glow
+        const h = T >= 1300 ? HEAT_N - 1 : ((T - 420) * (HEAT_N / 880)) | 0;
+        c = mix(c, HEATR[h], HEATG[h], HEATB[h], HEATK[h]);
+        G[p] = HEATGL[h];
+        if (em < HEATK[h] * 255) em = (HEATK[h] * 255) | 0;
+      }
+      P[p] = c;
+      D[p] = (far && (t === FISH || t === EGG) ? DCLS[WATER] : DCLS[t]) | lb | (em << 24);
+    }
+  }
+  // free particles
+  for (let k = 0; k < nf; k++) {
+    const x = (fx[k] | 0) - offX, y = (fy[k] | 0) - offY;
+    if (x < 0 || y < 0 || x >= VW || y >= VH) continue;
+    const p = y * VW + x, t = ft[k];
+    let em = 255;
+    if (t === FIRE) { P[p] = FIREL[fl[k] > 16 ? 1 : fl[k] > 8 ? 2 : 3]; G[p] = GLOW_FIRE; }
+    else if (t === LAVA) { P[p] = LIT[LAVA * 4 + (fs[k] & 3)]; G[p] = GLOW_LAVA; }
+    else if (t === EMBER) { P[p] = LIT[EMBER * 4 + (fs[k] & 3)]; G[p] = GLOW_EMBER; }
+    else { P[p] = t === WATER ? WL[4 + (fs[k] & 3)] : LIT[t * 4 + (fs[k] & 3)]; em = 0; }
+    D[p] = (D[p] & 0xFF00) | 2 | (em << 24);
+  }
+  if (MF.length) { DOUT = D; mfDraw(P); DOUT = null; }
+  // fish tails and bee wings
+  for (let k = 0; k < fishN; k++) {
+    const i = fishSeen[k], p = fishPix[k], d = (aux[i] & 1) ? 1 : -1, vx = p % VW - d;
+    if ((aux[i] >> 1) >= FISH_ADULT && vx >= 0 && vx < VW && type[i - d] === WATER) { P[p - d] = FISHTAIL; D[p - d] = (D[p - d] & 0xFF00) | 2; }
+  }
+  if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) {
+    const i = beeSeen[k], q = beePix[k] - VW;
+    if (q >= 0 && i >= W && type[i - W] === 0) P[q] = (P[q] >>> 24) ? mixP(P[q], WINGC, 0.6) : ((WINGC & 0xFFFFFF) | (150 << 24)) >>> 0;
+  }
+  glDraw(false);
 }
 
 /* =====================================================================
@@ -3985,7 +4383,7 @@ let slotStir = new Int32Array(0); // the last tick an animal moved in it (see sw
 let slotDist = new Uint8Array(0), wakeR = 8;
 // areaK: the window's size against the 400x320 one the population caps were set for
 let areaK = 1;
-const WIN_MAX = 520000;
+const WIN_MAX = 960000;
 function reachOf() {
   let rx = VW, ry = VH;
   while ((VW + 2 * rx) * (VH + 2 * ry) > WIN_MAX) { rx *= 0.92; ry *= 0.92; }
@@ -4478,13 +4876,17 @@ function loadSaved(tag) {
    ===================================================================== */
 const stage = $('#stage'), screenEl = $('#screen'), zfx = $('#zfx'), zctx = zfx.getContext('2d');
 let prewarm = 0, dirty = true, uiDirty = true, cellCss = 4;
+// How finely the view is cut into cells: a cell is a whole number of the display's own pixels
+// across, never under two CSS pixels, and the view holds at most CAPS[capIdx] of them. (capIdx
+// goes up a notch on a machine that cannot keep up: see frame.)
+const CAPS = [140000, 100000, 72000];
+let capIdx = 0;
 function measure() {
-  const r = stage.getBoundingClientRect();
-  const aw = Math.max(160, r.width - 16), ah = Math.max(120, r.height - 16);
-  let s = Math.max(2, Math.ceil(Math.sqrt((aw * ah) / 72000)));
-  let w = Math.floor(aw / s), h = Math.floor(ah / s);
-  while (w * h > 92000) { s++; w = Math.floor(aw / s); h = Math.floor(ah / s); }
-  return [Math.max(96, w), Math.max(72, h)];
+  const r = stage.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const aw = Math.max(160, r.width - 16) * dpr, ah = Math.max(120, r.height - 16) * dpr;
+  let d = Math.max(1, Math.ceil(2 * dpr - 0.001));
+  while (Math.floor(aw / d) * Math.floor(ah / d) > CAPS[capIdx]) d++;
+  return [Math.max(96, Math.floor(aw / d)), Math.max(72, Math.floor(ah / d))];
 }
 function fit() {
   if (!VW) return;
@@ -4498,12 +4900,21 @@ function fit() {
   screenEl.style.setProperty('--cell', sc + 'px');
   glowCv.style.filter = 'blur(' + (sc * 2.2).toFixed(1) + 'px)';
   cellCss = sc;
+  if (GLON) { // the GPU picture has the display's own pixels (fewer if the GPU cannot keep up: glScale)
+    const bw = Math.max(1, Math.round(VW * sc * dpr * glScale)), bh = Math.max(1, Math.round(VH * sc * dpr * glScale));
+    if (glCv.width !== bw || glCv.height !== bh) { glCv.width = bw; glCv.height = bh; dirty = true; glSettle = 30; }
+    if (zfx.width !== bw || zfx.height !== bh) { zfx.width = bw; zfx.height = bh; }
+  }
 }
 function setupCanvases() {
-  for (const c of [cv, glowCv, uiCv, zfx]) { c.width = VW; c.height = VH; }
+  for (const c of GLON ? [cv, glowCv, uiCv] : [cv, glowCv, uiCv, zfx]) { c.width = VW; c.height = VH; }
   img = ctx.createImageData(VW, VH); px32 = new Uint32Array(img.data.buffer);
   gimg = gctx.createImageData(VW, VH); gl32 = new Uint32Array(gimg.data.buffer);
   uimg = uctx.createImageData(VW, VH); ui32 = new Uint32Array(uimg.data.buffer);
+  px8 = new Uint8Array(img.data.buffer); gl8 = new Uint8Array(gimg.data.buffer);
+  dat32 = new Uint32Array(VW * VH); dat8 = new Uint8Array(dat32.buffer);
+  soft32 = new Uint32Array(VW * VH); soft8 = new Uint8Array(soft32.buffer);
+  WD = new Uint8Array(VW);
 }
 const hex6 = n => n.toString(16).toUpperCase().padStart(6, '0');
 function leaveWorld() { if ((world.edits | 0) > 0) persist(); else forgetWorld(); }
@@ -4602,7 +5013,8 @@ function zoomBy(dir, ax, ay) {
   if (nl < LV_MIN || nl > LV_MAX) { showBanner(dir > 0 ? 'CLOSEST SCALE' : 'WIDEST SCALE', LEVEL_NAME[level]); return; }
   if (ax === undefined) { ax = VW / 2; ay = VH / 2; }
   cancelStroke(); // a drag does not carry over into another scale
-  zctx.clearRect(0, 0, VW, VH); zctx.drawImage(cv, 0, 0);
+  if (GLON) render(); // (its canvas keeps a frame only until it is shown)
+  zctx.clearRect(0, 0, zfx.width, zfx.height); zctx.drawImage(GLON ? glCv : cv, 0, 0);
   saveWindow();
   if (nl > level) foldUp(level);
   const k = scaleOf(level) / scaleOf(nl), px = camX + ax, py = camY + ay, fromL = level, from = [camX, camY];
@@ -4742,7 +5154,7 @@ function fling(x0, y0, x1, y1) {
 }
 // pointer position in view cells, and in grid cells (the window around the view)
 function viewOf(e) {
-  const r = cv.getBoundingClientRect();
+  const r = screenEl.getBoundingClientRect();
   return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH];
 }
 function cellOf(e) { const [x, y] = viewOf(e); return [x + offX, y + offY]; }
@@ -4794,7 +5206,7 @@ screenEl.addEventListener('pointermove', e => {
     ensureView();
     const ratio = g.d / gest.d0;
     if (!gest.zoomed && (ratio > 1.7 || ratio < 0.58)) { // one scale step per pinch
-      const r = cv.getBoundingClientRect();
+      const r = screenEl.getBoundingClientRect();
       zoomBy(ratio > 1 ? 1 : -1, (g.mx - r.left) / r.width * VW, (g.my - r.top) / r.height * VH);
       gest = { d0: g.d, mx: g.mx, my: g.my, cx: camX, cy: camY, zoomed: true };
     }
@@ -5149,7 +5561,7 @@ function viewCounts() {
   for (let y = Math.max(0, offY); y < Math.min(H, offY + VH); y++) { const r = y * W; for (let x = Math.max(0, offX); x < Math.min(W, offX + VW); x++) VCNT[type[r + x]]++; }
   return VCNT;
 }
-let raf = 0, last = 0, acc = 0, tickAvg = 0, tuneN = 0, pourAcc = 0;
+let raf = 0, last = 0, acc = 0, tickAvg = 0, tuneN = 0, pourAcc = 0, slowN = 0;
 function frame(now) {
   raf = requestAnimationFrame(frame);
   let dt = now - last; last = now;
@@ -5188,6 +5600,11 @@ function frame(now) {
   autosave(now, 1.5);
   // loading has what is left of about three quarters of the frame (which may be a 120 Hz one)
   prefetch(Math.max(0.5, Math.min(4, clamp(dt, 8, 17) * 0.72 - (performance.now() - t0))));
+  if (glSettle > 0 && --glSettle === 0) glTune();
+  // a machine that cannot run the ticks even with everything off-screen asleep gets fewer, larger cells
+  if (stepped && (frameN & 63) === 0) {
+    if (tickAvg > 11 && wakeR === 0 && capIdx < CAPS.length - 1) { if (++slowN >= 5) { slowN = 0; capIdx++; tickAvg = 4; remeasure(true); } } else slowN = 0;
+  }
   frameLog[frameN++ & 127] = performance.now() - t0; stepLog[(frameN - 1) & 127] = stepped;
 }
 const frameLog = new Float32Array(128), stepLog = new Uint8Array(128);
@@ -5221,9 +5638,9 @@ window.addEventListener('keydown', resume, true);
 // the room for it is a different shape or much bigger or smaller, lay the view out afresh (more
 // or fewer cells) about the same middle.
 let resizeT = 0;
-function remeasure() {
+function remeasure(force) {
   const [w, h] = measure();
-  if (!VW || (Math.abs(w - VW) <= VW * 0.08 && Math.abs(h - VH) <= VH * 0.08)) return;
+  if (!VW || (force !== true && Math.abs(w - VW) <= VW * 0.08 && Math.abs(h - VH) <= VH * 0.08)) return;
   const mx = camX + VW / 2, my = camY + VH / 2;
   cancelStroke();
   saveWindow();
@@ -5232,8 +5649,9 @@ function remeasure() {
   camX = Math.round(mx - VW / 2); camY = Math.round(my - VH / 2);
   clampCam(); buildWindow();
   pt.inside = false;
+  if (suspended) render(); // (asleep, no frame is coming to draw it)
 }
-function onResize() { fit(); dirty = true; clearTimeout(resizeT); resizeT = setTimeout(remeasure, 250); }
+function onResize() { fit(); dirty = true; if (suspended && W) render(); clearTimeout(resizeT); resizeT = setTimeout(remeasure, 250); }
 if (window.ResizeObserver) new ResizeObserver(onResize).observe(stage);
 else window.addEventListener('resize', onResize);
 
@@ -5286,6 +5704,8 @@ window.__mote = {
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
   slots: () => ({ wcw, wch, live: Array.from(slotLive), run: Array.from(slotRun), heat: Array.from(heatRun), idle: Array.from(heatIdle), act: Array.from(slotAct), loaded: winChunks.map(c => c ? 1 : 0), dist: Array.from(slotDist), areaK, wakeR, tickAvg }), viewCounts: () => Object.fromEntries(LABEL.map((l, t) => [l, viewCounts()[t]]).filter(e => e[1])),
+  gpu: n => { if (!GLON) return null; const t0 = performance.now(); for (let k = 0; k < n; k++) render(); const t1 = performance.now(); for (let k = 0; k < n; k++) { render(); gl.finish(); } return { cpu: (t1 - t0) / n, all: (performance.now() - t1) / n, px: [glCv.width, glCv.height], scale: glScale, cap: CAPS[capIdx], tuned: glMs }; },
+  get glon() { return GLON; }, quality: (sc, cap) => { if (sc) { glScale = sc; fit(); } if (cap !== undefined) { capIdx = cap; remeasure(true); } dirty = true; },
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
 };
 })();
