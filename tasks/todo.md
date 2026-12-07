@@ -1430,3 +1430,11 @@ Review. The published game originally showed a HUD over a blank scene at 95 m. T
 Review. A deterministic replay cleared the three stages with 19,080 points and exercised all 11 boss tell-to-attack sequences. Targeted checks covered near misses, indestructible brass, breakable proofs, loss, retry, and score persistence. The HTML contains no external asset references.
 
 GitHub Pages deployed `e29d5b4`. Chrome opened the game from its gallery tile and verified flight, firing, pause, mute, restart, the first boss and its volley tell. The Web Audio context ran and the 1920 × 929 in-flight sample averaged 120 animation callbacks per second. There were no console errors or failed requests during play. The browser check used HTTPS because the browser automation policy blocks file URLs.
+
+## Checkpointed latest-vote NPS
+
+- [x] Add the standalone PostgreSQL lesson with a return link to Learn.
+- [x] List the lesson alphabetically in the Learn index and README.
+- [x] Open the lesson from its tile and check the timeline, checkpoint, SQL and return link.
+
+Chrome opened the tile at 1440 px and 390 px, crossed a checkpoint, displayed its SQL and returned to Learn. The walkthrough checks also passed for delayed votes, benchmark comparisons and all 14 SQL entries.
