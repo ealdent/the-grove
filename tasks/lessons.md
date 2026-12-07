@@ -197,3 +197,20 @@ isn't visible at different scales".
 - The same class of fault hides wherever a coarse scale simulates: one cell of rain at 1/25x
   is a lake at 1x. Ask of every coarse-scale process what its one cell means when pasted down.
 
+
+## Moteworld: swapping the surface that is drawn on (2026-12-06, late)
+
+Found by my own tests, not by Jason. The GPU picture got its own canvas and I hid the old 2D
+one with `display:none`. The pointer was mapped through the old canvas's bounding box, which
+is all zeros once hidden: the first mouse move divided by zero, sent the cursor to infinity,
+and the cursor loop never ended. The page hung on hover, and only in the new path.
+
+- Before hiding or replacing an element, grep for everything that measures it
+  (`getBoundingClientRect`, `offsetWidth`, pointer capture), in the page and in the tests.
+  Map input from the container, not from one of several stacked layers.
+- A measurement that can be zero gets a guard where it is divided by. A loop bound that
+  can be infinite is a hang, not a wrong pixel.
+- Check a new render path with real input (hover, click, wheel), not only by looking at
+  screenshots: every still looked fine while the page could not survive a mouse move.
+- A screenshot that never returns over the debug socket is usually a payload too big for it
+  (a noisy 2880x1800 PNG), not a hung page. Use JPEG for large shots before debugging.

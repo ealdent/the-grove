@@ -651,18 +651,51 @@ bit less grainy and more rich. be sure to optimize performance if fps starts to 
 Read as: finer cells (more of them on screen), smoother and deeper colour and light, still a
 world of motes. Not a new art style.
 
-### Plan
-- [ ] Finer grid: cells a whole number of device pixels, about 105-130k in view (was 61-72k).
-- [ ] GPU picture at the display's own resolution (WebGL2 on its own canvas); the canvas-2D
-      path stays as the fallback (`?gl=0`, no WebGL2, lost context, the Node harness).
-- [ ] Smooth sky (no dither bands), soft sun and moon, round stars.
-- [ ] Light: sky light falls off into the ground and caves; lava, fire and glowcaps light
-      what is near them; soft bloom.
-- [ ] Shapes: corners rounded where stuff meets open air or water, so slopes and lone motes
-      are not staircases and squares.
-- [ ] Soft gases: cloud, steam, smoke and fire as a soft layer.
-- [ ] Water: smooth depth, a thin bright surface, a slow shimmer.
-- [ ] Less grain: narrower per-cell shade spread; slow, world-anchored tint instead.
-- [ ] Performance: measure ticks, picture cost and frame times old against new; a governor that
-      lowers the GPU resolution, then the cell count, when frames run long.
-- [ ] All existing tests; gallery old against new at every tier, day and night.
+### Done
+- [x] Finer grid: a cell is a whole number of device pixels, at least 2 CSS px, at most 140k in
+      view (`CAPS`). 393x278 at 1440x900 on a 2x display (was 295x208); 415x253 at 1920x1080 1x.
+      The simulation window grew with it (`WIN_MAX` 960k) to keep about a view each way.
+- [x] GPU picture at the display's own resolution (WebGL2 on its own canvas `#gl`). The cell
+      painter fills four per-cell buffers (unlit colour, kind and sky light, glow, gases) and the
+      GPU does the rest. The canvas-2D path stays as the fallback (`?gl=0`, no WebGL2, a lost
+      context, the Node harness).
+- [x] Smooth sky (the nine dithered bands are gone, in the fallback too), soft sun with a halo,
+      moon with craters, round stars.
+- [x] Light: sky light comes from above and falls off into the ground (tops lit, undersides and
+      caves in shade); lava, fire, hot rock and glowcaps light what is near them; bloom.
+- [x] Shapes: corners rounded where stuff meets open air or water (a lone mote is a bead, a
+      45-degree pile is a slope), by kind: solid over liquid over open.
+- [x] Soft gases: cloud, steam, smoke and flame as one soft layer.
+- [x] Water: depth evened over five columns (no stripes under a rippled surface), a bright
+      surface line, a slow shimmer, and near the top it mirrors what stands over it (sky, sun).
+- [x] Less grain: each material's four shades are 55% of the spread they were (plants 60%,
+      backdrops 60%); the ground is drawn in slow beds, warmer and cooler by turns.
+- [x] Governors: `glTune` drops the GPU picture to 3/4 then 1/2 the pixels if a draw takes over
+      8 ms; `capIdx` makes the grid a notch coarser if ticks stay over 11 ms with the off-screen
+      world asleep.
+- [x] Found on the way: the pointer was mapped through the 2D canvas, which is hidden now; the
+      first mouse move divided by its zero width and hung the page. Mapped from `#screen`, the
+      canvas kept in layout, and a zero-size guard.
+- [x] Title, description, arcade card and README no longer say "8-bit".
+
+### Review
+- Cost in Chrome on this machine (M5 Pro, 1440x900 at 2x, meadow, every scale in and back
+  out), old against new: frame work median 3.3-4.4 ms -> 3.2-5.7 ms, 95th percentile 5.1-6.6 ->
+  5.1-8.1, 60 FPS on both at every scale. Drawing a frame: about 0.9 ms of cell painting, the
+  GPU part too small to time (2358x1668, and 3320x2264 at 1920x1200).
+- Engine tests (Node): nh-sim 10, nh-save 8, nh-gen 8, nh-pores, nh-crater 3, nh-fishtrip,
+  nh-settle, nh-fishscale 12, nh-ring 4, nh-plankton 3, nh-oldsea 3, nh-flood, nh-fishlife: all
+  pass. Three needed their geometry updated for the larger view (nh-save compares the ground
+  both views show; nh-pores goes 0.3 deep instead of 0.25; nh-plankton finds the water).
+- Browser: smoke, uitest 10, bigwin 6, persist 5, persist11 8, savetest 9, newfeat 14, skytest 9,
+  interact 21, zoomui 14, touchzoom 4, physics, lifetest 7, beetest, cloudtest 5, cloudisle 5,
+  fishtest 4, fishact 5 (paints in found open water now), spacekey: all pass. Fuzz 6 seeds and
+  live fuzz 2 seeds clean; genmig passes.
+- Modes checked by eye and by state (`modes.mjs`): fallback canvas, heat view, CRT lines, brush
+  cursor, a zoom caught part-way, a lost context (falls back, 60 FPS). Firefox (headless, real
+  page): the GPU picture comes up, no GL errors.
+- Pictures: `tmp/moteworld/gfx/before-after.jpg`, `scenes.jpg`, and the `fin-*` set.
+- Left: the brush cursor is still drawn a cell at a time; steam and smoke puffs are soft
+  squares; the light map is the simulation's own (binary, redone every 20 ticks), so a fresh
+  hole takes a third of a second to let light in. Not checked: phones, Safari, a slow GPU (the
+  governors are exercised only by hand through `__mote.quality`).

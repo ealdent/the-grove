@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Moteworld · endless 8-bit particle world</title>
-<meta name="description" content="An endless 8-bit falling-mote world: sand, water, fire, lava, weather and living plants, with heat that boils, melts, freezes and ignites. Zoom from 3125x, where bacteria swim between sand grains and a passing fish fills the view, out to 1/3125x, where forests and towns cover continents under the edge of space, and your changes hold at every scale.">
+<title>Moteworld · endless particle world</title>
+<meta name="description" content="An endless falling-mote world: sand, water, fire, lava, weather and living plants, with heat that boils, melts, freezes and ignites. Zoom from 3125x, where bacteria swim between sand grains and a passing fish fills the view, out to 1/3125x, where forests and towns cover continents under the edge of space, and your changes hold at every scale.">
 <meta name="theme-color" content="#0b0d16">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%2334a0e8' d='M0 0h8v5H0z'/%3E%3Cpath fill='%23f5cf5b' d='M5 1h2v2H5z'/%3E%3Cpath fill='%23e9c46a' d='M3 3h2v1h1v1h1v1h1v2H0V6h1V5h1V4h1z'/%3E%3Cpath fill='%235cc23a' d='M1 4h1v1H1z'/%3E%3C/svg%3E">
 <style>
@@ -2305,7 +2305,7 @@ const cv = $('#cv'), glowCv = $('#glow'), uiCv = $('#ui');
 const ctx = cv.getContext('2d'), gctx = glowCv.getContext('2d'), uctx = uiCv.getContext('2d');
 let img, px32, gimg, gl32, uimg, ui32;
 // the GPU picture's buffers (see renderGL): GLON says it is the one in use
-let GLON = false, px8, gl8, dat32, dat8, soft32, soft8, WD = new Uint8Array(0), curVX = 0, EMO = 0, DOUT = null;
+let GLON = false, px8, gl8, dat32, dat8, soft32, soft8, WD = new Uint8Array(0), WS = new Uint8Array(0), curVX = 0, EMO = 0, DOUT = null;
 const pk = (r, g, b) => ((255 << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0;
 const pkA = (r, g, b, a) => (((a & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255)) >>> 0;
 function mix(c, r, g, b, k) {
@@ -2354,7 +2354,6 @@ function hvIndex(T) {
   return v <= 0 ? 0 : v >= 1 ? HV_N - 1 : (v * (HV_N - 1)) | 0;
 }
 let heatView = false;
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const SKY_K = [
   [-1.0, [7, 9, 28], [20, 24, 60]],
   [-0.22, [9, 11, 36], [30, 32, 84]],
@@ -2409,13 +2408,11 @@ function computeLighting() {
   }
   const sc = skyAt(sunAlt), top = sc[0], bot = sc[1];
   SKYT = top; SKYB = bot;
-  // sky with ordered dither between quantised bands
-  const bands = 9, band = [];
-  for (let b = 0; b < bands; b++) { const t = b / (bands - 1); band.push(pk(top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t)); }
+  // the canvas picture's sky, row by row (the GPU picture draws its own)
   const hh = Math.max(1, VH * 0.88);
-  for (let y = 0; y < VH; y++) {
-    const g = Math.min(1, y / hh) * (bands - 1), b0 = Math.floor(g), fr = g - b0, b1 = Math.min(bands - 1, b0 + 1);
-    for (let xx = 0; xx < 4; xx++) SKY[y * 4 + xx] = fr * 16 > BAYER[(y & 3) * 4 + xx] + 0.5 ? band[b1] : band[b0];
+  if (!GLON) for (let y = 0; y < VH; y++) {
+    const t = Math.min(1, y / hh), c = pk(top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t);
+    SKY[y * 4] = SKY[y * 4 + 1] = SKY[y * 4 + 2] = SKY[y * 4 + 3] = c;
   }
   // backdrops: 1 earth, 2 stone, 3 sand (variation index from bgv). Sand gets its own, a dune
   // in shadow, so a hole dug or blasted through a dune shows the dune behind rather than a black hill
@@ -2444,9 +2441,9 @@ function skyRows() {
 }
 // water's colour by how much of it lies overhead, with its slow shimmer (what drifts or swims
 // in the water overhead counts as water: a speck of algae does not leave a pale streak under it)
-// (the GPU picture: by the water over this column and the two beside it, so a ripple on the surface
-// does not stripe the depths, and the water pales towards a shore)
-function wcol() { const x = curVX, d = WD[x] * 2 + WD[x > 0 ? x - 1 : x] + WD[x + 1 < VW ? x + 1 : x] - 4; return WRAMP[d < 0 ? 0 : d > 63 ? 63 : d]; }
+// (the GPU picture: by the water over this column, evened out across its neighbours so a ripple
+// on the surface does not stripe the depths: WS, in quarter cells)
+function wcol() { const d = WS[curVX] - 4; return WRAMP[d < 0 ? 0 : d > 63 ? 63 : d]; }
 function waterShade(i, x) {
   if (GLON) return wcol();
   const deep = (i >= 3 * W && WETBORN[type[i - 3 * W]]) ? ((i >= 7 * W && WETBORN[type[i - 7 * W]]) ? 2 : 1) : 0;
@@ -2722,6 +2719,8 @@ uniform vec4 uSun, uMoon;
 in vec2 vUV;
 out vec4 o;
 const float TAU = 6.2831853;
+// 1 below a, 0 above b (GLSL leaves smoothstep with its edges reversed undefined)
+float fall(float a, float b, float x) { return 1. - smoothstep(a, b, x); }
 vec3 skyC, glowL;
 float lit, occ;
 float hash(uvec2 p) {
@@ -2747,19 +2746,19 @@ vec3 skyAt(vec2 cp, vec2 f, float star) {
   vec3 c = mix(uSkyT, uSkyB, clamp(cp.y / uHor, 0., 1.));
   float sp = smoothstep(25000., 150000., uAltTop - cp.y * uAltStep), aa = .5 / uPx;
   c = mix(c, vec3(.012, .016, .047), sp);
-  if (star > 0.) c = mix(c, vec3(1., .98, .92), smoothstep(.34, .08, length(f - .5)) * star);
+  if (star > 0.) c = mix(c, vec3(1., .98, .92), fall(.08, .34, length(f - .5)) * star);
   if (uSun.w > 0.) {
     float d = distance(cp, uSun.xy), r = d / uSun.z, h = max(r - 1., 0.);
     c += uSunOut * (exp(-h * 1.3) * .30 + exp(-h * .33) * .13) * uSun.w;
-    c = mix(c, mix(uSunIn, uSunOut, smoothstep(.5, .95, r)), smoothstep(uSun.z + aa, uSun.z - aa, d));
+    c = mix(c, mix(uSunIn, uSunOut, smoothstep(.5, .95, r)), fall(uSun.z - aa, uSun.z + aa, d));
   }
   if (uMoon.w > 0.) {
     vec2 q = (cp - uMoon.xy) / uMoon.z;
     float r = length(q), h = max(r - 1., 0.);
-    float cr = smoothstep(.34, .26, distance(q, vec2(-.3, -.22))) + smoothstep(.22, .15, distance(q, vec2(.36, .24))) + smoothstep(.15, .09, distance(q, vec2(-.02, .52)));
+    float cr = fall(.26, .34, distance(q, vec2(-.3, -.22))) + fall(.15, .22, distance(q, vec2(.36, .24))) + fall(.09, .15, distance(q, vec2(-.02, .52)));
     vec3 mc = mix(vec3(.886, .91, .957), vec3(.69, .72, .8), min(cr, 1.) * .8) * (1. - .16 * smoothstep(.3, 1., r)) * uMoon.w;
     c += vec3(.5, .58, .78) * exp(-h * 1.6) * .10 * uMoon.w;
-    c = mix(c, mc, smoothstep(1. + aa / uMoon.z, 1. - aa / uMoon.z, r));
+    c = mix(c, mc, fall(1. - aa / uMoon.z, 1. + aa / uMoon.z, r));
   }
   return c;
 }
@@ -2772,12 +2771,28 @@ vec3 shade(vec4 C, vec4 D, ivec2 c, vec2 f, float top, float bot) {
     return mix(skyC, a * lv, C.a);
   }
   vec3 r;
+  float al = C.a;
   if (rk == 1) {
     if ((cls & 4) != 0) {
       vec2 w = vec2((c + uOff) & 1023) + f;
       float ph = uTime * TAU / 600.;
       float s = sin(w.x * TAU * 93. / 1024. + ph * 130. + sin(w.y * TAU * 60. / 1024. + ph * 75.) * 1.4) * sin(w.y * TAU * 150. / 1024. - ph * 110. + w.x * TAU * 20. / 1024.);
       a *= 1. + .05 * s;
+      // its fourth byte is how many cells down from the surface it lies: near the top it mirrors what stands over it
+      float wd = C.a * 21.25;
+      al = 1.;
+      if (wd < 15.5) {
+        float ys = float(c.y) - (wd - 1.), dy = float(c.y) + f.y - ys;
+        vec2 mp = vec2(float(c.x) + f.x + sin(dy * 2.3 + ph * 190. + w.x * .7) * .3 * min(dy, 2.), ys - dy - .01);
+        ivec2 mi = clamp(ivec2(floor(mp)), ivec2(0), ivec2(uView) - 1);
+        vec4 Cm = texelFetch(uC, mi, 0);
+        int cm = int(texelFetch(uD, mi, 0).r * 255. + .5);
+        if ((cm & 3) != 1) {
+          vec3 rc = (cm & 11) == 0 ? mix(skyAt(mp, vec2(.5), 0.), Cm.rgb, Cm.a) : Cm.rgb;
+          float k = .3 * exp(-dy * .3);
+          a = mix(a, rc, k) + rc * rc * k * .8; // (what is bright up there shows brightest)
+        }
+      }
       a = mix(a, vec3(.66, .86, 1.), top * .8);
     }
     r = a * (lv + glowL * .8);
@@ -2793,9 +2808,9 @@ vec3 shade(vec4 C, vec4 D, ivec2 c, vec2 f, float top, float bot) {
       a *= vec3(1. + .05 * n, 1., 1. - .05 * n);
     }
     a *= 1. + .15 * top - .12 * bot;
-    r = a * (lv * mix(.93, 1.04, smoothstep(.98, .45, occ)) + glowL);
+    r = a * (lv * mix(.93, 1.04, fall(.45, .98, occ)) + glowL);
   }
-  r = mix(skyC, r, C.a);
+  r = mix(skyC, r, al);
   return mix(r, a, D.a);
 }
 void main() {
@@ -2818,7 +2833,7 @@ void main() {
   skyC = skyAt(cp, f, (cls & 16) != 0 ? D.a : 0.);
   float top = 0., bot = 0.;
   if (rk > 0 && rv == 0) {
-    if (q.y < 0) top = rk == 1 ? smoothstep(.3, .12, f.y) : smoothstep(.5, 0., f.y);
+    if (q.y < 0) top = rk == 1 ? fall(.12, .3, f.y) : fall(0., .5, f.y);
     else if (rk == 2) bot = smoothstep(.5, 1., f.y);
   }
   vec3 col = shade(C, D, ci, f, top, bot);
@@ -2839,7 +2854,7 @@ void main() {
   vec3 b = min((g1 * .3 + g2 * .5) * uBloom, 1.) * (1. - .6 * dot(col, vec3(.299, .587, .114)));
   col = 1. - (1. - col) * (1. - b);
   col = clamp(mix(vec3(dot(col, vec3(.299, .587, .114))), col, 1.1), 0., 1.);
-  col = mix(col, col * col * (3. - 2. * col), .16);
+  col = mix(col, col * col * (3. - 2. * col), .12);
   o = vec4(col + (hash(uvec2(gl_FragCoord.xy)) - .5) / 255., 1.);
 }`;
 const glCv = $('#gl');
@@ -2942,7 +2957,7 @@ function glDraw(flat) {
   g.uniform2f(u.uView, VW, VH); g.uniform1f(u.uPx, glCv.width / VW);
   g.uniform2i(u.uOff, (wox + offX) & 0xFFFFF, (woy + offY) & 0xFFFFF);
   g.uniform3f(u.uSkyT, SKYT[0] / 255, SKYT[1] / 255, SKYT[2] / 255); g.uniform3f(u.uSkyB, SKYB[0] / 255, SKYB[1] / 255, SKYB[2] / 255);
-  g.uniform3f(u.uDay, dayK, dayK, dayKB); g.uniform1f(u.uAmb, 0.06 + 0.8 * dayK);
+  g.uniform3f(u.uDay, dayK, dayK, dayKB); g.uniform1f(u.uAmb, 0.08 + 0.84 * dayK);
   g.uniform1f(u.uTime, (tick % 36000) / 60);
   g.uniform1f(u.uAltTop, SEA - camY * s); g.uniform1f(u.uAltStep, s); g.uniform1f(u.uHor, Math.max(1, VH * 0.88));
   g.uniform1f(u.uBloom, 0.5 + 0.45 * (1 - sun));
@@ -2986,7 +3001,17 @@ function renderGL() {
     if (gy >= H) { P.fill(BEYOND, prow, prow + VW); D.fill(0xFF0002, prow, prow + VW); continue; }
     const row = gy * W, wy = gy + woy, sk = Math.max(nk, SPACEK[vy]);
     // (open air ends a column's water; a stone or a grain in it does not)
-    for (let vx = 0, i = row + offX; vx < VW; vx++, i++) { const t = type[i]; if (WETBORN[t]) { if (WD[vx] < 16) WD[vx]++; } else if (t === 0 || CAT[t] === C_GAS) WD[vx] = 0; }
+    let wet = 0;
+    for (let vx = 0, i = row + offX; vx < VW; vx++, i++) { const t = type[i]; if (WETBORN[t]) { if (WD[vx] < 16) WD[vx]++; wet = 1; } else if (t === 0 || CAT[t] === C_GAS) WD[vx] = 0; }
+    if (wet) for (let vx = 0; vx < VW; vx++) {
+      const d = WD[vx];
+      if (d === 0 || d >= 16) { WS[vx] = d << 2; continue; }
+      let s = d * 3, w = 3, e = vx > 0 ? WD[vx - 1] : 0;
+      if (e) { s += e * 2; w += 2; if (vx > 1 && WD[vx - 2]) { s += WD[vx - 2]; w++; } }
+      e = vx + 1 < VW ? WD[vx + 1] : 0;
+      if (e) { s += e * 2; w += 2; if (vx + 2 < VW && WD[vx + 2]) { s += WD[vx + 2]; w++; } }
+      WS[vx] = (s * 4 / w) | 0;
+    }
     for (let vx = 0; vx < VW; vx++) {
       const gx = vx + offX, i = row + gx, p = prow + vx, t = type[i], lb = !LM || LM[i] ? 0xFF00 : 0;
       if (t === 0 || CAT[t] === C_GAS) {
@@ -3018,8 +3043,9 @@ function renderGL() {
         G[p] = HEATGL[h];
         if (em < HEATK[h] * 255) em = (HEATK[h] * 255) | 0;
       }
-      P[p] = c;
-      D[p] = (far && (t === FISH || t === EGG) ? DCLS[WATER] : DCLS[t]) | lb | (em << 24);
+      const dc = far && (t === FISH || t === EGG) ? DCLS[WATER] : DCLS[t];
+      P[p] = dc & 4 ? ((c & 0xFFFFFF) | ((WS[vx] * 3) << 24)) >>> 0 : c;
+      D[p] = dc | lb | (em << 24);
     }
   }
   // free particles
@@ -4914,7 +4940,7 @@ function setupCanvases() {
   px8 = new Uint8Array(img.data.buffer); gl8 = new Uint8Array(gimg.data.buffer);
   dat32 = new Uint32Array(VW * VH); dat8 = new Uint8Array(dat32.buffer);
   soft32 = new Uint32Array(VW * VH); soft8 = new Uint8Array(soft32.buffer);
-  WD = new Uint8Array(VW);
+  WD = new Uint8Array(VW); WS = new Uint8Array(VW);
 }
 const hex6 = n => n.toString(16).toUpperCase().padStart(6, '0');
 function leaveWorld() { if ((world.edits | 0) > 0) persist(); else forgetWorld(); }
@@ -5155,6 +5181,7 @@ function fling(x0, y0, x1, y1) {
 // pointer position in view cells, and in grid cells (the window around the view)
 function viewOf(e) {
   const r = screenEl.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return [-1, -1]; // not laid out: nowhere, rather than infinity
   return [(e.clientX - r.left) / r.width * VW, (e.clientY - r.top) / r.height * VH];
 }
 function cellOf(e) { const [x, y] = viewOf(e); return [x + offX, y + offY]; }
