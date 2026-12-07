@@ -676,6 +676,7 @@ world of motes. Not a new art style.
 - [x] Found on the way: the pointer was mapped through the 2D canvas, which is hidden now; the
       first mouse move divided by its zero width and hung the page. Mapped from `#screen`, the
       canvas kept in layout, and a zero-size guard.
+- [x] Fast-forward holds the frame rate: the tick loop stops while the next tick still fits.
 - [x] Title, description, arcade card and README no longer say "8-bit".
 
 ### Review
@@ -683,6 +684,10 @@ world of motes. Not a new art style.
   out), old against new: frame work median 3.3-4.4 ms -> 3.2-5.7 ms, 95th percentile 5.1-6.6 ->
   5.1-8.1, 60 FPS on both at every scale. Drawing a frame: about 0.9 ms of cell painting, the
   GPU part too small to time (2358x1668, and 3320x2264 at 1920x1200).
+- At 4x speed, 125x on soil: 55 FPS and 168 ticks a second before; with the finer grid 49 FPS
+  and 138; now 60 FPS and 172 (the tick loop stops while the next tick still fits in the
+  frame, where it used to stop after 14 ms had already gone). At 4x, 1x scale: 60 FPS and 240
+  ticks a second on both.
 - Engine tests (Node): nh-sim 10, nh-save 8, nh-gen 8, nh-pores, nh-crater 3, nh-fishtrip,
   nh-settle, nh-fishscale 12, nh-ring 4, nh-plankton 3, nh-oldsea 3, nh-flood, nh-fishlife: all
   pass. Three needed their geometry updated for the larger view (nh-save compares the ground
