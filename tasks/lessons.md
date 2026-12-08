@@ -256,3 +256,23 @@ started to matter, and none of them showed in a screenshot of fresh ground.
   was moss spreading at 1/25x, not timing. Log the event and loop it until it shows.
 - If a thing smaller than a cell must be shown and an open cell there would not hold (the
   ground over it falls in), it is a solid stand-in material, as FOREST and TOWN are.
+
+## Moteworld: a ready-made thing is tried where it will be put (2026-12-08)
+
+Jason stamped the ISLAND on the open sea and zoomed in: a heap of dirt. I had only ever tried
+the stamp where it happened to work (soil row just above the water) and only looked at it at
+the scale it is stamped at.
+
+- A rule that silently leaves out part of a structure ("loose cells only go into air") is a
+  structure that is broken wherever the rule bites. Count what was placed against what the
+  stamp holds, in the places it will be dropped: on the sea at several depths, on land, in air.
+- A placed thing gets the same three tests as generated ground: a stay at its own scale with
+  the simulation running, every zoom in (all the way), and the trip back. The island failed
+  the first within seconds, and the second in every run (no trees at 1x at all).
+- Things that hold each other up fail together: one row of soil missing took the whole wood.
+  When a structure depends on support, the test is "is it still all there after 600 ticks".
+- My harness and the browser disagreed about the live build (always collapsed in Node, held in
+  the first Chrome run). That was a race in the live build, not a harness fault: three real
+  runs showed it. Repeat a real run before believing one outcome either way.
+- When the picture after a fix is still odd (four tiers of trees standing on trees), look at
+  what made it: here the stamp's own shape, mine to fix, not a law of the engine.

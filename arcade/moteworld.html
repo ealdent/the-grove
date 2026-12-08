@@ -3149,12 +3149,16 @@ Object.assign(STAMPS, {
   'GRAIN PILE': ['    ggg    ', '  ggggggg  ', ' ggg ggggg ', 'ggggggg ggg', 'ggg ggggggg', 'ggggggggggg'],
   VILLAGE: ['T  T   T  T', 'TTTT T TTTT', 'TTTTTTTTTTT'],
   DAM: ['WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW'],
-  ISLAND: ['   FFFFF   ', ' FFFFFFFFF ', 'SSSSSSSSSSS', 'RRRRRRRRRRR', ' RRRRRRRRR ', '   RRRRR   '],
+  // a hill of soil on a rock base with a rocky shore, its woods one cell deep over the hill at any
+  // size (f: woods on top, soil under them). Woods any deeper are trees standing on trees up close.
+  ISLAND: ['   fffff   ', ' ffSSSSSff ', 'RSSSSSSSSSR', 'RRRRRRRRRRR', ' RRRRRRRRR ', '   RRRRR   '],
 });
 const STAMP_LISTS = [['PLANT CELL', 'DROPLET', 'GRAIN PILE'], ['BUCKET', 'FUNNEL', 'RAMP', 'PLANTER', 'TERRARIUM', 'HOUSE', 'HIVE', 'BRIDGE'], ['VILLAGE', 'DAM', 'ISLAND']];
 let STAMP_LIST = STAMP_LISTS[1];
 const STAMP_CH = { W: WALL, G: GLASS, D: WOOD, R: ROCK, S: SOIL, A: SAND, w: WATER, s: SEED, m: MOSS, P: POWDER, r: GEN, b: GEN,
-  C: CELL, l: CELL, n: CELL, u: MICROBE, a: ALGA, g: GRAIN, T: TOWN, F: FOREST };
+  C: CELL, l: CELL, n: CELL, u: MICROBE, a: ALGA, g: GRAIN, T: TOWN, F: FOREST, f: FOREST };
+// what a stamp's letter is in row a of its sc x sc square
+const stampType = (ch, a) => ch === 'f' && a ? SOIL : STAMP_CH[ch];
 function stampCells(name, cx, by, sc, fn) {
   const rows = STAMPS[name], h = rows.length, w = rows[0].length;
   const x0 = Math.round(cx - (w * sc) / 2), y0 = by - h * sc + 1;
@@ -3163,16 +3167,18 @@ function stampCells(name, cx, by, sc, fn) {
     if (ch === ' ') continue;
     for (let a = 0; a < sc; a++) for (let b = 0; b < sc; b++) {
       const x = x0 + c * sc + b, y = y0 + r * sc + a;
-      if (inb(x, y)) fn(x, y, y * W + x, ch);
+      if (inb(x, y)) fn(x, y, y * W + x, ch, a);
     }
   }
 }
 function stampAt(name, cx, by, sc, force) {
-  stampCells(name, cx, by, sc, (x, y, i, ch) => {
-    const t = STAMP_CH[ch];
+  stampCells(name, cx, by, sc, (x, y, i, ch, a) => {
+    const t = stampType(ch, a);
     if (t === undefined) return;
     const cur = type[i];
-    if (!force && CAT[t] !== C_STATIC && cur !== 0 && CAT[cur] !== C_GAS) return;
+    // (its loose parts go where nothing solid is: into air, and into the sea an island is dropped on.
+    // Skipped under water, an island's soil left its woods standing on nothing, to rot and fall.)
+    if (!force && CAT[t] !== C_STATIC && cur !== 0 && CAT[cur] !== C_GAS && CAT[cur] !== C_LIQUID) return;
     spawn(i, t); touch(i);
     if (ch === 'r') { aux[i] = WATER; life[i] = 8; shade[i] = 0; }
     else if (ch === 'b') { aux[i] = BEE; life[i] = 0; shade[i] = 0; }
@@ -4292,7 +4298,9 @@ function reconcile(c) {
         const j = (v * 5 + b) * S + u * 5 + a, mid = a === 2 && b === 2, t = one && !mid ? fill : pt;
         if (!hard && CAT[c.type[j]] === C_STATIC) continue;
         // a plant painted in whole keeps one growing tip per block, not 25
-        c.type[j] = t; c.aux[j] = t === pt ? pa : 0; c.life[j] = t === pt && (pt !== PLANT || mid) ? pl : 0; c.temp[j] = p.temp[pj]; c.edit[j] = 0;
+        // (a plant that comes down because a hand made it stays hand-made here, and so goes on down
+        // to the next level: left unmarked it would count as this level's own growth and stop here)
+        c.type[j] = t; c.aux[j] = t === pt ? pa : 0; c.life[j] = t === pt && (pt !== PLANT || mid) ? pl : 0; c.temp[j] = p.temp[pj]; c.edit[j] = VEG[t] && p.edit[pj] !== old >> 8 ? 1 : 0;
         if (!p.bg[pj]) c.bg[j] = 0;
         c.shade[j] = t === GEN ? p.shade[pj] : h3(c.cx * S + u * 5 + a, c.cy * S + v * 5 + b, 6) & 255;
       }
@@ -4332,7 +4340,10 @@ function refineBlock(c, u, v, pt, pa, T, sky, soft) {
       microRefine(one && !(a === 2 && b === 2) ? ONE_IN[pt] : pt, (gx + 0.5) * s, (gy + 0.5) * s, s, pt === MUD);
       t = OT; ax = OA; l = OL; sh = OSH;
     }
-    c.type[j] = t; c.aux[j] = ax; c.life[j] = l; c.temp[j] = T; c.edit[j] = 0; c.shade[j] = t === GEN ? 0 : sh;
+    // (trees that a wood from afar turns out to be are marked as made by hand, which a wood that
+    // was stamped, painted or spread at the wide scales is to this level: so they come down to 1x
+    // too, like any plant painted here, and are not left out as this level's own growth)
+    c.type[j] = t; c.aux[j] = ax; c.life[j] = l; c.temp[j] = T; c.edit[j] = pt === FOREST && t && c.L === 1 ? 1 : 0; c.shade[j] = t === GEN ? 0 : sh;
     if (sky) c.bg[j] = 0;
   }
 }
@@ -5439,8 +5450,8 @@ function drawUI() {
   } else if (t === 'gen') {
     genCells(pt.x, pt.y, (x, y, i) => mark(i, (x + y) & 1 ? pkA(245, 207, 91, 230) : ghost));
   } else if (t === 'stamp') {
-    stampCells(STAMP_LIST[stampIdx], Math.floor(pt.x), Math.floor(pt.y), stampScale(), (x, y, i, ch) => {
-      const tt = STAMP_CH[ch]; if (tt === undefined) return; const c = BASE[tt][0];
+    stampCells(STAMP_LIST[stampIdx], Math.floor(pt.x), Math.floor(pt.y), stampScale(), (x, y, i, ch, a) => {
+      const tt = stampType(ch, a); if (tt === undefined) return; const c = BASE[tt][0];
       mark(i, pkA(c[0], c[1], c[2], 170));
     });
   }
