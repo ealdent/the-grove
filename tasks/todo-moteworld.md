@@ -763,3 +763,79 @@ said ROCK 900), which the GPU picture drew brighter than lava.
 - Left: caves are still not drawn from 1/25x out (they are a cell or two there), so Hollow
   Deep looks solid from afar: the same kind of gap, not asked for, not done. The glacier and
   dunes pockets are under a cell at 1/25x and not drawn there (right: smaller than a cell).
+
+## Caves at 1/25x and out (2026-12-08)
+
+Jason, to the gap flagged at the end of the last round (caves not drawn from 1/25x out, so
+Hollow Deep looks solid from afar): "yes draw the caves at 1/25x and out too".
+
+A cave at 1x is some 20 to 250 cells across, in a layer from about 15 cells under the land to
+where the caves give out (900 to 1,060 local): 300 to 600 cells thick. So at 1/25x a cave is a
+cell or more; at 1/125x it is smaller than a cell and the whole layer is 3 or 4 cells thick;
+at 1/625x and 1/3125x the layer lies inside the one cell that draws the land's surface.
+
+### Done
+- [x] One rule at every scale from 1/5x out: a cell is cave where its middle is in one (the
+      rule 1/5x already drew them by). Same caves, same places, the same share of the ground.
+- [x] 1/25x: real openings, dry or flooded as they are closer in (Hollow Deep's below its water
+      table, with the curtain of rock on a deep border). None within two cells of the surface
+      here or in the columns next door (the one cell of loose ground at the top needs rock
+      under it, and the sea a bed), and none touching the volcano's magma or the oil.
+- [x] 1/125x: a new material, CAVES (solid, like FOREST and TOWN a wide-scale stand-in: "rock
+      riddled with caves, each smaller than a cell from here"), drawn as the opening it stands
+      for, dark or the blue of cave water. Solid because the layer starts in the cell right
+      under the surface's: an open cell there and the ground over it falls in. Rock in every
+      other way (bombs, acid, lava, melting, heat, light).
+- [x] 1/625x and 1/3125x: nothing, and that is right: there is no cell to draw them in.
+- [x] Saved worlds: generator mark 9. A stored wide chunk from before takes its caves wherever
+      its rock is as generated (`carveCaves`: not under loose ground or beside a liquid the save
+      has there), once (a 16th field in the record marks it); what the simulation or a hand
+      changed stays. The chunks under it take the new caves as given (their signatures are
+      moved on), so nothing comes down as squares of open air.
+- [x] What opening the ground at 1/25x exposed, each found by test and fixed:
+      - Moss that folds up from 1/5x as a 1/25x cell crept through the new caves, 625 ground
+        cells of moss a step, and would drink a cave lake dry. Moss is inert from 1/25x out.
+      - After a stay at 1/5x, moss growing on cave walls tipped blocks' majorities and 12 cave
+        cells at 1/25x closed up with rock. Underground, a block stays a cave while most of it
+        is open space (air, water, and what grows on it), flooded if water is most of that;
+        a block mostly of moss sends up what else is there, never a cell of moss.
+      - Water finding its level in the 1/25x caves came back down to 1/5x as solid 5x5 squares
+        and took the rock in them (24 rock cells in one trip; 0 on the last build). A change
+        that is not hard (nothing solid came or went, no hand) now leaves solid cells alone
+        when it comes down from 1/25x to 1/5x, as it always has within a tier.
+- [x] Tests: `nh-widecave.mjs` (the generator), `nh-widesave.mjs` (a world saved by the last
+      build, opened by this one), both in `runall.sh`; `dbg-wc3.mjs` and `dbg-wc4.mjs` (what a
+      stay at 1/5x and a trip out and back change).
+
+### Review
+- `nh-widecave`, four worlds: the share of ground that is cave, in the depth every scale can
+  show, is 10% / 11% / 11% at 1/5x / 1/25x / 1/125x under ordinary land and 41% / 43% / 39%
+  under Hollow Deep. 53,280 cave cells at 1/25x over 3,200 chunks (region middles and
+  borders): every one is cave at 1/5x at the same spot; none touches sky, sea, loose ground,
+  magma or oil, corners included; 9,873 are flooded, all at rest, all under Hollow Deep. 4,790
+  cells of CAVES at 1/125x, all under ground. None at 1/625x or 1/3125x.
+- The simulation at rest: 900 ticks at 1/25x and at 1/125x under Hollow Deep change no
+  underground cell.
+- `nh-widesave`: the last build's stored 1/25x and 1/125x chunks (12 to 17 and 6 or 7 of them)
+  come back with every cave the generator has there; walls painted by hand at both scales
+  stay; the 1/5x ground under them is what it was, cell for cell (86,500 compared, a box dug by
+  hand with it); no cell of CAVES comes down a level; saved and opened again nothing changes,
+  and a cave filled in since is not opened twice. 40 runs of 40 after the moss fix (3 of 45
+  before it: two rock cells turned to moss).
+- A stay of 1,500 ticks at 1/5x under Hollow Deep, then out: 1/25x underground cells that no
+  longer match the generator, 21 before the fold fixes, 6 or 7 after (the last build: 6). What
+  is left is water that moss really drank at 1/5x, and the two kinds the last build has too.
+- A trip 1/5x -> 1/25x (600 ticks) -> 1/5x: rock cells changed at 1/5x, 24 before the paste
+  fix, 0 after in five runs (water in pasted blocks still moves, as it did at 1/25x).
+- A trip 1/125x -> 1/25x -> 1/5x (600 ticks) and back: 1/125x unchanged (70,081 cells); 1/25x
+  two cells, of the kinds the last build changes too.
+- All 16 engine suites and all 19 browser suites pass; engine fuzz 9 seeds and live-input fuzz
+  3 seeds clean; `oldsave` (the round before's migration) 5 of 5, `genmig` from the last build
+  6 of 6. The fallback canvas draws the same caves (`QUERY=gl=0`). Generating a 1/25x chunk
+  costs 0.34 ms, 0.04 more than before.
+- Left: the glacier and dunes magma pockets (28 x 12 and 24 x 8 cells) are still not drawn at
+  1/25x; the dunes' sand, up to 100 cells deep at 1x, is one cell thick at 1/25x. Both the
+  same kind of gap; neither asked for. Moss still drinks lakes at 1x and 1/5x (as before).
+- Known from the last round, not fixed here: a chunk changed by hand in the old lava depth is
+  kept, but if the unchanged chunk above it was regenerated, a hole dug there shows at its own
+  scale and not from the next one out until something in it changes again.

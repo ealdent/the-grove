@@ -238,3 +238,21 @@ report, written by me, a round before Jason wrote his.
   its own HUD label, at the scale where it fills the screen.
 - A check that reads a counter, sends a key and reads it again is a race while the world runs.
   It passed for weeks and failed one run in three once ticks got cheaper. Pause first.
+
+## Moteworld: opening cells at one scale opens every path between scales (2026-12-08)
+
+Drawing caves at 1/25x was ten lines in the generator. What it exposed took the rest of the
+round: with open cells underground at 1/25x for the first time, things that had been harmless
+started to matter, and none of them showed in a screenshot of fresh ground.
+
+- A generator change at one scale is three changes: what is generated, what an old save holds
+  there (stored chunks keep their cells), and what crosses between scales once the simulation
+  runs (majorities folded up, blocks pasted down, life that grows a cell at a time).
+- Test the crossing, not only the picture: stay a while at the finer scale, go out, come
+  back, and compare cell for cell with the last build. That is where the regressions were
+  (cave cells closing with rock, rock at 1/5x pasted over with squares of water, moss creeping
+  through caves in 625-cell steps).
+- A flaky check is a finding until proved otherwise: the 1-in-15 failure in the migration test
+  was moss spreading at 1/25x, not timing. Log the event and loop it until it shows.
+- If a thing smaller than a cell must be shown and an open cell there would not hold (the
+  ground over it falls in), it is a solid stand-in material, as FOREST and TOWN are.

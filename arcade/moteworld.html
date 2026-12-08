@@ -301,8 +301,10 @@ const EMPTY = 0, WALL = 1, ROCK = 2, SAND = 3, SOIL = 4, MUD = 5, WATER = 6, OIL
   // fish roe, at every scale from 25x in
   EGG = 42,
   // not a material: what fills the part of the simulation window still waiting to load (never seen)
-  PEND = 43;
-const NT = 44;
+  PEND = 43,
+  // from 1/125x out: rock with caves in it, each smaller than a cell (aux 1: flooded ones)
+  CAVES = 44;
+const NT = 45;
 
 // label, category, density, flammability, fuel, hot, emissive, colours, description
 const DEF = [
@@ -350,6 +352,7 @@ const DEF = [
   ['HYPHA', C_STATIC, 255, 0.2, 8, 0, 0, ['#efe6cf', '#ddd2b6', '#fff8e6', '#c8b996'], 'Fungal threads. Creep along crumbs, grains and detritus in damp soil, branching where they find detritus to eat; never out into open water.'],
   ['EGG', C_LIFE, 31, 0, 0, 0, 0, ['#f7c77c', '#f0b464', '#fbd99e', '#e8a352'], 'Fish roe. Laid by well-fed fish, sticks to weed and stones, and hatches into fry if it stays wet and cool. Fish eat it too.'],
   ['UNLOADED', C_STATIC, 255, 0, 0, 0, 0, ['#0c0a0e', '#0c0a0e', '#0c0a0e', '#0c0a0e'], 'Ground far off-screen that has not loaded yet.'],
+  ['CAVES', C_STATIC, 255, 0, 0, 0, 0, ['#232735', '#202431', '#272b3a', '#1d212d'], 'Rock riddled with caves, seen from afar: each is smaller than a cell from here. Open caves, flooded where they lie deep, closer in.'],
 ];
 const LABEL = DEF.map(d => d[0]);
 const CAT = Uint8Array.from(DEF.map(d => d[1]));
@@ -366,10 +369,10 @@ const BASE = DEF.map(d => d[7].map(hex));
 function calm(a, k) { const m = [0, 1, 2].map(n => (a[0][n] + a[1][n] + a[2][n] + a[3][n]) / 4); return a.map(c => c.map((v, n) => Math.round(m[n] + (v - m[n]) * k))); }
 [ROCK, SAND, SOIL, MUD, ICE, SNOW, ASH, POWDER, BASALT, CINDER, LITTER, MOSS, LEAF, PLANT, SEED, GRAIN, CLAY, DETRITUS, CELL, HYPHA, WALL, OIL].forEach(t => BASE[t] = calm(BASE[t], 0.55));
 const ACIDPROOF = new Uint8Array(NT); [WALL, GLASS, GEN, VOID, ACID, STEAM, SMOKE, CLOUD, FIRE, WATER, PEND].forEach(t => ACIDPROOF[t] = 1);
-const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS, BASALT, GRAIN, CLAY, CELL, PEND].forEach(t => ACTIVE[t] = 0);
+const ACTIVE = new Uint8Array(NT).fill(1); [EMPTY, WALL, ROCK, WOOD, GLASS, BASALT, GRAIN, CLAY, CELL, PEND, CAVES].forEach(t => ACTIVE[t] = 0);
 const SPECIAL = new Uint8Array(NT);
 [WATER, FIRE, LAVA, EMBER, PLANT, LEAF, FLOWER, CLOUD, STEAM, SMOKE, GLASS, GEN, VOID, WALL, WOOD, ICE, FISH, BEE, ACID, SAND,
-  SOIL, FOREST, TOWN, GRAIN, CLAY, CELL, MICROBE, ALGA, HYPHA, EGG].forEach(t => SPECIAL[t] = 1);
+  SOIL, FOREST, TOWN, GRAIN, CLAY, CELL, MICROBE, ALGA, HYPHA, EGG, CAVES].forEach(t => SPECIAL[t] = 1);
 
 // plant species
 const SP_GRASS = 0, SP_FLOWER = 1, SP_TREE = 2, SP_VINE = 3, SP_CACTUS = 4, SP_KELP = 5, SP_MUSH = 6;
@@ -419,14 +422,14 @@ const NONE = -1e9;
   [BASALT, 0.12, 0.5, NaN, NONE, 1000], [CINDER, 0.12, 0.6, NaN, NONE, 1000], [LITTER, 0.06, 1, NaN, NONE, 210],
   [FOREST, 0.06, 0.6, NaN, NONE, 280], [TOWN, 0.08, 0.5, NaN, NONE, 600], [GRAIN, 0.12, 0.7, NaN, NONE, 900], [CLAY, 0.1, 0.6, NaN, NONE, 700],
   [DETRITUS, 0.08, 0.9, NaN, NONE, 220], [CELL, 0.1, 0.8, NaN, NONE, 190], [MICROBE, 0.2, 0.6, NaN, -12, 62], [ALGA, 0.2, 0.6, NaN, -6, 52],
-  [HYPHA, 0.08, 0.8, NaN, NONE, 200], [EGG, 0.2, 0.6, NaN, -2, 38],
+  [HYPHA, 0.08, 0.8, NaN, NONE, 200], [EGG, 0.2, 0.6, NaN, -2, 38], [CAVES, 0.08, 0.6, NaN, NONE, 1350],
 ].forEach(([t, c, k, t0, lo, hi]) => { COND[t] = c; ICAP[t] = k; if (t0 !== undefined) TFIX[t] = t0; if (lo !== undefined) LO[t] = lo; if (hi !== undefined) HI[t] = hi; });
 const AIR_RELAX = 0.02, GROUND_RELAX = 0.0004, CONVECT = 0.12;
 // snow lying in the open trades heat with the air fast (it is mostly air itself) and the sun on
 // it adds up to SOLAR degrees; buried snow settles at SETTLE per layer of snow above it
 const SNOW_AIR = 0.02, SOLAR = 3, SETTLE = 0.00006;
 // rock (and lava inside a hot zone) drifts toward the ground's warmth at its spot: gref[]
-const GEO = new Uint8Array(NT); [ROCK, BASALT, CINDER].forEach(t => GEO[t] = 1);
+const GEO = new Uint8Array(NT); [ROCK, BASALT, CINDER, CAVES].forEach(t => GEO[t] = 1);
 let dayVar = 0; // the day's swing on top of each place's own climate (see airAt)
 // water and what lives or lies in it: one turning into another keeps its temperature (roe laid
 // in a warm pond under freezing air is as warm as the pond, not as cold as the air)
@@ -721,7 +724,7 @@ function explode(cx, cy, r) {
       let lt = t;
       if (CAT[t] === C_STATIC) {
         if (k < 0.35) continue;
-        if (t === ROCK) { if (rnd() < 0.45) continue; lt = SAND; }
+        if (t === ROCK || t === CAVES) { if (rnd() < 0.45) continue; lt = SAND; }
         else if (t === BASALT) { if (rnd() < 0.3) continue; lt = CINDER; }
         else if (t === GLASS) lt = SAND;
         else if (t === ICE) lt = SNOW;
@@ -955,6 +958,9 @@ function seedUpd(x, y, i) {
 const ORTHO = [1, 3, 4, 6], MOSSY = new Uint8Array(NT);
 [ROCK, WALL, WOOD, SOIL, GLASS, ICE, BASALT, CINDER].forEach(t => MOSSY[t] = 1);
 function mossUpd(x, y, i) {
+  // from 1/25x out a cell of moss is a film on that much stone (a mossy stretch of cave seen from
+  // afar): it does not creep on a cell at a time, hundreds of cells of moss, or drink a lake dry
+  if (level >= 2) return;
   if (rnd() < 0.05) {
     const n = rn(x, y);
     if (n < 0) return;
@@ -1670,7 +1676,7 @@ function acidUpd(x, y, i) {
     if (n >= 0) {
       const nt = type[n];
       if (nt === WATER) { if (rnd() < 0.02) { spawn(i, WATER); return; } }
-      else if (nt && !ACIDPROOF[nt] && rnd() < (nt === ROCK || nt === BASALT ? 0.06 : 0.3)) {
+      else if (nt && !ACIDPROOF[nt] && rnd() < (nt === ROCK || nt === BASALT || nt === CAVES ? 0.06 : 0.3)) {
         spawn(n, rnd() < 0.25 ? SMOKE : 0);
         temp[i] += 12; // dissolving gives off heat
         if (rnd() < 0.35) { spawn(i, 0); return; }
@@ -1782,7 +1788,7 @@ function volcano(i) {
   if (j < 0) return;
   const tj = type[j];
   if (tj === WATER) { spawn(j, STEAM); return; }
-  if (CAT[tj] === C_STATIC && tj !== ROCK && tj !== BASALT && tj !== ICE) return;
+  if (CAT[tj] === C_STATIC && tj !== ROCK && tj !== BASALT && tj !== ICE && tj !== CAVES) return;
   spawn(j, LAVA);
   if ((tj === 0 || CAT[tj] === C_GAS) && rnd() < 0.08 * power) { const jy = (j / W) | 0; launch(j - jy * W + 0.5, jy - 0.6, (rnd() - 0.5) * 2.4, -2 - rnd() * 2.4 * power, LAVA, 0, ri(256)); }
 }
@@ -1847,7 +1853,7 @@ function plantSupport() {
 // glass and ice let light through). From there it spreads sideways through open air for up
 // to LIGHT_REACH cells, so the ground under a platform or just inside a cave mouth is lit and
 // an enclosed cave is not. A column whose top edge is already underground starts dark.
-const OPAQUE = new Uint8Array(NT); [ROCK, SOIL, MUD, SAND, WALL, WOOD, BASALT, CINDER, SNOW, ASH, LITTER, GEN, VOID, POWDER, TOWN, GRAIN, CLAY, DETRITUS].forEach(t => OPAQUE[t] = 1);
+const OPAQUE = new Uint8Array(NT); [ROCK, SOIL, MUD, SAND, WALL, WOOD, BASALT, CINDER, SNOW, ASH, LITTER, GEN, VOID, POWDER, TOWN, GRAIN, CLAY, DETRITUS, CAVES].forEach(t => OPAQUE[t] = 1);
 const LIGHT_REACH = 24;
 let litTo = new Int16Array(0), lightMap = new Uint8Array(0), surfY = new Float32Array(0);
 // How far below the land's generated surface the window's top edge can be and a column still
@@ -1970,7 +1976,7 @@ function thermal(i, t, x, y) {
       spawn(i, loose || (chilled(i, x, y) && rnd() < 0.7) ? CINDER : BASALT, T);
       return;
     }
-    case ROCK: case BASALT: case CINDER: if (rnd() < 0.02) spawn(i, LAVA, T); return;
+    case ROCK: case BASALT: case CINDER: case CAVES: if (rnd() < 0.02) spawn(i, LAVA, T); return;
     case SAND: if (rnd() < 0.02) spawn(i, GLASS, T); return;
     case GLASS: if (rnd() < 0.05 && chilled(i, x, y)) spawn(i, SAND, T); return; // thermal shock
     case MUD: type[i] = SOIL; wake(i); if (y > 0 && type[i - W] === 0) spawn(i - W, STEAM, T + 20); return;
@@ -2555,6 +2561,8 @@ function special(t, i, x, y, p) {
     case MICROBE: return LIT[MICROBE * 4 + ((shade[i] + (tick >> 4)) & 3)];
     case ALGA: return life[i] > 100 ? LIT[ALGA * 4 + 2] : LIT[ALGA * 4 + (shade[i] & 1)];
     case HYPHA: return LIT[HYPHA * 4 + (shade[i] & 3)];
+    // caves from afar: the dark of them, or the water standing in them
+    case CAVES: return aux[i] & 1 ? (GLON ? WRAMP[CAVE_WD] : WL[4 + (shade[i] & 3)]) : BGL[8 + bgv[i]];
     // roe close to hatching shows the fry's dark eye
     case EGG: {
       const c = life[i] < 30 && (shade[i] & 3) === 0 ? mix(LIT[EGG * 4], 40, 26, 30, 0.6) : LIT[EGG * 4 + (shade[i] & 3)];
@@ -2985,6 +2993,7 @@ const DCLS = new Uint32Array(NT);
 for (let t = 1; t < NT; t++) DCLS[t] = (CAT[t] === C_LIQUID ? 1 : 2) | (t === WATER ? 4 : 0) | (OPAQUE[t] ? 0xFF0000 : 0);
 [ROCK, SOIL, MUD, SAND, BASALT, CINDER, ASH].forEach(t => DCLS[t] |= 32);
 const pm = (r, g, b, a) => pkA(r * a, g * a, b * a, a * 255); // a gas: colour times cover, and cover
+const CAVE_WD = 22; // flooded caves seen from afar: water as under five or six cells of it (in quarter cells)
 function renderGL() {
   computeLighting();
   skyRows();
@@ -3048,8 +3057,9 @@ function renderGL() {
         G[p] = HEATGL[h];
         if (em < HEATE[h]) em = HEATE[h];
       }
-      const dc = far && (t === FISH || t === EGG) ? DCLS[WATER] : DCLS[t];
-      P[p] = dc & 4 ? ((c & 0xFFFFFF) | ((WS[vx] * 3) << 24)) >>> 0 : c;
+      // (caves from afar are drawn as the openings they are: backdrop, or water)
+      const dc = t === CAVES ? (aux[i] & 1 ? DCLS[WATER] : 8) : far && (t === FISH || t === EGG) ? DCLS[WATER] : DCLS[t];
+      P[p] = dc & 4 ? ((c & 0xFFFFFF) | (((t === CAVES ? CAVE_WD : WS[vx]) * 3) << 24)) >>> 0 : c;
       D[p] = dc | lb | (em << 24);
     }
   }
@@ -3811,9 +3821,9 @@ function deepCell(X, Y, Xc, Yc, E) {
   OSH = (OSH & 0xfc) | (h3(Xc >> 1, Yc >> 1, 186) & 3);
 }
 /* ---------- the wide scales (1/25x and out) ----------
-   A cell here is 25 to 3125 ground cells, so nothing smaller is drawn (no caves, blades or single
+   A cell here is 25 to 3125 ground cells, so nothing much smaller is drawn (no blades or single
    trees): the outline of the land and a cell of what covers it, forest and towns on it, the sea
-   with ice on it in the cold, the cloud deck, and what lies deep. Y is local (see colAt). */
+   with ice on it in the cold, the cloud deck, the caves, and what lies deep. Y is local (see colAt). */
 function macroCell(X, Y, s, C, Xc, Yc) {
   const h = C.h, b = C.b, R = C.R;
   if (Y >= SEAM) { deepCell(X, Y, Xc, Yc, C.E); return; }
@@ -3839,19 +3849,47 @@ function macroCell(X, Y, s, C, Xc, Yc) {
     return;
   }
   OBG = 2; OT = ROCK;
+  let solid = false; // no cave here: it would open onto the magma or the oil
   if (s < 60) { // at 1/25x the biomes' deep features still show: the oil and the volcano's insides
     if (b === B_VOLCANO) {
       const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
       if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6 || (Math.abs(dx) < 11 && Y > VPEAK - 30 && Y < vy0)) OHZ = 3;
       if (near(dx, 1, s) && Y >= vy0 && Y < vy0 + s) { OT = GEN; OA = LAVA; OL = 40; OSH = 1; return; }
       if (e2 < 1 || (near(dx, 1.6, s) && Y >= vy0 && Y < chY)) { OT = LAVA; return; }
+      solid = OHZ === 3 || nextTo(dx, Y - chY, 42, 19, s) || (Math.abs(dx) <= 1.5 * s + 1.6 && Y >= vy0 - 1.5 * s && Y < chY + 1.5 * s);
     } else if (b === B_OIL) {
       const p = R.res, ex = (X - p.x) / p.rx, ey = (Y - p.y) / p.ry;
       if (ex * ex + ey * ey < 1) { OT = OIL; OA = OSH & 1; return; }
+      solid = nextTo(X - p.x, Y - p.y, p.rx, p.ry, s);
+    }
+  }
+  // The caves: a cell is cave where its middle is in one, the rule the 1/5x level draws them by,
+  // so they are the same caves in the same places, and as much of the ground is cave at every
+  // scale. At 1/25x a cave is a cell or more and is open, dry or flooded as it is closer in; none
+  // within two cells of the surface here or next door, though: the one cell of loose ground at
+  // the top needs rock under it, and the sea a bed. From 1/125x out a cave is smaller than a
+  // cell, and the layer they lie in only a few cells thick, starting in the cell under the
+  // surface's: a cell of CAVES stands for them (solid, so the ground over it stays up). Further
+  // out still the whole layer is inside the surface's own cell and there is no cell to draw.
+  if (Y < CAVE_END && (s > 60 || (!solid && Y - Math.max(h, C.hN) >= 2 * s))) {
+    deepAt(X, Y);
+    if (isCave(X, Y, d, C, s)) {
+      const wet = Y > DP[1] + C.E - DPE;
+      if (s > 60) { OT = CAVES; OA = wet ? 1 : 0; return; }
+      if (!(DPO >= 0 && DPO < 0.003 * s && wet !== (Y > DPW + C.E))) { // (the curtain of rock on a deep border: see cellAt)
+        OT = wet ? WATER : 0; OA = wet ? OSH & 1 : 0;
+        return;
+      }
     }
   }
   const band = ((Y / s + vn1(181, X / (36 * s)) * 3) / 2) | 0;
   OSH = (OSH & 0xfc) | ((band & 1) << 1) | (h3(Xc >> 1, Yc >> 1, 183) & 1);
+}
+// is a cell (dx, dy from an ellipse's middle) inside the ellipse or touching it, corners included?
+// (half a cell more up and down: the columns next door ride on a slightly different relief)
+function nextTo(dx, dy, rx, ry, s) {
+  const qx = Math.max(0, Math.abs(dx) - s) / rx, qy = Math.max(0, Math.abs(dy) - 1.5 * s) / ry;
+  return qx * qx + qy * qy < 1;
 }
 // The cloud deck the wide scales see, a thousand to four and a half thousand cells above the land
 // (Ya is the real height; over the open sea it is measured from the water).
@@ -4146,7 +4184,7 @@ function newChunk(L, cx, cy) {
 // Which generator made a chunk. Saved chunks keep their cells when the generator changes, so the
 // signature (sig) linking a chunk to the coarser cells above it has to be taken from whatever
 // the other level actually holds, or reconcile would redraw everything the new generator moved.
-const GEN_V = 8;
+const GEN_V = 9;
 function procSig(c) {
   const pcx = Math.floor(c.cx / 5), pcy = Math.floor(c.cy / 5), pt = procTypes(c.L + 1, pcx, pcy);
   const ox = c.cx * CB - pcx * S, oy = c.cy * CB - pcy * S, p = mapOf(c.L + 1).get(ckey(pcx, pcy));
@@ -4240,10 +4278,14 @@ function reconcile(c) {
     const k = v * CB + u, pj = (oy + v) * S + ox + u, pt = under(p.type[pj], c.L), now = pt | (p.edit[pj] << 8), old = c.sig[k];
     if (now === old) continue;
     const own = pt === p.type[pj], pa = own ? p.aux[pj] : p.aux[pj] & 1, pl = own ? p.life[pj] : 0;
-    if (cross) refineBlock(c, u, v, pt, pa, p.temp[pj], !p.bg[pj]);
+    // hard: painted by hand, or something solid came or went. Otherwise (water finding its level,
+    // sand sliding, snow settling) what is solid here stays, in its own detail: this level's rock
+    // is not redrawn as a square of water because a cave above it flooded.
+    const hard = p.edit[pj] !== old >> 8 || CAT[pt] === C_STATIC || CAT[old & 255] === C_STATIC;
+    // (going microscopic everything is redrawn: there the solid cells are what the stuff is made of)
+    if (cross) refineBlock(c, u, v, pt, pa, p.temp[pj], !p.bg[pj], c.L === 1 && !hard);
     else if (p.edit[pj] === old >> 8 && plantsOwn(old & 255, pt)) { c.sig[k] = now; c.enc = null; continue; }
     else {
-      const hard = p.edit[pj] !== old >> 8 || CAT[pt] === C_STATIC || CAT[old & 255] === C_STATIC;
       // one animal, seed or (from 25x in) one device becomes one, in the middle of its block, not 25
       const one = ONE[pt] && (pt !== GEN && pt !== VOID || c.L <= -2), fill = one ? ONE_IN[pt] : pt;
       for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
@@ -4276,10 +4318,11 @@ const VEG = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS, LITTER].forEach(t =>
 const VEG_ROOM = new Uint8Array(NT); [EMPTY, WATER, SOIL, MUD, SEED].forEach(t => VEG_ROOM[t] = 1);
 const plantsOwn = (a, b) => (VEG[a] || VEG[b]) && (VEG[a] || VEG_ROOM[a]) && (VEG[b] || VEG_ROOM[b]);
 const FOREST5 = [' LLL ', 'LLLLL', 'LLLLL', '  T  ', '  T  '], TOWN5 = ['  D  ', ' DDD ', 'DDDDD', 'D G D', 'DDDDD'];
-function refineBlock(c, u, v, pt, pa, T, sky) {
+function refineBlock(c, u, v, pt, pa, T, sky, soft) {
   const s = scaleOf(c.L), one = ONE[pt];
   for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
     const j = (v * 5 + b) * S + u * 5 + a, gx = c.cx * S + u * 5 + a, gy = c.cy * S + v * 5 + b;
+    if (soft && CAT[c.type[j]] === C_STATIC) continue;
     let t = pt, ax = pa, l = 0, sh = h3(gx, gy, 6) & 255;
     if (c.L === 1) { // coming in from the wide scales: woods are trees, a town is houses
       if (pt === FOREST) { const q = FOREST5[b][a]; t = q === 'L' ? LEAF : q === 'T' ? PLANT : 0; ax = t === LEAF ? 1 : t === PLANT ? SP_TREE : 0; }
@@ -4311,7 +4354,7 @@ function foldAcross(L, t, a) {
 // A 5x5 block's majority: empty unless 13 or more cells are something; a generator or drain
 // wins outright within a tier. Leaves MAJ, a cell of it (REP), the temperature sum and how
 // many cells have sky behind them.
-const CNT = new Uint8Array(NT);
+const CNT = new Uint8Array(NT), FILMY = new Uint8Array(NT); [MOSS, PLANT, LEAF, LITTER].forEach(t => FILMY[t] = 1);
 let MAJ = 0, REP = -1, TSUM = 0, SKYN = 0;
 function blockMaj(c, u, v, dev) {
   CNT.fill(0);
@@ -4339,6 +4382,18 @@ function pushUp(c) {
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
     const k = v * CB + u, pj = (oy + v) * S + ox + u;
     blockMaj(c, u, v, !cross);
+    // Underground, a block of cave is open space with rock round it: its air, the water standing
+    // in it, and what grows on it (moss over its walls, a mushroom on its floor: a film). Seen
+    // from the wide scales it stays a cave while most of it is open space, flooded if water is
+    // most of that, however the film or the rock come to outnumber the air; and a block mostly of
+    // film is whatever else is there, never a cell of moss.
+    if (cross && c.L === 1 && SKYN === 0 && MAJ !== c.bmaj[k] && (FILMY[MAJ] || c.bmaj[k] === 0 || c.bmaj[k] === WATER)) {
+      const air = CNT[0] + CNT[MOSS] + CNT[PLANT] + CNT[LEAF] + CNT[LITTER];
+      if (air + CNT[WATER] >= 13) MAJ = CNT[WATER] > air ? WATER : 0;
+      else if (FILMY[MAJ]) { let bn = 0; MAJ = 0; for (let t = 1; t < NT; t++) if (!FILMY[t] && CNT[t] > bn) { bn = CNT[t]; MAJ = t; } }
+      REP = -1;
+      for (let q = 0; q < 25 && REP < 0; q++) { const j = (v * 5 + ((q / 5) | 0)) * S + u * 5 + q % 5; if (c.type[j] === MAJ) REP = j; }
+    }
     if (MAJ !== c.bmaj[k] && !cross && plantsOwn(c.bmaj[k], MAJ)) c.bmaj[k] = MAJ; // this level's own plants stay here
     if (MAJ !== c.bmaj[k]) {
       let mt = MAJ, pa = REP >= 0 ? c.aux[REP] : 0, pl = REP >= 0 ? c.life[REP] : 0, ps = REP >= 0 ? c.shade[REP] : 0;
@@ -4754,7 +4809,7 @@ function encodeChunk(c) {
   const sg = new Uint8Array(c.sig.buffer), lo = new Uint8Array(CB * CB), hi = new Uint8Array(CB * CB);
   for (let k = 0; k < CB * CB; k++) { lo[k] = sg[2 * k]; hi[k] = sg[2 * k + 1]; }
   // field 3: changes still to fold up to the coarser level (also ones made since it came into the window)
-  return [c.L, c.cx, c.cy, c.dirty || (c.win && c.snap === 2) ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), rle(lo) + ':' + rle(hi), hot.join(','), gens.join(','), rle(c.bg), c.gv, rle(c.bmaj), 2];
+  return [c.L, c.cx, c.cy, c.dirty || (c.win && c.snap === 2) ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), rle(lo) + ':' + rle(hi), hot.join(','), gens.join(','), rle(c.bg), c.gv, rle(c.bmaj), 2, 1]; // (the last: it has the wide scales' caves, see carveCaves)
 }
 // A chunk saved before the lava sea went (generator 8) that reaches down to where it lay, and
 // that nobody changed by hand, comes back as generated: kept, it would still hold lava in its
@@ -4767,9 +4822,11 @@ function staleDeep(c) {
   return y1 + e1 > 840 && y0 + e0 < SEAM;
 }
 function decodeChunk(r) {
-  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv, maj, fmt] = r;
+  const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv, maj, fmt, cav] = r;
   const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
   c.gv = gv || 1;
+  // (a wide chunk saved before the wide scales drew caves: what the generator puts there now)
+  const fresh = L >= 2 && c.gv < 9 && !cav ? [proc, c.aux.slice(), c.bg.slice()] : null;
   unrle(t, c.type, fmt); unrle(l, c.life, fmt); unrle(a, c.aux, fmt); unrle(e, c.edit, fmt);
   const sg = new Uint8Array(c.sig.buffer), cut = g.indexOf(':');
   if (cut < 0) unbytes(g, sg);
@@ -4790,7 +4847,36 @@ function decodeChunk(r) {
   else if (!dirty && L < LV_MAX) { const dev = tierOf(L) === tierOf(L + 1); for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) { blockMaj(c, u, v, dev); c.bmaj[v * CB + u] = MAJ; } }
   for (let j = 0; j < n; j++) if (c.edit[j]) { c.hand = true; break; }
   c.stored = true; c.dirty = !!dirty; c.enc = fmt >= 2 ? r : null; c.seen = ++useClock;
+  if (fresh) { c.carved = carveCaves(c, fresh[0], fresh[1], fresh[2]); c.enc = null; }
   return c;
+}
+// A wide chunk saved before the wide scales drew caves takes them now, wherever its rock is still
+// as it was made: left as saved it would stand solid among neighbours full of caves. Whatever
+// the simulation or a hand has changed stays. Returns which cells it opened (null: none), for
+// the chunks under it to take as given (see newWorld).
+const caveCell = (t, b) => t === CAVES || ((t === 0 || t === WATER) && b === 2);
+// is cell n something the saved world holds there that would fall or pour into a cave opened next to it?
+const kept = (c, cells, n, over) => !(cells && cells[n]) && (CAT[c.type[n]] === C_LIQUID || (over && CAT[c.type[n]] === C_POWDER));
+function carveCaves(c, pt, pa, pb) {
+  const dev = c.L < LV_MAX && tierOf(c.L) === tierOf(c.L + 1), s = scaleOf(c.L);
+  let cells = null;
+  for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
+    let was = -1;
+    for (let q = 0; q < 25; q++) {
+      const y = v * 5 + ((q / 5) | 0), x = u * 5 + q % 5, j = y * S + x;
+      if (c.type[j] !== ROCK || c.edit[j] || !caveCell(pt[j], pb[j])) continue;
+      // (an open cave, at 1/25x, is not opened right under loose ground the saved world has
+      // there, or beside or under a liquid standing in it: that rock is what holds them)
+      if (pt[j] !== CAVES && (y > 0 && kept(c, cells, j - S, true) || x > 0 && kept(c, cells, j - 1, false) || x + 1 < S && kept(c, cells, j + 1, false))) continue;
+      if (was < 0) { blockMaj(c, u, v, dev); was = MAJ; }
+      c.type[j] = pt[j]; c.aux[j] = pa[j]; c.life[j] = 0; c.bg[j] = 2;
+      c.temp[j] = genTemp(pt[j], (c.cy * S + y + 0.5) * s, c.colT[x], c.hz[j], c.colE[x]);
+      (cells || (cells = new Uint8Array(S * S)))[j] = 1;
+    }
+    // (a block that had sent up what it held has sent this up too: the level above has its own caves)
+    if (was >= 0 && c.bmaj[v * CB + u] === was) { blockMaj(c, u, v, dev); c.bmaj[v * CB + u] = MAJ; }
+  }
+  return cells;
 }
 // Copy a window slot back into its chunk without letting go of it, if it holds anything a save
 // needs: it is a kept chunk, or it has changed since it was loaded (c.snap says how).
@@ -4984,8 +5070,19 @@ function newWorld(id, seed, saved, drop) {
     // an older chunk over coarse cells that were never stored: those now come from the new
     // generator, so it takes them as its baseline rather than being redrawn from them
     for (const m of MAPS) for (const c of m.values()) {
-      if (c.gv < GEN_V && c.L < LV_MAX && !mapOf(c.L + 1).has(ckey(Math.floor(c.cx / 5), Math.floor(c.cy / 5)))) { procSig(c); c.enc = null; }
+      if (c.L >= LV_MAX) continue;
+      const p = mapOf(c.L + 1).get(ckey(Math.floor(c.cx / 5), Math.floor(c.cy / 5)));
+      if (!p) { if (c.gv < GEN_V) { procSig(c); c.enc = null; } continue; }
+      // under a wide chunk that has just taken its caves (carveCaves): they are given, the same
+      // way, not a change to bring down as blocks of open air
+      if (!p.carved) continue;
+      const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S;
+      for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
+        const pj = (oy + v) * S + ox + u, k = v * CB + u;
+        if (p.carved[pj] && c.sig[k] === ROCK) { c.sig[k] = under(p.type[pj], c.L); c.enc = null; }
+      }
     }
+    for (const m of MAPS) for (const c of m.values()) if (c.carved) c.carved = null;
     // (saves from when fish up close were the 25x level's kept them as cells of that level)
     if (Array.isArray(saved.mf)) { const k = saved.mfl === FISH_L ? 1 : 25; for (const r of saved.mf) fishPut(Math.floor(Math.trunc(+r[0] || 0) / k), Math.floor(Math.trunc(+r[1] || 0) / k), r[2] | 0, r[3] | 0, r[4] === undefined ? undefined : r[4] | 0); }
     level = clamp(saved.level | 0, LV_MIN, LV_MAX); camX = Math.round(+saved.camX || 0); camY = Math.round(+saved.camY || 0);
@@ -5552,6 +5649,7 @@ function hoverName(i) {
   if (t === PLANT) return SP_NAME[aux[i] & 7] + (life[i] > 0 ? ' · GROWING' : '');
   if (t === GEN && aux[i] === LAVA && shade[i] === 1) return 'VOLCANO VENT · ' + (eruption() ? 'ERUPTING' : 'QUIET');
   if (t === GEN) return 'GEN → ' + (aux[i] ? LABEL[aux[i]] : 'EMPTY (TOUCH IT WITH SOMETHING)') + (aux[i] === BEE && vel[i] ? ' · ' + vel[i] + ' NECTAR' : '');
+  if (t === CAVES) return aux[i] & 1 ? 'CAVES · FLOODED' : 'CAVES';
   if (t === CLOUD) return 'CLOUD · ' + life[i] + ' DROPS';
   if (t === FLOWER) return 'FLOWER · ' + life[i] + ' SEEDS';
   if (t === FIRE) return (aux[i] & ANCH) ? 'FIRE · BURNING FUEL' : 'FIRE';
