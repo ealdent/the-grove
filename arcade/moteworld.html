@@ -2327,13 +2327,18 @@ const GLOW_WIN = pk(180, 130, 40), WINLIT = pk(255, 214, 120);
 // lava from crusting to fresh, and its glow
 const LAVAC = ['#5e1c10', '#8c2a14', '#c43c18', '#ff6a1f', '#ff8c2a', '#ffb43a'].map(h => { const c = hex(h); return pk(c[0], c[1], c[2]); });
 const LAVAG = [pk(90, 24, 8), pk(140, 40, 12), pk(200, 64, 16), GLOW_LAVA, pk(245, 100, 26), pk(255, 130, 40)];
-// incandescence for hot solids, 420 to 1300 degrees: dull red to orange to yellow
-const HEAT_N = 48, HEATR = new Uint8Array(HEAT_N), HEATG = new Uint8Array(HEAT_N), HEATB = new Uint8Array(HEAT_N), HEATK = new Float32Array(HEAT_N), HEATGL = new Uint32Array(HEAT_N);
+// incandescence for hot solids, 420 to 1300 degrees: dull red to orange. A hot solid stays the
+// stuff it is with a glow in it: it never comes up as yellow or as bright as lava, or rock by a
+// magma chamber reads as more molten than the magma (HEATE: how far it shines by its own light).
+// The light it gives off climbs steeply with heat, as it does: at 900 degrees a faint red, and
+// only near melting enough to light what is round it.
+const HEAT_N = 48, HEATR = new Uint8Array(HEAT_N), HEATG = new Uint8Array(HEAT_N), HEATB = new Uint8Array(HEAT_N), HEATK = new Float32Array(HEAT_N), HEATGL = new Uint32Array(HEAT_N), HEATE = new Uint8Array(HEAT_N);
 for (let k = 0; k < HEAT_N; k++) {
   const f = k / (HEAT_N - 1);
-  HEATR[k] = 120 + 135 * Math.min(1, f * 1.6); HEATG[k] = 18 + 200 * f * f; HEATB[k] = 10 + 70 * Math.max(0, f - 0.7);
-  HEATK[k] = 0.14 + 0.6 * f;
-  HEATGL[k] = f < 0.2 ? 0 : pk(40 + 200 * f, 10 + 90 * f * f, 4 + 20 * f);
+  HEATR[k] = Math.min(255, 90 + 175 * f); HEATG[k] = 14 + 150 * Math.pow(f, 2.2); HEATB[k] = 8 + 40 * Math.max(0, f - 0.75);
+  HEATK[k] = 0.12 + 0.55 * f;
+  HEATGL[k] = f < 0.2 ? 0 : pk(128 * f * f * f, 44 * f * f * f * f, 12 * f * f * f);
+  HEATE[k] = 255 * HEATK[k] * 0.6;
 }
 // heat view: blue cold, dark at room temperature, red through white for hot
 const HV_N = 256, HVM = new Uint32Array(HV_N), HVA = new Uint32Array(HV_N);
@@ -3041,7 +3046,7 @@ function renderGL() {
         const h = T >= 1300 ? HEAT_N - 1 : ((T - 420) * (HEAT_N / 880)) | 0;
         c = mix(c, HEATR[h], HEATG[h], HEATB[h], HEATK[h]);
         G[p] = HEATGL[h];
-        if (em < HEATK[h] * 255) em = (HEATK[h] * 255) | 0;
+        if (em < HEATE[h]) em = HEATE[h];
       }
       const dc = far && (t === FISH || t === EGG) ? DCLS[WATER] : DCLS[t];
       P[p] = dc & 4 ? ((c & 0xFFFFFF) | ((WS[vx] * 3) << 24)) >>> 0 : c;
@@ -3189,8 +3194,13 @@ const S = 40, CB = S / 5, LV_MIN = -5, LV_MAX = 5, SEA = 600, REGION = 1100, BLE
 // The world's top and bottom, in ground cells: space far above, the mantle far below. Multiples of
 // a chunk at the widest scale (40 x 3125), so chunks line up at every level.
 const YMIN = -1000000, YMAX = 1000000;
-// below the old world's floor: a seam of hot rock, then crust warming with depth, then the mantle
-const FLOOR = 1000, SEAM = 1100, MANTLE = 120000;
+// Below the land: rock with caves in it, which thin out from CAVE_FADE down and are gone by
+// CAVE_END; from SEAM the crust warms slowly with depth, down to the mantle. (There used to be a
+// layer of hot rock with a lava sea in its caves here, 320 cells under every land: the old
+// one-screen worlds' floor. It was a line of fire under everything at 1/5x and nothing at all from
+// 1/25x out, and no such thing lies under real ground. Magma is where something makes it: a
+// volcano's chamber and throat, a hot pocket under a glacier or the dunes, the mantle.)
+const SEAM = 1100, MANTLE = 120000, CAVE_FADE = 900, CAVE_END = 1060;
 const VPEAK = SEA - 330, LAPSE = 0.06, CLOUD_BASE = SEA - 140, MARGIN = 40;
 const HZT = [0, 900, 1180, 1200];
 const LEVEL_NAME = { '-5': 'MICROBES 3125x', '-4': 'MICROSCOPE 625x', '-3': 'MAGNIFIED 125x', '-2': 'MACRO 25x', '-1': 'CLOSE-UP 5x', 0: 'GROUND 1x',
@@ -3242,10 +3252,11 @@ const BIOMES = [
   { id: 'blank', name: 'BLANK SLATE', temp: 20, trees: 0, grass: 0, flowers: 0, clouds: 9 },
   { id: 'ocean', name: 'OPEN SEA', temp: 16, trees: 0, grass: 0, flowers: 0, clouds: 0.71 },
 ];
-// what lies deep under each biome: cave threshold (lower is more cave), caves hold lava below,
-// rock runs warm below, rock runs hot below, caves hold water below, then how much moss rims
-// the caves, how many powder and oil pockets and drips there are, and how many sand lenses
-const DEEPP = BIOMES.map((b, i) => i === B_CAVERN ? [0.54, 880, 846, 862, 760, 1, 1, 0] : [0.7, 950, 922, 940, 1100, 0, 0, i === B_MEADOW ? 1 : 0]);
+// what lies deep under each biome: cave threshold (lower is more cave), caves hold water below
+// (1e9: nowhere; a level as deep as the caves go is not enough, since it is a real height and on
+// sloping land it comes up into them), then how much moss rims the caves, how many powder and oil
+// pockets and drips there are, and how many sand lenses
+const DEEPP = BIOMES.map((b, i) => i === B_CAVERN ? [0.54, 760, 1, 1, 0] : [0.7, 1e9, 0, 0, i === B_MEADOW ? 1 : 0]);
 function rawBiome(r) { return r === 0 ? world.start : world.mac ? pickBiome(r) : h3(r, 11, 3) % NBIO; }
 const biomeCache = new Map();
 function biomeOf(r) {
@@ -3428,13 +3439,13 @@ function heightAt(X) {
 }
 function biomeAt(X) { blendAt(X); return biomeOf(bW < 0.5 ? bRA : bRB); }
 // Underground, neighbouring regions shade into each other across a much wider stretch than the
-// ground line does, along a border that wanders with depth, so caves, cave lakes, moss and the
-// lava sea change over a hundred landscape cells instead of at one column. DP gets the mix.
-const DEEP = 0.22, DP = new Float32Array(8);
-// DPE: the relief at the middle of the region whose levels DP[1..4] are (they are flat in real
+// ground line does, along a border that wanders with depth, so caves, cave lakes and moss change
+// over a hundred landscape cells instead of at one column. DP gets the mix.
+const DEEP = 0.22, DP = new Float32Array(5);
+// DPE: the relief at the middle of the region whose water level DP[1] is (it is flat in real
 // height from there). In a border's blend: DPO, how far this is from the wandering border (in
-// regions; -1 outside a blend), and DPL, DPW: the other side's lava and water levels (real height).
-let DPE = 0, DPO = -1, DPL = 0, DPW = 0;
+// regions; -1 outside a blend), and DPW: the other side's water level (real height).
+let DPE = 0, DPO = -1, DPW = 0;
 function deepAt(X, Y) {
   let e = X / REGION;
   if (Math.abs(e - Math.round(e)) < DEEP + 0.08) e += (vn2(191, X / 150, Y / 80) - 0.5) * 0.14;
@@ -3446,12 +3457,12 @@ function deepAt(X, Y) {
   if (w === 0) { if (DPA !== A) { DP.set(A); DPA = A; } DPE = regE(Math.floor(e)); return; }
   const B = DEEPP[b];
   DPA = null;
-  for (let q = 0; q < 8; q++) DP[q] = A[q] + (B[q] - A[q]) * w;
-  // the levels of lava, hot rock and cave water do not slope from one side's depth to the
-  // other's (a tilted lake pours the moment it is seen): each side of the border keeps its own
+  for (let q = 0; q < 5; q++) DP[q] = A[q] + (B[q] - A[q]) * w;
+  // the level of cave water does not slope from one side's depth to the other's (a tilted lake
+  // pours the moment it is seen): each side of the border keeps its own
   const near = w < 0.5 ? A : B, far = w < 0.5 ? B : A, Ea = regE(k - 1), Eb = regE(k);
-  DP[1] = near[1]; DP[2] = near[2]; DP[3] = near[3]; DP[4] = near[4];
-  DPE = w < 0.5 ? Ea : Eb; DPO = Math.abs(dd); DPL = far[1] - (w < 0.5 ? Eb : Ea); DPW = far[4] - (w < 0.5 ? Eb : Ea);
+  DP[1] = near[1];
+  DPE = w < 0.5 ? Ea : Eb; DPO = Math.abs(dd); DPW = far[1] - (w < 0.5 ? Eb : Ea);
 }
 let DPA = null; // the settings array DP was last copied from whole (saves copying it for every cell)
 // the relief at a region's middle, the last two asked for kept (cells ask for the same one over and over)
@@ -3539,7 +3550,7 @@ function colAt(X, C, cs) {
   // the column's local profile rides on the macro relief: local Yl = Y + E, and the real sea,
   // at Y = SEA, sits at Yl = SEA + E in it
   C.E = macroE(X);
-  // cave lakes and the lava sea lie level in real height across a region, not tilted with the land
+  // cave lakes lie level in real height across a region, not tilted with the land
   C.slope = Math.abs(heightAt(X + 2) - macroE(X + 2) - heightAt(X - 2) + macroE(X - 2)) / 4;
   const SEAL = C.SEAL = SEA + C.E;
   // the lower of the two surfaces next door: loose ground above it has nothing beside it to lean on
@@ -3666,7 +3677,7 @@ function cellAt(X, Y, s, C) {
   OSH = h3(Xc, Yc, 5 + level0(s)) & 255;
   if (s >= 20 && b !== B_BLANK) { macroCell(X, Y, s, C, Xc, Yc); return; }
   if (s < 0.02) { microCell(X, Y, s, C); return; }
-  if (b === B_BLANK) { if (Y >= SEAM) deepCell(X, Y, Xc, Yc, 0); else if (Y >= h) { OT = ROCK; OBG = Y >= h + Math.min(1, Math.max(s, G2)) ? 2 : 0; OHZ = Y > 940 ? 2 : Y > 922 ? 1 : 0; } return; }
+  if (b === B_BLANK) { if (Y >= SEAM) deepCell(X, Y, Xc, Yc, 0); else if (Y >= h) { OT = ROCK; OBG = Y >= h + Math.min(1, Math.max(s, G2)) ? 2 : 0; } return; }
   // (an island's soil lies only where the island stands under and beside it: none on the thin rim)
   for (const q of C.isls) if (Y >= q.top && Y <= q.bot) { OT = Y < q.top + 3 && Y >= q.lo && Y <= q.hi ? SOIL : ROCK; return; }
   if (Y < h) {
@@ -3731,7 +3742,6 @@ function cellAt(X, Y, s, C) {
   // the pores of soil just under the surface show earth behind them, not sky)
   OBG = d >= Math.min(1, Math.max(s, G2)) ? (d < C.topD ? (layer === SAND ? 3 : 1) : 2) : 0;
   deepAt(X, Y);
-  OHZ = Y > DP[3] ? 2 : Y > DP[2] || Y > FLOOR ? 1 : 0;
   if (b === B_VOLCANO) {
     const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
     // the throat, the chamber and the crater bowl stay hot, so crust in the crater remelts and drains
@@ -3764,24 +3774,15 @@ function cellAt(X, Y, s, C) {
   // (a loose top layer only where the ground next door stands as high: a step is a rock face)
   if (d < C.topD) { OT = Y + s >= C.hN ? layer : ROCK; return; }
   if (OHZ !== 3 && isCave(X, Y, d, C, s)) { // no caves in the hot rock round a magma chamber and its throat
-    // lava and water lie level (in real height) on each side of a deep border; where the two
-    // sides would differ, a curtain of rock along the border keeps them apart
-    const dE = C.E - DPE;
-    let st = Y > DP[1] + dE ? 2 : Y > DP[4] + dE ? 1 : 0;
-    if (DPO >= 0 && DPO < 0.003 * s && st !== (Y > DPL + C.E ? 2 : Y > DPW + C.E ? 1 : 0)) { OT = ROCK; return; }
+    // cave water lies level (in real height) on each side of a deep border; where the two sides
+    // would differ, a curtain of rock along the border keeps them apart
+    const wet = Y > DP[1] + C.E - DPE;
+    if (DPO >= 0 && DPO < 0.003 * s && wet !== (Y > DPW + C.E)) { OT = ROCK; return; }
     OBG = 2;
-    if (st === 2) { OT = LAVA; return; }
-    if (st === 1) {
-      // Cave water stops short of the heat: where the rock turns hot (or the lava sea begins) the
-      // caves above are floored with rock five cells thick, and those in the hot rock are dry.
-      // (Water used to fill them down to the lava, and boiled off the moment it was seen.)
-      const hotY = Math.min(DP[1] + dE, DP[2], FLOOR), guard = 5 * Math.max(1, s);
-      if (Y > hotY) st = 0;
-      else if (Y > hotY - guard) { OT = ROCK; return; }
-      else { OT = WATER; OA = OSH & 1; return; }
-    }
+    // below the water table every cave is drowned, down to where the caves give out
+    if (wet) { OT = WATER; OA = OSH & 1; return; }
     // moss along the cave's walls (rock within reach), not adrift in the middle of it
-    if (CAVE_N < CAVE_T + 0.013 * DP[5]) {
+    if (CAVE_N < CAVE_T + 0.013 * DP[2]) {
       const n0 = CAVE_N, t0c = CAVE_T;
       if (!isCave(X - s, Y, d, C, s) || !isCave(X + s, Y, d, C, s) || !isCave(X, Y - s, d - s, C, s) || !isCave(X, Y + s, d + s, C, s)) { OT = MOSS; OL = 60; }
       CAVE_N = n0; CAVE_T = t0c;
@@ -3789,19 +3790,19 @@ function cellAt(X, Y, s, C) {
     return;
   }
   const deep = d - C.topD;
-  if (DP[6] > 0 && deep > 30 && s < 2.5) {
-    const pn = vn2(171, X / 18, Y / 12), pw = DP[6];
+  if (DP[3] > 0 && deep > 30 && s < 2.5) {
+    const pn = vn2(171, X / 18, Y / 12), pw = DP[3];
     // a pocket that would open onto a cave is sealed by a rim of rock, or it pours in the moment it is seen
     if (pn > 1 - 0.14 * pw) { if (!opensOnCave(X, Y, d, C, s)) { OT = POWDER; return; } }
     else if (pn < 0.09 * pw) { if (!opensOnCave(X, Y, d, C, s)) { OT = OIL; OA = OSH & 1; return; } }
     if (h3(Xi, Yi, 211) % 1400 === 0 && (h3(Xi, Yi, 212) & 255) < pw * 256 && Yi < 740 && gdev(X, Y, Xi + 0.5, Yi + 0.5, s) && isCave(Xi + 0.5, Yi + 1.5, Yi + 1.5 - h, C, 1)) { OT = GEN; OA = WATER; OL = 4; OSH = 0; return; }
   }
-  if (DP[7] > 0 && deep > 22 && s < 2.5 && vn2(173, X / 22, Y / 15) > 1 - 0.16 * DP[7] && !opensOnCave(X, Y, d, C, s)) { OT = SAND; return; }
+  if (DP[4] > 0 && deep > 22 && s < 2.5 && vn2(173, X / 22, Y / 15) > 1 - 0.16 * DP[4] && !opensOnCave(X, Y, d, C, s)) { OT = SAND; return; }
   OT = ROCK;
   const band = ((Y + vn1(181, X / 36) * 7 + vn2(182, X / 7, Y / 7) * 5) / 6) | 0;
   OSH = (OSH & 0xfc) | ((band & 1) << 1) | (h3(Xc >> 1, Yc >> 1, 183 + level0(s)) & 1);
 }
-// under the old world's floor: crust, warming downwards, then the glowing mantle with magma in it
+// from the seam down: crust, warming downwards, then the glowing mantle with magma in it
 // (Y is local; the mantle's top is a real depth, pushed down under ranges, which have roots, and
 // a little up under the sea, whose crust is thin)
 function deepCell(X, Y, Xc, Yc, E) {
@@ -3839,7 +3840,6 @@ function macroCell(X, Y, s, C, Xc, Yc) {
   }
   OBG = 2; OT = ROCK;
   if (s < 60) { // at 1/25x the biomes' deep features still show: the oil and the volcano's insides
-    // (the lava sea's hot rock is left cool here: a cell of it would draw a glowing line under all land)
     if (b === B_VOLCANO) {
       const dx = X - R.c, chY = VPEAK + (SEA - VPEAK) * 0.72, ex = dx / 42, ey = (Y - chY) / 19, e2 = ex * ex + ey * ey, vy0 = VPEAK + 13;
       if ((Math.abs(dx) < 4 && Y < chY) || e2 < 1.6 || (Math.abs(dx) < 11 && Y > VPEAK - 30 && Y < vy0)) OHZ = 3;
@@ -4012,8 +4012,9 @@ function opensOnCave(X, Y, d, C, s) {
     || isCave(X, Y - s, d - s, C, s) || isCave(X - s, Y - s, d - s, C, s) || isCave(X + s, Y - s, d - s, C, s); // (lava or water in the cave above is as bad)
 }
 function isCave(X, Y, d, C, s) {
-  if (d - C.topD <= 9 || (C.under && d < 26) || Y > FLOOR + 60) return false;
-  CAVE_T = DP[0] - (Y > 930 ? 0.08 : 0); // DP from deepAt for this cell
+  if (d - C.topD <= 9 || (C.under && d < 26) || Y >= CAVE_END) return false;
+  // (DP from deepAt for this cell; deep down the caves thin out, to none at CAVE_END)
+  CAVE_T = Y > CAVE_FADE ? DP[0] + (1 - DP[0]) * (Y - CAVE_FADE) / (CAVE_END - CAVE_FADE) : DP[0];
   // the fine octave is narrower than a landscape cell, so there it is left at its average
   CAVE_N = vn2(161, X / 46, Y / 30) * 0.72 + (s < 2.5 ? vn2(162, X / 13, Y / 11) : 0.5) * 0.28;
   return CAVE_N > CAVE_T;
@@ -4145,7 +4146,7 @@ function newChunk(L, cx, cy) {
 // Which generator made a chunk. Saved chunks keep their cells when the generator changes, so the
 // signature (sig) linking a chunk to the coarser cells above it has to be taken from whatever
 // the other level actually holds, or reconcile would redraw everything the new generator moved.
-const GEN_V = 7;
+const GEN_V = 8;
 function procSig(c) {
   const pcx = Math.floor(c.cx / 5), pcy = Math.floor(c.cy / 5), pt = procTypes(c.L + 1, pcx, pcy);
   const ox = c.cx * CB - pcx * S, oy = c.cy * CB - pcy * S, p = mapOf(c.L + 1).get(ckey(pcx, pcy));
@@ -4755,6 +4756,16 @@ function encodeChunk(c) {
   // field 3: changes still to fold up to the coarser level (also ones made since it came into the window)
   return [c.L, c.cx, c.cy, c.dirty || (c.win && c.snap === 2) ? 1 : 0, rle(c.type), rle(c.life), rle(aux2), rle(c.edit), rle(lo) + ':' + rle(hi), hot.join(','), gens.join(','), rle(c.bg), c.gv, rle(c.bmaj), 2];
 }
+// A chunk saved before the lava sea went (generator 8) that reaches down to where it lay, and
+// that nobody changed by hand, comes back as generated: kept, it would still hold lava in its
+// caves, setting to basalt in rock gone cold. (One changed by hand is kept as it was saved.)
+function staleDeep(c) {
+  if (c.gv >= 8 || c.hand || c.L > 1) return false;
+  const s = scaleOf(c.L), y0 = c.cy * S * s, y1 = y0 + S * s;
+  let e0 = 1e9, e1 = -1e9;
+  for (let u = 0; u < S; u++) { const e = c.colE[u]; if (e < e0) e0 = e; if (e > e1) e1 = e; }
+  return y1 + e1 > 840 && y0 + e0 < SEAM;
+}
 function decodeChunk(r) {
   const [L, cx, cy, dirty, t, l, a, e, g, hot, gens, b, gv, maj, fmt] = r;
   const c = genChunk(L, cx, cy), n = S * S, s = scaleOf(L), proc = c.type.slice();
@@ -4968,7 +4979,7 @@ function newWorld(id, seed, saved, drop) {
   level = 0;
   if (saved) {
     for (const r of saved.chunks) {
-      try { const c = decodeChunk(r); mapOf(c.L).set(ckey(c.cx, c.cy), c); } catch (e) { /* a damaged record: that chunk comes back as generated */ }
+      try { const c = decodeChunk(r); if (!staleDeep(c)) mapOf(c.L).set(ckey(c.cx, c.cy), c); } catch (e) { /* a damaged record: that chunk comes back as generated */ }
     }
     // an older chunk over coarse cells that were never stored: those now come from the new
     // generator, so it takes them as its baseline rather than being redrawn from them

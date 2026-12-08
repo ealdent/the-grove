@@ -704,3 +704,62 @@ world of motes. Not a new art style.
   squares; the light map is the simulation's own (binary, redone every 20 ticks), so a fresh
   hole takes a third of a second to let light in. Not checked: phones, Safari, a slow GPU (the
   governors are exercised only by hand through `__mote.quality`).
+
+## The line of fire under all land (2026-12-07)
+
+Jason, with four screenshots: "what is this red material because it's not lava", and "at zoomed
+in you see this line of lava under the surface and it's pretty much universal but zoomed out
+and it's gone when it shouldn't be. though really it looks like a bug and shouldn't be there at
+all".
+
+What it was: the old one-screen worlds' floor. From local depth 922 down to 1100 (320 cells
+under the sea line) all rock was held at 900 to 1,180 degrees and the caves in it were full of
+lava: a layer under every biome, following the land's relief. It was generated at 1x and 1/5x
+and closer, and left out on purpose from 1/25x out. The "red material" was that rock (the HUD
+said ROCK 900), which the GPU picture drew brighter than lava.
+
+### Done
+- [x] The layer is gone at every scale: no hot rock and no lava sea under the land. Magma is
+      where something makes it: a volcano's chamber and throat, the hot pocket under a glacier
+      or the dunes, the mantle 120,000 cells down.
+- [x] Caves thin out from depth 900 and are gone by 1,060 (they were cut off flat at 1,060,
+      which the glow hid). In Hollow Deep the caves below the water table (760) are drowned all
+      the way down; the rock floor that kept the water off the lava is gone with the lava.
+- [x] Hot solids are drawn as what they are with a glow in them: redder and darker than lava,
+      the light they give off climbing steeply with heat (900 degrees a brick red, 1,200 a deep
+      orange), and they shine less by their own light. Rock by a magma chamber no longer
+      outshines the magma.
+- [x] Saved worlds: generator mark 8. A stored chunk that reaches into where the layer lay and
+      was never changed by hand comes back as generated; one that was changed by hand is kept
+      as saved (its lava cools to basalt).
+- [x] Tests: `band.mjs` (the same spot under the land at each scale, counted and shot),
+      `nh-deep.mjs` (the generator swept over 1,200 regions at four scales), `oldsave.mjs` (a
+      world saved by the last build, loaded by this one). `nh-fishscale`'s generator comparison
+      now leaves out the deep.
+- [x] Three checks that failed now and then were races in the tests, not faults in the page:
+      `interact`'s step-one-tick (the world was running when the key went in; one run in three
+      on the last build too; it pauses first now), and two in `fishact` (one click can paint
+      two fish, which the eraser then rightly takes together; and the bomb check counted all
+      bodies while another could swim into the window). They look for the body itself now.
+
+### Review
+- Jason's world (`oil-a0547e`), the same column at each scale, hot cells in view before and
+  after: 1x 41,853 -> 0; 1/5x 13,625 -> 0; 1/25x and 1/125x 0 -> 0. Above depth 840 the
+  generator's output is cell for cell what it was (29,654 cells compared, none differ).
+- Old save: 17 to 20 stored chunks in the layer; loaded by the new build, 1/5x shows no lava
+  and no hot rock, the hole dug by hand is still there, and the only old chunk left down there
+  is the one dug into.
+- Engine suites all pass (14, `nh-deep` among them); browser suites all pass (interact 21 four
+  times running, fishact 5 six times running, oldsave 5 four times running); engine fuzz 6
+  seeds and live fuzz 3 seeds clean; genmig from the last build passes. The fallback canvas
+  draws the same ground (`QUERY=gl=0`).
+- `nh-deep.mjs`, the generator asked directly: 48,476 columns over 1,200 regions of four
+  worlds at 1x, 1/5x, 1/25x and 1/125x (4.5 million cells). Above the seam, lava and hot rock
+  only at a volcano, a glacier pocket or a dunes pocket, at every scale; cave water only under
+  Hollow Deep; caves 17% of the ground above depth 900, 8% to 980, 0.3% to 1,060, none below.
+- Found by reading my own diff, then shown by that sweep: with the lava gone, a cave-water
+  level "as deep as the caves go" for the other biomes came up into the caves on sloping land
+  (it is a real height). 9 cells in the sweep. It is 1e9 now.
+- Left: caves are still not drawn from 1/25x out (they are a cell or two there), so Hollow
+  Deep looks solid from afar: the same kind of gap, not asked for, not done. The glacier and
+  dunes pockets are under a cell at 1/25x and not drawn there (right: smaller than a cell).

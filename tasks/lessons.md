@@ -214,3 +214,27 @@ and the cursor loop never ended. The page hung on hover, and only in the new pat
   screenshots: every still looked fine while the page could not survive a mouse move.
 - A screenshot that never returns over the debug socket is usually a payload too big for it
   (a noisy 2880x1800 PNG), not a hung page. Use JPEG for large shots before debugging.
+
+
+## Moteworld: a feature hidden at one scale is a wrong feature (2026-12-07)
+
+Jason: "at zoomed in you see this line of lava under the surface and it's pretty much universal
+but zoomed out and it's gone when it shouldn't be. though really it looks like a bug and
+shouldn't be there at all". And of the hot rock in it: "what is this red material because it's
+not lava".
+
+The old one-screen world's floor (a layer of 900-degree rock with lava in its caves) had been
+carried into the endless world as a layer under all land. At 1/25x I had left it out with a
+comment: "a cell of it would draw a glowing line under all land". That comment was the bug
+report, written by me, a round before Jason wrote his.
+
+- When a thing has to be left out at one scale because it would look wrong there, it is wrong
+  at the scales that still show it. Fix the thing; do not hide it. Grep the generator for
+  "left out", "not here", "would draw" and read each as a question.
+- A relic of an earlier design (the one-screen floor) needs a reason to exist in the new one.
+  "It was there before" is not one. Ask what it is in the world, not what it was in the code.
+- Changing how light works changes which things read as which. After a renderer change, put
+  each glowing thing beside the thing it must not be mistaken for (hot rock by lava) and beside
+  its own HUD label, at the scale where it fills the screen.
+- A check that reads a counter, sends a key and reads it again is a race while the world runs.
+  It passed for weeks and failed one run in three once ticks got cheaper. Pause first.
