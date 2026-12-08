@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#080914">
+<title>NEVERSTRIKE — The Unstruck Set</title>
+<link rel="icon" href="data:," />
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #f3ead7;
+    --muted: rgba(243, 234, 215, .64);
+    --faint: rgba(243, 234, 215, .42);
+    --amber: #f2c77d;
+    --mint: #8ff0d2;
+    --oxblood: #5d2638;
+    --panel: rgba(10, 10, 20, .82);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    position: fixed;
+    inset: 0;
+    overscroll-behavior: none;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    background: #080914;
+  }
+  body {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: var(--ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+  button { font: inherit; }
+  #game {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    isolation: isolate;
+    background: #080914;
+  }
+  #view {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+    touch-action: none;
+  }
+  #view.dragging { cursor: grabbing; }
+  #hud {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .6s ease;
+  }
+  body.playing #hud { opacity: 1; }
+  .hud-top {
+    position: absolute;
+    top: max(16px, env(safe-area-inset-top));
+    left: max(18px, env(safe-area-inset-left));
+    right: max(18px, env(safe-area-inset-right));
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    text-transform: uppercase;
+    letter-spacing: .17em;
+    font-size: 10px;
+    line-height: 1.8;
+    text-shadow: 0 1px 4px #000, 0 0 12px #000;
+  }
+  .hud-title { color: var(--ink); font-size: 11px; letter-spacing: .24em; }
+  .hud-sub { color: var(--muted); }
+  .hud-right { text-align: right; font-variant-numeric: tabular-nums; }
+  #cueCount { color: var(--amber); }
+  #bearingLine { color: var(--mint); }
+  #bearingArrow { display: inline-block; width: 1em; transition: none; }
+  .hud-bottom {
+   position: absolute;
+   left: 50%;
+   bottom: max(18px, calc(env(safe-area-inset-bottom) + 12px));
+   transform: translateX(-50%);
+   white-space: nowrap;
+   color: rgba(243, 234, 215, .58);
+    text-transform: uppercase;
+    letter-spacing: .15em;
+    font-size: 9px;
+    text-shadow: 0 1px 4px #000;
+  }
+  #reticle {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    transform: translate(-50%, -50%);
+    opacity: .48;
+  }
+  #reticle::before, #reticle::after {
+    content: "";
+    position: absolute;
+    background: rgba(243, 234, 215, .8);
+    box-shadow: 0 0 4px #000;
+  }
+  #reticle::before { left: 5px; top: 1px; width: 1px; height: 10px; }
+  #reticle::after { left: 1px; top: 5px; width: 10px; height: 1px; }
+  .panel {
+    position: absolute;
+    z-index: 10;
+    left: 50%;
+    top: 50%;
+    width: min(590px, calc(100vw - 38px));
+    max-height: calc(100dvh - 42px);
+    overflow: auto;
+    touch-action: pan-y;
+    transform: translate(-50%, -50%);
+    padding: clamp(24px, 4.5vw, 46px);
+    border: 1px solid rgba(242, 199, 125, .32);
+    border-radius: 3px;
+    background:
+      linear-gradient(135deg, rgba(93, 38, 56, .22), transparent 48%),
+      var(--panel);
+    box-shadow: 0 28px 90px rgba(0, 0, 0, .64), inset 0 0 60px rgba(242, 199, 125, .025);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    scrollbar-width: thin;
+  }
+  .panel.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translate(-50%, -48%);
+    transition: opacity .5s ease, transform .5s ease, visibility 0s linear .5s;
+  }
+  .eyebrow {
+    margin: 0 0 13px;
+    color: var(--amber);
+    text-transform: uppercase;
+    letter-spacing: .3em;
+    font-size: 9px;
+  }
+  h1 {
+    margin: 0;
+    font-family: Georgia, "Times New Roman", serif;
+    font-weight: 400;
+    font-size: clamp(36px, 8vw, 66px);
+    line-height: .96;
+    letter-spacing: .11em;
+    color: #f6efdd;
+    text-shadow: 0 0 34px rgba(242, 199, 125, .17);
+  }
+  .subtitle {
+    margin: 12px 0 22px;
+    color: var(--muted);
+    font-family: Georgia, "Times New Roman", serif;
+    font-style: italic;
+    font-size: clamp(16px, 2.6vw, 20px);
+  }
+  .lore {
+    margin: 0;
+    color: rgba(243, 234, 215, .78);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .start-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-top: 26px;
+    flex-wrap: wrap;
+  }
+  #startBtn {
+    appearance: none;
+    border: 1px solid rgba(242, 199, 125, .7);
+    border-radius: 2px;
+    padding: 12px 20px;
+    background: rgba(242, 199, 125, .1);
+    color: #ffe5ae;
+    text-transform: uppercase;
+    letter-spacing: .19em;
+    font-size: 10px;
+    cursor: pointer;
+  }
+  #startBtn:hover, #startBtn:focus-visible {
+    background: rgba(242, 199, 125, .2);
+    outline: 2px solid rgba(242, 199, 125, .5);
+    outline-offset: 3px;
+  }
+  .control-copy {
+   color: rgba(243, 234, 215, .6);
+    font-size: 9px;
+    line-height: 1.9;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+  .touch-copy { display: none; }
+  #toast {
+    position: absolute;
+    z-index: 7;
+    left: 50%;
+    bottom: max(68px, calc(env(safe-area-inset-bottom) + 58px));
+    width: min(520px, calc(100vw - 42px));
+    transform: translate(-50%, 12px);
+    padding: 18px 42px 18px 20px;
+    border-left: 2px solid var(--amber);
+    background: rgba(8, 9, 18, .88);
+    box-shadow: 0 14px 44px rgba(0, 0, 0, .45);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #toast.show {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition: opacity .35s ease, transform .35s ease, visibility 0s;
+  }
+  #toastKicker {
+    color: var(--amber);
+    font-size: 9px;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+  }
+  #toastTitle {
+    margin: 5px 0 6px;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 21px;
+    font-weight: 400;
+  }
+  #toastText {
+    margin: 0;
+    color: rgba(243, 234, 215, .76);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  #toastClose {
+    position: absolute;
+    right: 9px;
+    top: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--faint);
+    font-size: 20px;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  #pauseNote {
+    position: absolute;
+    z-index: 8;
+    left: 50%;
+    top: 18%;
+    transform: translateX(-50%);
+    padding: 8px 13px;
+    border: 1px solid rgba(243, 234, 215, .18);
+    background: rgba(8, 9, 18, .74);
+    color: var(--muted);
+    font-size: 9px;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #pauseNote.show { opacity: 1; visibility: visible; }
+  #sticks {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    display: none;
+    pointer-events: none;
+  }
+  .stick {
+    position: absolute;
+    bottom: max(22px, calc(env(safe-area-inset-bottom) + 14px));
+    width: 122px;
+    height: 122px;
+    border-radius: 50%;
+    border: 1px solid rgba(243, 234, 215, .23);
+    background: radial-gradient(circle, rgba(243, 234, 215, .055) 0 35%, rgba(8, 9, 18, .24) 37% 100%);
+    box-shadow: inset 0 0 24px rgba(0, 0, 0, .28);
+    pointer-events: auto;
+    touch-action: none;
+  }
+  .stick.left { left: max(20px, env(safe-area-inset-left)); }
+  .stick.right { right: max(20px, env(safe-area-inset-right)); }
+  .stick-label {
+   position: absolute;
+   left: 50%;
+   top: 50%;
+   transform: translate(-50%, -50%);
+   color: rgba(243, 234, 215, .62);
+    font-size: 8px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    pointer-events: none;
+  }
+  .nub {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 52px;
+    height: 52px;
+    margin: -26px 0 0 -26px;
+    border-radius: 50%;
+    border: 1px solid rgba(242, 199, 125, .5);
+    background: rgba(20, 19, 30, .72);
+    box-shadow: 0 3px 16px rgba(0, 0, 0, .4), inset 0 0 14px rgba(242, 199, 125, .06);
+    pointer-events: none;
+    will-change: transform;
+  }
+  .stick.active .nub { border-color: rgba(143, 240, 210, .82); }
+  @media (hover: none), (pointer: coarse) {
+    #sticks { display: block; }
+    .desktop-copy, .hud-bottom { display: none; }
+    .touch-copy { display: inline; }
+    #toast { bottom: max(158px, calc(env(safe-area-inset-bottom) + 148px)); }
+  }
+  @media (max-height: 620px) and (pointer: coarse) {
+    .stick { width: 102px; height: 102px; }
+    .nub { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
+    #toast { bottom: max(134px, calc(env(safe-area-inset-bottom) + 124px)); }
+  }
+  @media (max-width: 560px) {
+    .panel { padding: 25px 23px; }
+    .hud-top { font-size: 8px; letter-spacing: .12em; }
+    .hud-title { font-size: 9px; }
+    .hud-sub { max-width: 145px; }
+    #toastTitle { font-size: 18px; }
+    #toastText { font-size: 13px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #hud, .panel, #toast { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main id="game" aria-label="NEVERSTRIKE, an endless first-person SVG exploration game">
+  <svg id="view" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" role="img" aria-label="An endless theatrical wilderness drawn entirely in SVG">
+    <defs>
+      <clipPath id="viewClip"><rect id="clipRect" x="0" y="0" width="1280" height="720"/></clipPath>
+      <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop id="skyTop" offset="0" stop-color="#070914"/>
+        <stop id="skyMid" offset=".56" stop-color="#171326"/>
+        <stop id="skyHorizon" offset="1" stop-color="#76505a"/>
+      </linearGradient>
+      <linearGradient id="groundGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop id="groundNear" offset="0" stop-color="#27202a"/>
+        <stop offset=".35" stop-color="#15151d"/>
+        <stop offset="1" stop-color="#080a10"/>
+      </linearGradient>
+      <radialGradient id="horizonGlowGrad">
+        <stop id="horizonGlowStop" offset="0" stop-color="#d58b64" stop-opacity=".34"/>
+        <stop offset=".46" stop-color="#a45e64" stop-opacity=".12"/>
+        <stop offset="1" stop-color="#6d3c52" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="hazeGrad" x1="0" y1="0" x2="0" y2="1">
+       <stop class="fogStop" offset="0" stop-color="#9b6870" stop-opacity="0"/>
+       <stop class="fogStop" offset=".13" stop-color="#9b6870" stop-opacity=".88"/>
+       <stop class="fogStop" offset=".34" stop-color="#76505e" stop-opacity=".36"/>
+       <stop class="fogStop" offset=".68" stop-color="#3a303e" stop-opacity=".06"/>
+       <stop offset="1" stop-color="#11131b" stop-opacity="0"/>
+      </linearGradient>
+      <radialGradient id="vignetteGrad" cx=".5" cy=".47" r=".72">
+        <stop offset=".5" stop-color="#03040a" stop-opacity="0"/>
+        <stop offset=".8" stop-color="#03040a" stop-opacity=".22"/>
+        <stop offset="1" stop-color="#020308" stop-opacity=".68"/>
+      </radialGradient>
+      <linearGradient id="curtainSide" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#170d18"/>
+        <stop offset=".38" stop-color="#5b2135"/>
+        <stop offset=".7" stop-color="#2a1224"/>
+        <stop offset="1" stop-color="#100b15"/>
+      </linearGradient>
+      <linearGradient id="curtainSideR" x1="1" y1="0" x2="0" y2="0">
+        <stop offset="0" stop-color="#170d18"/>
+        <stop offset=".38" stop-color="#5b2135"/>
+        <stop offset=".7" stop-color="#2a1224"/>
+        <stop offset="1" stop-color="#100b15"/>
+      </linearGradient>
+      <linearGradient id="curtainTop" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#120b15"/>
+        <stop offset="1" stop-color="#4b1b2d"/>
+      </linearGradient>
+      <radialGradient id="moonGlow">
+        <stop offset="0" stop-color="#ffe8b0" stop-opacity=".32"/>
+        <stop offset=".28" stop-color="#f7cb84" stop-opacity=".13"/>
+        <stop offset="1" stop-color="#f7cb84" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="bulbGlow">
+        <stop offset="0" stop-color="#fff4c4" stop-opacity=".8"/>
+        <stop offset=".18" stop-color="#ffd88e" stop-opacity=".42"/>
+        <stop offset="1" stop-color="#ffc76d" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="poolGlow">
+        <stop offset="0" stop-color="#f5bd72" stop-opacity=".3"/>
+        <stop offset=".5" stop-color="#d88c56" stop-opacity=".1"/>
+        <stop offset="1" stop-color="#c67b4e" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="poolCool">
+        <stop offset="0" stop-color="#8ff0d2" stop-opacity=".3"/>
+        <stop offset=".48" stop-color="#65cbb5" stop-opacity=".1"/>
+        <stop offset="1" stop-color="#65cbb5" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="pageBeam" x1="0" y1="1" x2="0" y2="0">
+        <stop offset="0" stop-color="#8ff0d2" stop-opacity=".15"/>
+        <stop offset="1" stop-color="#8ff0d2" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="brass" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#b68a52"/>
+        <stop offset=".45" stop-color="#6f5038"/>
+        <stop offset="1" stop-color="#c49a61"/>
+      </linearGradient>
+      <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#30232a"/>
+        <stop offset=".5" stop-color="#73503c"/>
+        <stop offset="1" stop-color="#2a1c24"/>
+      </linearGradient>
+      <linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#b7ad96"/>
+        <stop offset="1" stop-color="#665f5b"/>
+      </linearGradient>
+
+      <!-- A painted oak flat: canvas foliage on a visible timber A-frame. -->
+      <g id="sym-tree" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="2.05" ry=".34" fill="url(#poolGlow)"/>
+        <path d="M-1.02 0 L-.62-2.72 M1.02 0 L.63-2.72 M-1.12-.12 L.92-2.48 M1.1-.12 L-.88-2.34" fill="none" stroke="#79543c" stroke-width=".105"/>
+        <path d="M-.18 0 C-.12-.8-.28-1.8-.08-3.35 L.2-3.35 C.36-2.1.25-.9.28 0 Z" fill="url(#wood)"/>
+        <path d="M-.12-2.95 C-.55-2.7-.92-2.35-1.2-1.9 M.12-3.1 C.58-3 .95-2.65 1.24-2.18" fill="none" stroke="#5d4033" stroke-width=".17"/>
+        <path d="M-1.76-2.35 C-2.15-2.92-1.83-3.55-1.35-3.72 C-1.52-4.36-.94-4.89-.38-4.74 C-.14-5.34.65-5.58 1.1-5.13 C1.72-5.24 2.18-4.66 1.98-4.08 C2.5-3.7 2.42-2.98 1.93-2.67 C1.91-2.16 1.35-1.89.91-2.12 C.43-1.82-.15-2.02-.48-2.34 C-.9-2.08-1.4-2.12-1.76-2.35 Z" fill="var(--leaf, #34545a)" stroke="#a5b5a5" stroke-width=".035"/>
+        <path d="M-1.48-2.76 C-1.3-3.35-1.05-3.62-.66-3.78 M-.92-4.38 C-.6-4.65-.25-4.67.03-4.48 M.58-4.94 C1.02-4.92 1.35-4.61 1.48-4.2 M1.7-3.66 C1.98-3.39 1.91-2.99 1.64-2.8" fill="none" stroke="var(--leaf-light, #729083)" stroke-width=".09" opacity=".56"/>
+        <path d="M-1.08-2.46 L-.94-3.42 M.74-2.28 L.9-4.36 M-.32-4.54 L-.22-3.56" fill="none" stroke="#17282d" stroke-width=".026" stroke-dasharray=".09 .13" opacity=".7"/>
+        <path d="M-.8-4.1 l.11-.04 M.35-3.45 l.12-.03 M1.25-4.48 l.1-.06 M-1.36-3.2 l.09-.02" stroke="#d6b76f" stroke-width=".055"/>
+        <path d="M-1.18 0 L-1.18-.28 L1.18-.28 L1.18 0" fill="none" stroke="#4c342d" stroke-width=".09"/>
+      </g>
+
+      <!-- A ghost-light lily: the single work lamp left burning on an empty stage. -->
+      <g id="sym-ghostlight" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="2.5" ry=".48" fill="url(#poolGlow)"/>
+        <circle cx="0" cy="-2.55" r="1.55" fill="url(#bulbGlow)"/>
+        <path d="M0-2.34 L-.68 0 M0-2.34 L.68 0 M0-2.34 L0 .02" fill="none" stroke="#37333a" stroke-width=".075"/>
+        <path d="M-.48-.42 H.48 M-.29-1.03 H.29" stroke="#766453" stroke-width=".055"/>
+        <rect x="-.09" y="-2.4" width=".18" height=".27" rx=".07" fill="#ffe9ad"/>
+        <path d="M0-2.82 C-.37-2.72-.45-2.35-.28-2.13 M0-2.82 C.37-2.72.45-2.35.28-2.13 M-.4-2.64 C-.55-2.42-.42-2.2-.28-2.13 M.4-2.64 C.55-2.42.42-2.2.28-2.13" fill="none" stroke="#b5a17f" stroke-width=".035"/>
+        <path d="M0-2.87 L0-3.03 M-.32-2.76 L-.46-2.87 M.32-2.76 L.46-2.87" stroke="#b5a17f" stroke-width=".04"/>
+        <path d="M-.12-2.37 H.12" stroke="#fff6d4" stroke-width=".045"/>
+      </g>
+
+      <!-- A door flat with an A-frame brace and a darkness that was never painted in. -->
+      <g id="sym-door" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="1.7" ry=".3" fill="url(#poolGlow)" opacity=".65"/>
+        <path d="M1.02 0 L.72-2.95 M1.28 0 L.83-2.45 M.78-1.7 L1.48-.2" fill="none" stroke="#73503b" stroke-width=".1"/>
+        <path d="M-1.12 0 V-2.62 Q-1.08-3.62 0-3.78 Q1.08-3.62 1.12-2.62 V0 Z" fill="#3a2930" stroke="#a38b6d" stroke-width=".13"/>
+        <path d="M-.88 0 V-2.56 Q-.84-3.34 0-3.48 Q.84-3.34.88-2.56 V0 Z" fill="#10121a"/>
+        <path d="M-.74-.14 V-2.5 Q-.68-3.18 0-3.29" fill="none" stroke="#d2a468" stroke-width=".035" opacity=".55"/>
+        <path d="M.72 0 V-2.46" stroke="#5e3d34" stroke-width=".06"/>
+        <circle cx=".61" cy="-1.48" r=".075" fill="#d2ad68"/>
+        <path d="M-.94-3.56 Q0-4.18.94-3.56" fill="none" stroke="#c6b18b" stroke-width=".045" opacity=".48"/>
+        <path d="M-1.26 0 H1.26" stroke="#4c3530" stroke-width=".12"/>
+      </g>
+
+      <!-- Window flat. -->
+      <g id="sym-window" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="1.55" ry=".28" fill="url(#poolGlow)" opacity=".5"/>
+        <path d="M-1.18 0 L-.94-3.05 M1.18 0 L.94-3.05" fill="none" stroke="#76523c" stroke-width=".12"/>
+        <rect x="-.98" y="-2.92" width="1.96" height="2.74" rx=".06" fill="#392b33" stroke="#a18a6d" stroke-width=".11"/>
+        <rect x="-.76" y="-2.69" width="1.52" height="1.18" fill="#111421"/>
+        <rect x="-.76" y="-1.35" width="1.52" height="1.03" fill="#171824"/>
+        <path d="M0-2.7 V-.3 M-.78-1.51 H.78" stroke="#8c775e" stroke-width=".07"/>
+        <path d="M-.68-2.59 L-.22-2.59 L-.68-1.7 Z" fill="#75827e" opacity=".16"/>
+        <path d="M.72-2.63 C.36-2.34.4-1.77.72-1.56" fill="none" stroke="#8d3c4c" stroke-width=".18"/>
+        <path d="M-1.3-.18 H1.3 M-1.28-3.12 H1.28" stroke="#4c3530" stroke-width=".1"/>
+      </g>
+
+      <!-- Stairs that ascend to an entrance one storey above the stage. -->
+      <g id="sym-stair" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="1.65" ry=".3" fill="url(#poolGlow)" opacity=".48"/>
+        <path d="M-1.1 0 H1.18 L.85-.38 H-1.1 Z M-.9-.38 H.86 L.62-.75 H-.9 Z M-.67-.75 H.64 L.45-1.1 H-.67 Z M-.43-1.1 H.46 L.32-1.45 H-.43 Z M-.18-1.45 H.34 V-1.82 H-.18 Z" fill="url(#canvas)" stroke="#493638" stroke-width=".045"/>
+        <path d="M-.18-1.82 V-3.22 M.34-1.82 V-3.12 M-.18-3.12 H.34" fill="none" stroke="#8e7255" stroke-width=".075"/>
+        <path d="M-.18-2.88 H.34" stroke="#8e7255" stroke-width=".05"/>
+        <path d="M.5-1.78 L1.08 0 M.35-1.78 L.82-.2" stroke="#6b4939" stroke-width=".09"/>
+        <path d="M-.18-3.22 L-.42-3.5 M.34-3.12 L.58-3.4" stroke="#b79b70" stroke-width=".045"/>
+      </g>
+
+      <!-- Counterweight bloom: a sandbag, hempen stem, and canvas petals. -->
+      <g id="sym-bloom" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="1.15" ry=".24" fill="url(#poolGlow)" opacity=".48"/>
+        <path d="M-.42-.08 C-.4-.65.38-.7.42-.1 Z" fill="#75644f" stroke="#b09970" stroke-width=".04"/>
+        <path d="M-.28-.14 H.3 M-.22-.3 H.24" stroke="#3c3431" stroke-width=".04"/>
+        <path d="M0-.68 C-.08-1.1.12-1.48 0-1.88" fill="none" stroke="#a7916c" stroke-width=".055"/>
+        <path d="M0-1.65 C-.45-2.05-.85-1.86-.82-1.45 C-.46-1.38-.2-1.44 0-1.65 Z" fill="var(--leaf, #73505b)" stroke="#b7a58a" stroke-width=".025"/>
+        <path d="M.02-1.78 C.38-2.24.82-2.14.88-1.72 C.5-1.57.25-1.62.02-1.78 Z" fill="var(--leaf-light, #9a6470)" stroke="#b7a58a" stroke-width=".025"/>
+        <path d="M0-1.86 C-.28-2.34-.22-2.66.08-2.72 C.38-2.38.34-2.04 0-1.86 Z" fill="#b6a184"/>
+        <path d="M-.45-.02 C-.75-.14-.86.08-.5.13 M.38-.02 C.72-.18.92.02.58.12" fill="none" stroke="#a7916c" stroke-width=".04"/>
+      </g>
+
+      <!-- A prompt desk: one of seven pages that still remembers the play. -->
+      <g id="sym-prompt" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="0" cy=".02" rx="2.25" ry=".42" fill="url(#poolCool)"/>
+        <ellipse cx="0" cy=".03" rx="1.12" ry=".2" fill="none" stroke="#8ff0d2" stroke-width=".022" opacity=".44"/>
+        <path d="M-.38-1.35 L-.82-3.75 L.82-3.75 L.38-1.35 Z" fill="url(#pageBeam)"/>
+        <path d="M0-.05 V-1.18 M-.52 0 L0-1.12 L.52 0" fill="none" stroke="#735b41" stroke-width=".075"/>
+        <path d="M-.62-1.32 L0-1.08 L.62-1.32 L.5-1.75 L0-1.51 L-.5-1.75 Z" fill="url(#wood)" stroke="#b08b5c" stroke-width=".035"/>
+        <path d="M-.49-1.72 L0-1.49 L.49-1.72 L.42-2.02 L0-1.8 L-.42-2.02 Z" fill="#d9d5b8"/>
+        <path d="M0-1.5 L0-1.98 M-.32-1.84 L-.08-1.69 M.32-1.84 L.08-1.69" stroke="#65766d" stroke-width=".025"/>
+        <path d="M-.18-2.04 C-.28-2.45-.18-2.74.06-2.94 C.27-2.65.3-2.31.16-2.02 Z" fill="#d9d5b8" stroke="#8ff0d2" stroke-width=".025"/>
+        <path d="M-.04-2.25 L.08-2.65 M-.1-2.38 L.15-2.31" stroke="#5b8278" stroke-width=".025"/>
+        <circle cx=".06" cy="-2.48" r=".72" fill="url(#poolCool)" opacity=".56"/>
+        <path d="M.06-3.62 L.25-3.34 L.06-3.06 L-.13-3.34 Z" fill="#b8ffe8" opacity=".9"/>
+        <circle cx=".06" cy="-3.34" r=".52" fill="url(#poolCool)" opacity=".62"/>
+      </g>
+
+      <!-- Paper scrap on the deck. -->
+      <g id="sym-paper" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M-.38-.12 L.27-.2 .38.11 L-.29.18 Z" fill="#b9b29f" opacity=".72"/>
+        <path d="M-.2-.06 L.19-.1 M-.15.02 L.24-.01 M-.08.09 L.12.07" stroke="#54564f" stroke-width=".018" opacity=".7"/>
+      </g>
+
+      <!-- Prompt moth: a folded cue sheet that learned to fly. -->
+      <g id="sym-moth">
+        <path class="wing-l" d="M-.02 0 C-.26-.35-.66-.34-.59-.06 C-.54.18-.25.29-.02.1 Z" fill="#d8cfb5" stroke="#8f897b" stroke-width=".015"/>
+        <path class="wing-r" d="M.02 0 C.26-.35.66-.34.59-.06 C.54.18.25.29.02.1 Z" fill="#eee4c9" stroke="#8f897b" stroke-width=".015"/>
+        <path d="M0-.12 V.15" stroke="#6c5b48" stroke-width=".035"/>
+        <path d="M-.35-.15 L-.12.08 M.35-.15 L.12.08" stroke="#77756b" stroke-width=".012"/>
+      </g>
+
+      <!-- Distant scenery on the horizon, measured in screen-scaled units. -->
+      <g id="sym-far">
+        <path d="M-70 0 V-26 H-56 V-48 H-43 V-30 H-29 V-61 H-18 V-38 H-5 V-20 H9 V-52 H21 V-28 H34 V-42 H48 V-17 H64 V-33 H77 V0 Z" fill="#171522"/>
+        <path d="M-29-61 L-23-75 L-18-61 M9-52 L16-65 21-52" fill="#171522"/>
+      </g>
+    </defs>
+
+    <g id="worldRoot">
+      <rect id="skyFill" x="-2000" y="-1600" width="5000" height="3600" fill="url(#skyGrad)"/>
+      <g clip-path="url(#viewClip)">
+        <ellipse id="horizonGlow" cx="640" cy="340" rx="760" ry="390" fill="url(#horizonGlowGrad)"/>
+        <g id="stars"></g>
+        <g id="moon">
+          <circle r="105" fill="url(#moonGlow)"/>
+          <circle r="30" fill="#f4d9a0" opacity=".12"/>
+          <circle r="24.5" fill="none" stroke="#f6dca5" stroke-width="1.1" opacity=".72"/>
+          <circle r="18.5" fill="#e8c98f" opacity=".12"/>
+          <path d="M-24.5 0 H24.5 M0-24.5 V24.5 M-17-17 L17 17 M17-17 L-17 17" stroke="#f6dca5" stroke-width=".55" opacity=".38"/>
+          <circle r="6" fill="#ffe7b0" opacity=".62"/>
+          <path d="M-36 0 H-29 M29 0 H36 M0-36 V-29 M0 29 V36" stroke="#f6dca5" stroke-width="1" opacity=".45"/>
+        </g>
+        <g id="farRig"></g>
+      </g>
+      <rect id="groundFill" x="-2000" y="340" width="5000" height="2200" fill="url(#groundGrad)"/>
+      <g clip-path="url(#viewClip)">
+        <path id="gridFar" fill="none" stroke="#b6a28a" stroke-width=".65" opacity=".09"/>
+        <path id="groundPaint" fill="none" stroke="#d8c39f" stroke-width=".9" stroke-dasharray="10 13" opacity=".14"/>
+        <path id="gridNear" fill="none" stroke="#d0bda2" stroke-width=".8" opacity=".12"/>
+        <path id="spikeMarks" fill="none" stroke="#83d7bd" stroke-width="1" stroke-linecap="round" opacity=".28"/>
+        <g id="actors"></g>
+      </g>
+      <rect id="haze" x="-2000" y="330" width="5000" height="500" fill="url(#hazeGrad)" pointer-events="none"/>
+    </g>
+    <rect id="vignette" x="0" y="0" width="1280" height="720" fill="url(#vignetteGrad)" pointer-events="none"/>
+    <g id="curtainFrame" pointer-events="none">
+      <path id="curtainLeft" fill="url(#curtainSide)"/>
+      <path id="curtainRight" fill="url(#curtainSideR)"/>
+      <path id="curtainTopPath" fill="url(#curtainTop)"/>
+      <path id="curtainFoldsL" fill="none" stroke="#bd5661" stroke-width="1" opacity=".13"/>
+      <path id="curtainFoldsR" fill="none" stroke="#bd5661" stroke-width="1" opacity=".13"/>
+    </g>
+  </svg>
+
+  <div id="hud">
+    <div class="hud-top">
+      <div>
+        <div class="hud-title">Neverstrike</div>
+        <div class="hud-sub">The Unstruck Set · Act <span id="act">I</span></div>
+      </div>
+      <div class="hud-right">
+        <div><span id="cueCount">Cues 0 / 7</span> · <span id="walked">0 m</span></div>
+        <div id="bearingLine"><span id="bearingArrow">↑</span> <span id="bearing">prompt page · 15 m</span></div>
+      </div>
+    </div>
+    <div id="reticle"></div>
+    <div class="hud-bottom">WASD / arrows · walk &amp; turn &nbsp;·&nbsp; drag · look &nbsp;·&nbsp; shift · hurry</div>
+  </div>
+
+  <section id="startPanel" class="panel" aria-labelledby="gameTitle">
+    <p class="eyebrow">A pure-SVG endless walk</p>
+    <h1 id="gameTitle">NEVERSTRIKE</h1>
+    <p class="subtitle">The last rehearsal is still running.</p>
+    <p class="lore">At 23:58 the stage manager called places for a dawn scene. The sun missed its entrance. The audience became a hush, the cast became a rumor, and the scenery—never struck—put down roots.<br><br>You are the new Prompter. Walk beneath the fly-tower sky and find seven prompt pages. The last one is blank.</p>
+    <div class="start-row">
+      <button id="startBtn" type="button">Take the stage</button>
+      <div class="control-copy">
+        <span class="desktop-copy">WASD / arrows to walk and turn<br>Click-drag to look · Shift to hurry</span>
+        <span class="touch-copy">Left stick to walk<br>Right stick to turn · use both at once</span>
+      </div>
+    </div>
+  </section>
+
+  <aside id="toast" aria-live="polite" aria-atomic="true">
+    <button id="toastClose" type="button" aria-label="Close">×</button>
+    <div id="toastKicker"></div>
+    <h2 id="toastTitle"></h2>
+    <p id="toastText"></p>
+  </aside>
+  <div id="pauseNote">Paused · return to the stage</div>
+
+  <div id="sticks" aria-hidden="true">
+    <div class="stick left" id="stickLeft"><span class="stick-label">Walk</span><div class="nub"></div></div>
+    <div class="stick right" id="stickRight"><span class="stick-label">Turn</span><div class="nub"></div></div>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const TAU = Math.PI * 2;
+  const CHUNK = 22;
+  const CHUNK_RADIUS = 4;
+  const FAR = 96;
+  const EYE = 1.66;
+  const $ = id => document.getElementById(id);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const fmt = n => {
+    if (!Number.isFinite(n)) return '0';
+    const v = Math.abs(n) < .05 ? 0 : Math.round(n * 10) / 10;
+    return String(v);
+  };
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const alwaysOn = /(?:^|[?&])alwayson=1(?:&|$)/.test(location.search);
+
+  const view = $('view');
+  const worldRoot = $('worldRoot');
+  const actorsLayer = $('actors');
+  const starsLayer = $('stars');
+  const farRig = $('farRig');
+  const moon = $('moon');
+  const gridNear = $('gridNear');
+  const gridFar = $('gridFar');
+  const groundPaint = $('groundPaint');
+  const spikeMarks = $('spikeMarks');
+  const skyFill = $('skyFill');
+  const groundFill = $('groundFill');
+  const haze = $('haze');
+  const horizonGlow = $('horizonGlow');
+  const vignette = $('vignette');
+  const clipRect = $('clipRect');
+  const fogStops = Array.from(document.querySelectorAll('.fogStop'));
+
+  let W = 1280, H = 720, fx = 800, fy = 650, focal = 720;
+  let horizon = H * .47;
+  let camY = EYE;
+  let last = performance.now();
+  let time = 0;
+  let started = false;
+  let paused = false;
+  let yaw = 0;
+  let pitch = 0;
+  let bobPhase = 0;
+  let bobAmount = 0;
+  let shakeX = 0;
+  let walked = 0;
+  let dawn = 0;
+  let dawnTarget = 0;
+  let fps = 60;
+  let visibleCount = 0;
+  let hudClock = 0;
+  let toastTimer = 0;
+  let lastGroundKey = '';
+  let lastSkyKey = '';
+
+  const player = { x: 0, z: 0 };
+  const keys = Object.create(null);
+  const stick = {
+    left: { x: 0, y: 0, pointer: null },
+    right: { x: 0, y: 0, pointer: null }
+  };
+
+  const cueData = [
+    { x: 1.8, z: 15, title: 'The Call', text: 'At 23:58 the stage manager called places for a dawn scene. The sun missed its entrance. No one has called the show since; the prompt book is still open, and the work lights are still warm.' },
+    { x: 26, z: 38, title: 'The Scenery', text: 'The oak flats were built to outlast one matinee. With no stagehands left to strike them, they put down roots. Their leaves are still painted. They turn toward the work lights anyway.' },
+    { x: -34, z: 57, title: 'The Ghost Light', text: 'One lamp is left burning center stage so a theatre is never truly dark. Here, every ghost light is a small refusal: not an ending, not yet.' },
+    { x: -62, z: -18, title: 'The Audience', text: 'The last audience did not leave. They became the hush between cues, the warmth in an empty seat, the reason the doors still open onto nothing.' },
+    { x: 18, z: -83, title: 'The Prompt Book', text: 'Every line is intact except the final one. Where the sun should answer, the page says only: ENTER, IF YOU CAN. The handwriting is yours.' },
+    { x: 92, z: -64, title: 'The Counterweights', text: 'The stars are sandbags hung on an endless fly rail. At night, unseen stagehands trade them: one old sorrow for one new constellation.' },
+    { x: -102, z: -108, title: 'The Dawn Cue', text: 'You write the missing entrance yourself: LIGHTS UP. The rehearsal was never meant to end. It was meant to become a world.' }
+  ];
+  const cues = cueData.map((c, i) => ({ ...c, index: i, kind: 'prompt', scale: 1, found: false, el: null, phase: i * .83 }));
+
+  function hash2(x, z, salt = 0) {
+    let h = Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263) + Math.imul(salt | 0, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+  function randomFrom(seed) {
+    return function () {
+      seed |= 0;
+      seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function mixColor(a, b, t) {
+    const A = a.match(/\w\w/g).map(v => parseInt(v, 16));
+    const B = b.match(/\w\w/g).map(v => parseInt(v, 16));
+    return '#' + A.map((v, i) => Math.round(lerp(v, B[i], t)).toString(16).padStart(2, '0')).join('');
+  }
+
+  /* ------------------------------ SVG construction ------------------------------ */
+
+  function make(tag, attrs, parent) {
+    const el = document.createElementNS(NS, tag);
+    if (attrs) for (const k in attrs) el.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(el);
+    return el;
+  }
+
+  const starData = [];
+  for (let i = 0; i < 86; i++) {
+    const r = randomFrom(9127 + i * 71);
+    const az = r() * TAU;
+    const alt = .07 + Math.pow(r(), .72) * .92;
+    const el = make('circle', { fill: i % 11 === 0 ? '#f5d7a0' : '#c6c5d7', opacity: fmt(.25 + r() * .58) }, starsLayer);
+    starData.push({ az, alt, el, size: .45 + r() * 1.15 });
+  }
+
+  const farData = [];
+  for (let i = 0; i < 22; i++) {
+    const el = make('use', { href: '#sym-far', opacity: i % 3 === 0 ? '.52' : '.36' }, farRig);
+    farData.push({ az: i / 22 * TAU, el, scale: .65 + (i * 37 % 10) / 22 });
+  }
+
+  const pools = Object.create(null);
+  const entities = new Map();
+  const fixed = [];
+  const chunks = new Map();
+  let visibleList = [];
+  let lastOrder = [];
+
+  function createElement(kind) {
+    if (kind === 'moth') {
+      const g = make('g', {}, null);
+      const u = make('use', { href: '#sym-moth' }, g);
+      g._use = u;
+      g._left = null;
+      return g;
+    }
+    const g = make('g', {}, null);
+    const u = make('use', { href: '#sym-' + kind }, g);
+    g._use = u;
+    return g;
+  }
+  function acquire(kind, key) {
+    const pool = pools[kind] || (pools[kind] = []);
+    const el = pool.pop() || createElement(kind);
+    el.setAttribute('data-key', key);
+    el.style.display = '';
+    el.removeAttribute('transform');
+    el.removeAttribute('opacity');
+    actorsLayer.appendChild(el);
+    return el;
+  }
+  function release(e) {
+    if (!e || !e.el) return;
+    e.el.style.display = 'none';
+    e.el.removeAttribute('data-key');
+    const pool = pools[e.kind] || (pools[e.kind] = []);
+    if (pool.length < 96) pool.push(e.el);
+    else e.el.remove();
+    e.el = null;
+  }
+
+  const leafPalettes = [
+    ['#34545a', '#729083'], ['#40525a', '#829188'], ['#384b50', '#6c887d'],
+    ['#4a4b52', '#8b8375'], ['#354a4b', '#6e8c7d'], ['#4b4650', '#917578']
+  ];
+  function dress(e, seed) {
+    if (!e.el) return;
+    if (e.kind === 'tree' || e.kind === 'bloom') {
+      const p = leafPalettes[seed % leafPalettes.length];
+      e.el.style.setProperty('--leaf', p[0]);
+      e.el.style.setProperty('--leaf-light', p[1]);
+    }
+  }
+
+  function addEntity(map, key, kind, x, z, scale, seed, extra) {
+    const e = Object.assign({
+      key, kind, x, z, scale: scale || 1, y: 0, phase: (seed % 628) / 100,
+      seed, el: acquire(kind, key), solid: 0
+    }, extra || {});
+    if (kind === 'tree') e.solid = .52 * e.scale;
+    else if (kind === 'door' || kind === 'stair') e.solid = .72 * e.scale;
+    else if (kind === 'window') e.solid = .62 * e.scale;
+    else if (kind === 'bloom') e.solid = .28 * e.scale;
+    dress(e, seed);
+    map.set(key, e);
+    return e;
+  }
+
+  function nearCue(x, z, d) {
+    for (const c of cues) if ((c.x - x) ** 2 + (c.z - z) ** 2 < d * d) return true;
+    return false;
+  }
+
+  function buildChunk(cx, cz) {
+    const list = [];
+    const rnd = randomFrom(hash2(cx, cz, 73));
+    const count = 1 + (rnd() < .52 ? 1 : 0);
+    for (let i = 0; i < count; i++) {
+      const x = (cx + .12 + rnd() * .76) * CHUNK;
+      const z = (cz + .12 + rnd() * .76) * CHUNK;
+      if (nearCue(x, z, 5.2) || Math.hypot(x, z) < 7) continue;
+      const r = rnd();
+      let kind = r < .35 ? 'tree' : r < .54 ? 'ghostlight' : r < .67 ? 'door' : r < .77 ? 'window' : r < .86 ? 'stair' : r < .94 ? 'bloom' : 'tree';
+      const scale = kind === 'tree' ? .78 + rnd() * .58 : .84 + rnd() * .3;
+      list.push({ key: `c${cx},${cz}:${i}`, kind, x, z, scale, seed: (rnd() * 1e9) | 0 });
+      if (kind === 'ghostlight' && rnd() < .72) {
+        list.push({ key: `c${cx},${cz}:${i}m`, kind: 'moth', x, z, scale: .75 + rnd() * .5, seed: (rnd() * 1e9) | 0, anchorX: x, anchorZ: z, baseY: 1.55 + rnd() * .85 });
+      }
+      if (kind === 'tree' && rnd() < .32) {
+        const a = rnd() * TAU;
+        const d = 2.4 + rnd() * 2.2;
+        list.push({ key: `c${cx},${cz}:${i}b`, kind: 'tree', x: x + Math.sin(a) * d, z: z + Math.cos(a) * d, scale: .65 + rnd() * .45, seed: (rnd() * 1e9) | 0 });
+      }
+    }
+    const scraps = rnd() < .85 ? 1 + (rnd() < .35 ? 1 : 0) : 0;
+    for (let i = 0; i < scraps; i++) {
+      const x = (cx + rnd()) * CHUNK;
+      const z = (cz + rnd()) * CHUNK;
+      if (!nearCue(x, z, 3)) list.push({ key: `c${cx},${cz}:p${i}`, kind: 'paper', x, z, scale: .7 + rnd() * 1.25, seed: (rnd() * 1e9) | 0 });
+    }
+    return list;
+  }
+
+  function syncChunks(force) {
+    const pcx = Math.floor(player.x / CHUNK);
+    const pcz = Math.floor(player.z / CHUNK);
+    if (!force && syncChunks.lastCx === pcx && syncChunks.lastCz === pcz) return;
+    syncChunks.lastCx = pcx;
+    syncChunks.lastCz = pcz;
+    const needed = new Set();
+    for (let dz = -CHUNK_RADIUS; dz <= CHUNK_RADIUS; dz++) {
+      for (let dx = -CHUNK_RADIUS; dx <= CHUNK_RADIUS; dx++) {
+        if (dx * dx + dz * dz > (CHUNK_RADIUS + .45) ** 2) continue;
+        const cx = pcx + dx, cz = pcz + dz;
+        const key = cx + ',' + cz;
+        needed.add(key);
+        if (!chunks.has(key)) {
+          const list = buildChunk(cx, cz);
+          chunks.set(key, list);
+          for (const d of list) {
+            if (entities.has(d.key)) continue;
+            addEntity(entities, d.key, d.kind, d.x, d.z, d.scale, d.seed, d);
+          }
+        }
+      }
+    }
+    for (const [key, list] of chunks) {
+      if (needed.has(key)) continue;
+      for (const d of list) {
+        const e = entities.get(d.key);
+        if (e) { release(e); entities.delete(d.key); }
+      }
+      chunks.delete(key);
+    }
+    lastOrder = [];
+  }
+
+  function addFixed(kind, x, z, scale, seed, extra) {
+    const e = Object.assign({ key: 'fixed-' + fixed.length, kind, x, z, scale, seed, y: 0, phase: seed % 6.28, el: acquire(kind, 'fixed-' + fixed.length), solid: 0 }, extra || {});
+    if (kind === 'tree') e.solid = .52 * scale;
+    if (kind === 'door') e.solid = .72 * scale;
+    dress(e, seed);
+    fixed.push(e);
+    return e;
+  }
+
+  addFixed('ghostlight', -2.8, 7.5, 1, 11);
+  addFixed('tree', 3.9, 10.5, 1.04, 4);
+  addFixed('tree', -5.4, 17.5, .88, 8);
+  addFixed('door', 5.2, 24, .96, 3);
+  addFixed('window', -7.2, 30, .9, 19);
+  addFixed('bloom', 2.7, 5.8, .85, 7);
+  addFixed('paper', .7, 3.8, 1.1, 2);
+  addFixed('paper', -1.3, 8.8, .8, 5);
+
+  for (const c of cues) c.el = acquire('prompt', 'cue-' + c.index);
+
+  /* ------------------------------ Camera and world ------------------------------ */
+
+  function resize() {
+    W = Math.max(320, window.innerWidth);
+    H = Math.max(320, window.innerHeight);
+    view.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    clipRect.setAttribute('width', W);
+    clipRect.setAttribute('height', H);
+    vignette.setAttribute('width', W);
+    vignette.setAttribute('height', H);
+    const hfov = 76 * Math.PI / 180;
+    const vfov = (W / H < .8 ? 68 : 55) * Math.PI / 180;
+    fx = W / (2 * Math.tan(hfov / 2));
+    fy = H / (2 * Math.tan(vfov / 2));
+    focal = Math.sqrt(fx * fy);
+    skyFill.setAttribute('x', -16);
+    skyFill.setAttribute('y', -H * 1.2);
+    skyFill.setAttribute('width', W + 32);
+    skyFill.setAttribute('height', H * 2.4);
+    groundFill.setAttribute('x', -16);
+    groundFill.setAttribute('width', W + 32);
+    groundFill.setAttribute('height', H * 1.4);
+    haze.setAttribute('x', -16);
+    haze.setAttribute('width', W + 32);
+    horizonGlow.setAttribute('rx', W * .48);
+    horizonGlow.setAttribute('ry', H * .32);
+    buildCurtains();
+    for (const s of starData) s.el.setAttribute('r', fmt(s.size * clamp(Math.min(W, H) / 700, .72, 1.35)));
+    lastGroundKey = '';
+    lastSkyKey = '';
+    updateSky(true);
+    renderScene(performance.now(), true);
+  }
+
+  function buildCurtains() {
+    const l = $('curtainLeft'), r = $('curtainRight'), t = $('curtainTopPath');
+    const fl = $('curtainFoldsL'), fr = $('curtainFoldsR');
+    const w = W, h = H;
+    l.setAttribute('d', `M0 0 H${fmt(w * .052)} C${fmt(w * .09)} ${fmt(h * .23)} ${fmt(w * .028)} ${fmt(h * .52)} ${fmt(w * .072)} ${fmt(h)} H0 Z`);
+    r.setAttribute('d', `M${fmt(w)} 0 H${fmt(w * .948)} C${fmt(w * .91)} ${fmt(h * .23)} ${fmt(w * .972)} ${fmt(h * .52)} ${fmt(w * .928)} ${fmt(h)} H${fmt(w)} Z`);
+    t.setAttribute('d', `M0 0 H${fmt(w)} V${fmt(h * .045)} Q${fmt(w * .76)} ${fmt(h * .115)} ${fmt(w * .5)} ${fmt(h * .055)} T0 ${fmt(h * .045)} Z`);
+    let dl = '', dr = '';
+    for (let i = 1; i <= 4; i++) {
+      const x = w * .013 * i;
+      dl += `M${fmt(x)} 0 C${fmt(x + w * .025)} ${fmt(h * .3)} ${fmt(x - w * .012)} ${fmt(h * .65)} ${fmt(x + w * .014)} ${fmt(h)} `;
+      const xr = w - x;
+      dr += `M${fmt(xr)} 0 C${fmt(xr - w * .025)} ${fmt(h * .3)} ${fmt(xr + w * .012)} ${fmt(h * .65)} ${fmt(xr - w * .014)} ${fmt(h)} `;
+    }
+    fl.setAttribute('d', dl);
+    fr.setAttribute('d', dr);
+  }
+
+  function camera(x, z) {
+    const dx = x - player.x, dz = z - player.z;
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    return { x: dx * c - dz * s, z: dx * s + dz * c };
+  }
+  function project(cx, y, cz) {
+    return {
+      x: W * .5 + shakeX + cx * fx / cz,
+      y: horizon + (camY - y) * fy / cz
+    };
+  }
+
+  function updateSky(force) {
+    const key = [W, H, Math.round(yaw * 300), Math.round(pitch * 300), Math.round(horizon), Math.round(dawn * 100)].join('|');
+    if (!force && key === lastSkyKey) return;
+    lastSkyKey = key;
+    const top = mixColor('#070914', '#26304a', dawn);
+    const mid = mixColor('#171326', '#73546a', dawn);
+    const hor = mixColor('#76505a', '#e0a06e', dawn);
+    $('skyTop').setAttribute('stop-color', top);
+    $('skyMid').setAttribute('stop-color', mid);
+    $('skyHorizon').setAttribute('stop-color', hor);
+    $('groundNear').setAttribute('stop-color', mixColor('#27202a', '#55434a', dawn));
+    $('horizonGlowStop').setAttribute('stop-color', mixColor('#d58b64', '#ffd39a', dawn));
+    fogStops.forEach(s => s.setAttribute('stop-color', mixColor('#9b6870', '#dca57e', dawn)));
+    moon.style.opacity = fmt(1 - dawn * .58);
+    for (const s of starData) {
+      const rel = wrap(s.az - yaw);
+      if (Math.cos(rel) < .04) { s.el.style.display = 'none'; continue; }
+      const sx = W * .5 + shakeX + Math.tan(rel) * fx;
+      const sy = horizon - Math.tan(s.alt) * fy;
+      if (sx < -20 || sx > W + 20 || sy < -30 || sy > H + 20) { s.el.style.display = 'none'; continue; }
+      s.el.style.display = '';
+      s.el.setAttribute('cx', fmt(sx));
+      s.el.setAttribute('cy', fmt(sy));
+      s.el.setAttribute('opacity', fmt((1 - dawn * .86) * (.3 + s.size * .35)));
+    }
+    const mr = wrap(-.67 - yaw);
+    if (Math.cos(mr) <= .03) moon.style.display = 'none';
+    else {
+      const mx = W * .5 + shakeX + Math.tan(mr) * fx;
+      const my = horizon - Math.tan(.39) * fy;
+      moon.style.display = '';
+      const ms = clamp(Math.min(W, H) / 720, .66, 1.35);
+      moon.setAttribute('transform', `translate(${fmt(mx)} ${fmt(my)}) scale(${fmt(ms)})`);
+    }
+    for (const f of farData) {
+      const rel = wrap(f.az - yaw);
+      if (Math.cos(rel) < .06) { f.el.style.display = 'none'; continue; }
+      const x = W * .5 + shakeX + Math.tan(rel) * fx;
+      if (x < -W * .25 || x > W * 1.25) { f.el.style.display = 'none'; continue; }
+      f.el.style.display = '';
+      const s = f.scale * H / 780;
+      f.el.setAttribute('transform', `translate(${fmt(x)} ${fmt(horizon + 2)}) scale(${fmt(s)})`);
+    }
+    const drift = Math.sin(yaw * .37) * Math.min(7, W * .008);
+    $('curtainLeft').setAttribute('transform', `translate(${fmt(drift)} 0)`);
+    $('curtainRight').setAttribute('transform', `translate(${fmt(-drift)} 0)`);
+    $('curtainFoldsL').setAttribute('transform', `translate(${fmt(drift)} 0)`);
+    $('curtainFoldsR').setAttribute('transform', `translate(${fmt(-drift)} 0)`);
+  }
+
+  function clipProjectSegment(a, b) {
+    const near = .18;
+    if (a.z < near && b.z < near) return null;
+    if (a.z < near || b.z < near) {
+      const t = (near - a.z) / (b.z - a.z);
+      const p = { x: lerp(a.x, b.x, t), z: near };
+      if (a.z < near) a = p; else b = p;
+    }
+    const pa = project(a.x, 0, a.z), pb = project(b.x, 0, b.z);
+    if (![pa.x, pa.y, pb.x, pb.y].every(Number.isFinite)) return null;
+    return [pa, pb];
+  }
+
+  function updateGround(force) {
+    const key = [player.x.toFixed(1), player.z.toFixed(1), yaw.toFixed(3), pitch.toFixed(3), camY.toFixed(3), shakeX.toFixed(1), W, H].join('|');
+    if (!force && key === lastGroundKey) return;
+    lastGroundKey = key;
+    horizon = H * .47 + pitch * fy;
+    groundFill.setAttribute('y', fmt(horizon));
+    haze.setAttribute('y', fmt(horizon - H * .1));
+    haze.setAttribute('height', fmt(H * .75));
+    horizonGlow.setAttribute('cx', fmt(W * .5 + shakeX));
+    horizonGlow.setAttribute('cy', fmt(horizon));
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    const toCam = (x, z) => {
+      const dx = x - player.x, dz = z - player.z;
+      return { x: dx * c - dz * s, z: dx * s + dz * c };
+    };
+    let nearD = '', farD = '', marks = '', paintD = '';
+    const px = player.x, pz = player.z;
+    const x0 = Math.floor((px - 54) / 2) * 2, x1 = px + 54;
+    const z0 = Math.floor((pz - 54) / 4) * 4, z1 = pz + 54;
+    for (let x = x0; x <= x1; x += 2) {
+      const seg = clipProjectSegment(toCam(x, pz - 62), toCam(x, pz + 62));
+      if (!seg) continue;
+      const d = `M${fmt(seg[0].x)} ${fmt(seg[0].y)} L${fmt(seg[1].x)} ${fmt(seg[1].y)} `;
+      const mid = camera(x, pz);
+      if (mid.z < 24) nearD += d; else farD += d;
+    }
+    for (let z = z0; z <= z1; z += 4) {
+      const seg = clipProjectSegment(toCam(px - 62, z), toCam(px + 62, z));
+      if (!seg) continue;
+      const d = `M${fmt(seg[0].x)} ${fmt(seg[0].y)} L${fmt(seg[1].x)} ${fmt(seg[1].y)} `;
+      const mid = camera(px, z);
+      if (mid.z < 24) nearD += d; else farD += d;
+    }
+    const mx0 = Math.floor((px - 34) / 8) * 8, mx1 = px + 34;
+    const mz0 = Math.floor((pz - 34) / 8) * 8, mz1 = pz + 34;
+    for (let x = Math.floor((px - 48) / 16) * 16; x <= px + 48; x += 16) {
+      const seg = clipProjectSegment(toCam(x, pz - 52), toCam(x, pz + 52));
+      if (seg) paintD += `M${fmt(seg[0].x)} ${fmt(seg[0].y)} L${fmt(seg[1].x)} ${fmt(seg[1].y)} `;
+    }
+    for (let z = Math.floor((pz - 48) / 16) * 16; z <= pz + 48; z += 16) {
+      const seg = clipProjectSegment(toCam(px - 52, z), toCam(px + 52, z));
+      if (seg) paintD += `M${fmt(seg[0].x)} ${fmt(seg[0].y)} L${fmt(seg[1].x)} ${fmt(seg[1].y)} `;
+    }
+    for (let x = mx0; x <= mx1; x += 8) {
+      for (let z = mz0; z <= mz1; z += 8) {
+        const c = camera(x, z);
+        if (c.z < .5 || c.z > 42) continue;
+        const p = project(c.x, 0, c.z);
+        const size = clamp(focal / c.z * .16, .6, 15);
+        if (p.x < -30 || p.x > W + 30 || p.y < horizon - 5 || p.y > H + 30) continue;
+        marks += `M${fmt(p.x - size)} ${fmt(p.y)} H${fmt(p.x + size)} M${fmt(p.x)} ${fmt(p.y)} V${fmt(p.y + size * 1.7)} `;
+      }
+    }
+    gridNear.setAttribute('d', nearD);
+    gridFar.setAttribute('d', farD);
+    groundPaint.setAttribute('d', paintD);
+    spikeMarks.setAttribute('d', marks);
+  }
+
+  const heights = { tree: 5.5, ghostlight: 3.05, door: 4, window: 3.15, stair: 3.5, bloom: 2.75, prompt: 3.8, paper: .25, moth: .5 };
+
+  function updateEntity(e, t) {
+    if (!e.el) return false;
+    let x = e.x, z = e.z, y = e.y || 0;
+    if (e.kind === 'moth') {
+      x = e.anchorX + Math.cos(t * .43 + e.phase) * (1 + e.scale * .35);
+      z = e.anchorZ + Math.sin(t * .37 + e.phase * 1.7) * (1.1 + e.scale * .25);
+      y = e.baseY + Math.sin(t * 1.25 + e.phase) * .34;
+    } else if (e.kind === 'prompt') {
+      y = Math.sin(t * 1.1 + e.phase) * .025;
+    }
+    const c = camera(x, z);
+    if (c.z <= .24 || c.z > FAR) { e.el.style.display = 'none'; return false; }
+    const scale = focal / c.z * e.scale;
+    const p = project(c.x, y, c.z);
+    const height = (heights[e.kind] || 2) * scale;
+    const margin = Math.max(70, Math.abs(c.x) * fx / c.z + 100);
+    if (p.x < -margin || p.x > W + margin || p.y < -80 || p.y - height > H + 100) {
+      e.el.style.display = 'none';
+      return false;
+    }
+    e.el.style.display = '';
+    e._depth = c.z;
+    e._sx = p.x;
+    e._sy = p.y;
+    e._scale = scale;
+    return true;
+  }
+
+  function placeEntity(e, t) {
+    const p = e.kind === 'paper' ? .32 : 1;
+    const tr = `translate(${fmt(e._sx)} ${fmt(e._sy)}) scale(${fmt(e._scale * p)})`;
+    if (e.el._transform !== tr) {
+      e.el.setAttribute('transform', tr);
+      e.el._transform = tr;
+    }
+    if (e.kind === 'moth') {
+      const flap = reducedMotion ? .75 : .28 + Math.abs(Math.sin(t * 11 + e.phase)) * .72;
+      const use = e.el._use;
+      use.setAttribute('transform', `scale(${fmt(flap)} 1)`);
+    }
+  }
+
+  function renderScene(now, force) {
+    const t = now / 1000;
+    const bobY = reducedMotion ? 0 : Math.sin(bobPhase * 2) * .026 * bobAmount;
+    camY = EYE + bobY;
+    shakeX = reducedMotion ? 0 : Math.sin(bobPhase) * 4.2 * bobAmount;
+    horizon = H * .47 + pitch * fy;
+    updateGround(force);
+    updateSky(force);
+    visibleList.length = 0;
+    visibleCount = 0;
+    for (const e of entities.values()) if (updateEntity(e, t)) visibleList.push(e);
+    for (const e of fixed) if (updateEntity(e, t)) visibleList.push(e);
+    for (const c of cues) if (updateEntity(c, t)) visibleList.push(c);
+    visibleList.sort((a, b) => b._depth - a._depth || a.key.localeCompare(b.key));
+    let orderChanged = force || visibleList.length !== lastOrder.length;
+    if (!orderChanged) {
+      for (let i = 0; i < visibleList.length; i++) {
+        if (visibleList[i] !== lastOrder[i]) { orderChanged = true; break; }
+      }
+    }
+    if (orderChanged) {
+      for (const e of visibleList) actorsLayer.appendChild(e.el);
+      lastOrder = visibleList.slice();
+    }
+    for (const e of visibleList) { placeEntity(e, t); visibleCount++; }
+    if (!reducedMotion) {
+      const roll = Math.sin(bobPhase) * .11 * bobAmount;
+      worldRoot.setAttribute('transform', `translate(${fmt(W / 2)} ${fmt(H / 2)}) rotate(${fmt(roll)}) translate(${fmt(-W / 2)} ${fmt(-H / 2)})`);
+    } else worldRoot.removeAttribute('transform');
+  }
+
+  /* ------------------------------ Movement ------------------------------ */
+
+  function collides(x, z) {
+    const all = [entities, fixed];
+    for (let n = 0; n < all.length; n++) {
+      const values = n === 0 ? all[n].values() : all[n];
+      for (const e of values) {
+        if (!e.solid) continue;
+        const rr = e.solid + .27;
+        if ((e.x - x) ** 2 + (e.z - z) ** 2 < rr * rr) return true;
+      }
+    }
+    return false;
+  }
+
+  function update(dt) {
+    time += dt;
+    if (dawn < dawnTarget) {
+      dawn = Math.min(dawnTarget, dawn + dt / 7);
+      lastSkyKey = '';
+      lastGroundKey = '';
+    }
+    const keyTurn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+    const keyForward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    const turn = clamp(keyTurn + stick.right.x, -1, 1);
+    const forward = clamp(keyForward + stick.left.y, -1, 1);
+    if (started && !paused) {
+      yaw = wrap(yaw + turn * (1.85 + Math.abs(forward) * .18) * dt);
+      pitch = clamp(pitch, -.42, .46);
+      const speed = (keys.ShiftLeft || keys.ShiftRight ? 5.1 : 3.15) * forward;
+      const dx = Math.sin(yaw) * speed * dt;
+      const dz = Math.cos(yaw) * speed * dt;
+      let moved = 0;
+      if (dx || dz) {
+        if (!collides(player.x + dx, player.z)) { player.x += dx; moved += Math.abs(dx); }
+        if (!collides(player.x, player.z + dz)) { player.z += dz; moved += Math.abs(dz); }
+      }
+      const actuallyMoving = moved > .00001;
+      if (actuallyMoving) {
+        walked += Math.hypot(dx, dz);
+        bobPhase += dt * (5.1 + Math.abs(speed) * .46);
+      }
+      const targetBob = actuallyMoving && !reducedMotion ? clamp(Math.abs(forward), 0, 1) : 0;
+      bobAmount = lerp(bobAmount, targetBob, 1 - Math.pow(.0015, dt));
+      syncChunks(false);
+      for (const c of cues) {
+        if (!c.found && (c.x - player.x) ** 2 + (c.z - player.z) ** 2 < 8.4) discoverCue(c.index);
+      }
+    }
+    hudClock += dt;
+    if (hudClock > .12) { updateHUD(); hudClock = 0; }
+    if (toastTimer > 0) {
+      toastTimer -= dt;
+      if (toastTimer <= 0) $('toast').classList.remove('show');
+    }
+  }
+
+  function frame(now) {
+    const raw = Math.max(0, (now - last) / 1000);
+    last = now;
+    const dt = Math.min(raw, .05);
+    if (raw > 0 && raw < .25) fps = lerp(fps, 1 / raw, .06);
+    if (!paused) update(dt);
+    renderScene(now, false);
+    requestAnimationFrame(frame);
+  }
+
+  /* ------------------------------ Discovery and HUD ------------------------------ */
+
+  function discoverCue(i, force) {
+    const c = cues[i];
+    if (!c || c.found) return;
+    c.found = true;
+    c.el.style.setProperty('--leaf', '#8ff0d2');
+    const count = cues.filter(v => v.found).length;
+    $('act').textContent = count < 2 ? 'I' : count < 4 ? 'II' : count < 6 ? 'III' : count < 7 ? 'IV' : 'V';
+    showToast(count === 7 ? 'Final prompt · cue complete' : `Prompt ${i + 1} of 7`, c.title, c.text, count === 7 ? 16 : 11);
+    if (count === 7) {
+      dawnTarget = 1;
+      $('bearing').textContent = 'dawn called · walk on';
+    } else if (force) {
+      /* Debug discovery keeps the same state path as physical discovery. */
+    }
+    updateHUD();
+  }
+
+  function showToast(kicker, title, text, seconds) {
+    $('toastKicker').textContent = kicker;
+    $('toastTitle').textContent = title;
+    $('toastText').textContent = text;
+    $('toast').classList.add('show');
+    toastTimer = seconds;
+  }
+  $('toastClose').addEventListener('click', () => {
+    $('toast').classList.remove('show');
+    toastTimer = 0;
+  });
+
+  function updateHUD() {
+    const count = cues.filter(c => c.found).length;
+    $('cueCount').textContent = count === 7 ? 'Dawn called' : `Cues ${count} / 7`;
+    $('walked').textContent = Math.round(walked) + ' m';
+    if (count === 7) {
+      $('bearing').textContent = 'dawn called · walk on';
+      $('bearingArrow').textContent = '✦';
+      $('bearingArrow').style.transform = '';
+      return;
+    }
+    let next = null, best = Infinity;
+    for (const c of cues) {
+      if (c.found) continue;
+      const d = (c.x - player.x) ** 2 + (c.z - player.z) ** 2;
+      if (d < best) { best = d; next = c; }
+    }
+    if (next) {
+      const target = Math.atan2(next.x - player.x, next.z - player.z);
+      const rel = wrap(target - yaw);
+      $('bearingArrow').textContent = '↑';
+      $('bearingArrow').style.transform = `rotate(${fmt(rel)}rad)`;
+      $('bearing').textContent = `prompt page · ${Math.round(Math.sqrt(best))} m`;
+    }
+  }
+
+  function startGame() {
+    if (started) return;
+    started = true;
+    paused = false;
+    document.body.classList.add('playing');
+    $('startPanel').classList.add('hidden');
+    $('pauseNote').classList.remove('show');
+    last = performance.now();
+    updateHUD();
+  }
+  $('startBtn').addEventListener('click', startGame);
+
+  /* ------------------------------ Input ------------------------------ */
+
+  const gameKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+  addEventListener('keydown', e => {
+    if (gameKeys.has(e.code)) e.preventDefault();
+    if (!started && (e.code === 'Enter' || e.code === 'Space')) { startGame(); return; }
+    keys[e.code] = true;
+    if (paused && started) setPaused(false);
+  }, { passive: false });
+  addEventListener('keyup', e => { keys[e.code] = false; });
+  addEventListener('blur', () => {
+    for (const k in keys) keys[k] = false;
+    if (started && !alwaysOn) setPaused(true);
+  });
+  addEventListener('focus', () => { if (started && !alwaysOn) setPaused(false); });
+  document.addEventListener('visibilitychange', () => {
+    if (started && !alwaysOn) setPaused(document.hidden);
+  });
+  function setPaused(v) {
+    paused = v;
+    $('pauseNote').classList.toggle('show', v && started);
+    if (!v) last = performance.now();
+  }
+
+  let lookPointer = null;
+  let lookX = 0, lookY = 0;
+  view.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') return;
+    if (e.button !== 0) return;
+    lookPointer = e.pointerId;
+    lookX = e.clientX;
+    lookY = e.clientY;
+    view.setPointerCapture(e.pointerId);
+    view.classList.add('dragging');
+    if (paused && started) setPaused(false);
+  });
+  view.addEventListener('pointermove', e => {
+    if (e.pointerId !== lookPointer) return;
+    const dx = e.clientX - lookX, dy = e.clientY - lookY;
+    lookX = e.clientX; lookY = e.clientY;
+    yaw = wrap(yaw + dx * .0042);
+    pitch = clamp(pitch - dy * .0032, -.42, .46);
+    lastSkyKey = '';
+  });
+  function endLook(e) {
+    if (e.pointerId !== lookPointer) return;
+    lookPointer = null;
+    view.classList.remove('dragging');
+  }
+  view.addEventListener('pointerup', endLook);
+  view.addEventListener('pointercancel', endLook);
+  view.addEventListener('lostpointercapture', endLook);
+
+  /* True multitouch: each stick owns one pointerId and never reads the other's state. */
+  function setupStick(name, el) {
+    const nub = el.querySelector('.nub');
+    const state = stick[name];
+    const radius = () => el.clientWidth * .32;
+    function move(e) {
+      if (state.pointer !== e.pointerId) return;
+      const r = el.getBoundingClientRect();
+      let dx = e.clientX - (r.left + r.width / 2);
+      let dy = e.clientY - (r.top + r.height / 2);
+      const max = radius();
+      if (name === 'left') dx = 0; else dy = 0;
+      const len = Math.hypot(dx, dy);
+      if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+      state.x = dx / max;
+      state.y = name === 'left' ? -dy / max : 0;
+      nub.style.transform = `translate(${fmt(dx)}px, ${fmt(dy)}px)`;
+      e.preventDefault();
+    }
+    function end(e) {
+      if (state.pointer !== e.pointerId) return;
+      state.pointer = null;
+      state.x = 0;
+      state.y = 0;
+      el.classList.remove('active');
+      nub.style.transform = 'translate(0px, 0px)';
+      if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+    }
+    el.addEventListener('pointerdown', e => {
+      if (state.pointer !== null) return;
+      state.pointer = e.pointerId;
+      el.setPointerCapture(e.pointerId);
+      el.classList.add('active');
+      if (!started) startGame();
+      if (paused) setPaused(false);
+      move(e);
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('lostpointercapture', end);
+  }
+  setupStick('left', $('stickLeft'));
+  setupStick('right', $('stickRight'));
+
+  document.addEventListener('touchmove', e => {
+    if (!e.target.closest || !e.target.closest('.panel')) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('gesturestart', e => e.preventDefault());
+  document.addEventListener('gesturechange', e => e.preventDefault());
+  document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
+  document.addEventListener('contextmenu', e => { if (e.target.closest('.stick')) e.preventDefault(); });
+
+  /* ------------------------------ Verification hook ------------------------------ */
+
+  window.__neverstrike = {
+    state() {
+      return {
+        x: player.x, z: player.z, yaw, pitch, started, paused, walked, dawn,
+        cues: cues.filter(c => c.found).length, cuePositions: cues.map(c => ({ x: c.x, z: c.z, found: c.found })),
+        chunks: chunks.size, entities: entities.size, fixed: fixed.length, visible: visibleCount,
+        pooled: Object.values(pools).reduce((n, p) => n + p.length, 0),
+        dom: document.getElementsByTagName('*').length, fps: Math.round(fps),
+        bob: bobAmount, W, H, focal, horizon,
+        keys: Object.keys(keys).filter(k => keys[k]),
+        sticks: { left: { ...stick.left }, right: { ...stick.right } }
+      };
+    },
+    start: startGame,
+    setKey(code, on) { keys[code] = !!on; },
+    teleport(x, z, newYaw) {
+      player.x = x; player.z = z;
+      if (Number.isFinite(newYaw)) yaw = newYaw;
+      syncChunks(true);
+      lastGroundKey = ''; lastSkyKey = ''; lastOrder = [];
+      updateHUD();
+    },
+    look(y, p) { yaw = wrap(y); pitch = clamp(p, -.42, .46); lastSkyKey = ''; lastGroundKey = ''; },
+    discover(i) { discoverCue(i, true); },
+    render() { renderScene(performance.now(), true); },
+    step(dt) { update(dt || 1 / 60); renderScene(performance.now(), true); }
+  };
+
+  addEventListener('resize', resize, { passive: true });
+  syncChunks(true);
+  resize();
+  updateHUD();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
