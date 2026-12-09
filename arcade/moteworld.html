@@ -881,7 +881,9 @@ function levelLiquids() {
       g = lqNx[g];
       if (((j / W) | 0) <= ((i / W) | 0)) continue; // (no lower place is left for this one: nor for any below it)
       p = lqNx[p];
-      if (ty[i] !== t || rnd() >= (t === LAVA ? lavaRunny(temp[i]) * 0.4 : RUNNY[t] * 0.6)) continue;
+      // (how readily: by how runny it is, and by how far down the place lies, which is the weight
+      // driving it. Thick oil or cooling lava evens out a hand's breadth slowly and a cliff fast.)
+      if (ty[i] !== t || rnd() >= (t === LAVA ? lavaRunny(temp[i]) * 0.4 : RUNNY[t] * 0.6) * (0.75 + 0.25 * (((j / W) | 0) - ((i / W) | 0)))) continue;
       let c = o[ty[j]];
       if (c === 2) {
         // something floating there: it goes up a cell (with whatever floats on it), if there is air over it
@@ -1963,7 +1965,17 @@ function lavaUpd(x, y, i) {
   const T = temp[i], f = T >= 1180 ? 1 : T <= 720 ? 0 : (T - 720) / 460;
   if (T > 800 && rnd() < 0.25) { const n = rn(x, y); if (n >= 0 && FLAM[type[n]] && rnd() < 0.6) ignite(n); }
   if (y > 0 && T > 950 && rnd() < 0.003 && type[i - W] === 0) { spawn(i - W, FIRE); life[i - W] = 3 + ri(5); }
-  if (!pooled(i, x, y, LAVA) && rnd() < 0.1 + 0.75 * f) liquid(x, y, i, 60, f > 0.7 ? 3 : f > 0.35 ? 2 : 1, lavaRunny(T));
+  if (pooled(i, x, y, LAVA)) return;
+  // How often it moves: seldom when it is near setting, but stiffness slows a flow and holds
+  // nothing up. With nothing under it it falls like anything else, and with lava standing on it
+  // it is pushed out by that weight however cool it is: a tall face slumps at once, and what is
+  // left creeping is a flow a few cells thick.
+  let p = 0.1 + 0.75 * f;
+  if (y + 1 < H && p < 0.9) {
+    if (type[i + W] === 0) p = 1;
+    else { let n = 0; for (let k = i - W; n < 6 && k >= 0 && type[k] === LAVA; k -= W) n++; p += n * 0.14; }
+  }
+  if (rnd() < p) liquid(x, y, i, 60, f > 0.7 ? 3 : f > 0.35 ? 2 : 1, lavaRunny(T));
 }
 function steamUpd(x, y, i) {
   if (--life[i] === 0) { if (rnd() < 0.5) rainAt(i); else spawn(i, 0); return; }
