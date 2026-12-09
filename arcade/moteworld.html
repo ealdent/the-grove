@@ -1030,7 +1030,7 @@ function explode(cx, cy, r) {
       } else if (FLAM[t] && rnd() < 0.5) lt = FIRE;
       const sp = k * 4.2 + rnd() * 1.2;
       const vx = dx / d * sp + (rnd() - 0.5) * 0.6, vy = dy / d * sp - 1.3 * k - rnd() * 0.6;
-      if (launch(x + 0.5, y + 0.5, vx, vy, lt, life[i], shade[i])) spawn(i, 0);
+      if (launch(x + 0.5, y + 0.5, vx, vy, lt, life[i], shade[i])) { spawn(i, 0); touch(i); } // (a hole blown by a hand's bomb is a hand's: see cavesOpen)
     }
   }
   const now = performance.now();
@@ -2262,7 +2262,8 @@ const BUILT = new Uint8Array(NT); [WALL, WOOD, GLASS, TOWN].forEach(t => BUILT[t
 const isRubble = j => (type[j] === WALL || type[j] === WOOD) && (aux[j] & LOOSE) !== 0;
 // FOOT: what a built thing can stand on; FIXED: what holds one that only touches it, beside or above
 const FOOT = new Uint8Array(NT), FIXED = new Uint8Array(NT);
-[ROCK, ICE, GEN, VOID, BASALT, GRAIN, CLAY, CELL, PEND, CAVES, PLANT].forEach(t => FOOT[t] = FIXED[t] = 1);
+[ROCK, ICE, GEN, VOID, BASALT, GRAIN, CLAY, CELL, PEND, PLANT].forEach(t => FOOT[t] = FIXED[t] = 1);
+FIXED[CAVES] = 1; // (a hold in a cliff of it, but nothing stands on a cave: see cavesOpen)
 [SAND, SOIL, MUD, SNOW, ASH, POWDER, CINDER, LITTER, DETRITUS, LEAF, FLOWER, MOSS, FOREST].forEach(t => FOOT[t] = 1);
 function holdsBuilt(j, under) {
   const t = type[j];
@@ -2348,6 +2349,38 @@ function crumble(i) {
   }
   aux[i] |= LOOSE; vel[i] = 0; wake(i);
   touch(i); // (its kind has not changed: the mark tells the closer scales it has)
+}
+// From 1/125x the caves are smaller than a cell, and a cell with its middle in one is CAVES: rock
+// riddled with them, drawn as the cave it mostly is, and solid, because the cave layer starts
+// right under the land and an open cell there would drop the land in. It is cave only while it
+// is in the ground. With the ground over it taken away (rubbed out or blown out by a hand: the
+// place over it carries a hand's mark), or with only something built left standing on it, it is
+// what it looks like, an open hole: air, or the water that stood in it. So it turns to sky when
+// the sky can see it, the hole goes on down through the caves under it (an opened cell is marked
+// too), and nothing built rests on a cave. Bared by the weather it stays: a snowfield that has
+// melted off it has not dug it out. (Looked for where something has changed lately.)
+const CAVEROOF = new Uint8Array(NT); [ROCK, SOIL, MUD, SAND, SNOW, ICE, BASALT, CINDER, CAVES, PEND, GEN, VOID].forEach(t => CAVEROOF[t] = 1);
+function cavesOpen(dry) {
+  const sc = slotCnt;
+  let n = 0;
+  for (let s = 0; s < nS; s++) {
+    if (!winChunks[s] || !sc[s * NT + CAVES] || (!dry && tick - slotAct[s] > 24)) continue;
+    const x0 = (s % wcw) * S, y0 = ((s / wcw) | 0) * S;
+    for (let v = 0; v < S; v++) {
+      const y = y0 + v, row = y * W;
+      if (y === 0) continue;
+      for (let x = x0, x1 = x0 + S; x < x1; x++) {
+        const i = row + x;
+        if (type[i] !== CAVES) continue;
+        const u = type[i - W];
+        if (CAVEROOF[u] || !(BUILT[u] || edit[i - W])) continue;
+        n++;
+        if (!dry) { spawn(i, aux[i] & 1 ? WATER : 0, temp[i]); touch(i); }
+      }
+    }
+  }
+  if (n && !dry) dirty = true;
+  return n;
 }
 // Sunlight comes from above: a column is lit down to its first opaque cell (leaves, water,
 // glass and ice let light through). From there it spreads sideways through open air for up
@@ -2805,6 +2838,7 @@ function step() {
   if (tick % 30 === 15) plantSupport();
   // (not while a hand is still drawing something built: a wall drawn from the top down would fall before it reached the ground)
   // (three times a second; once a second where there is a great deal built to go through, as there is up close in a town)
+  if (tick % 20 === 13 && lastCounts[CAVES]) cavesOpen();
   if (tick % (builtSeen > 20000 ? 60 : 20) === 7 && !(pt.down && !pt.wait && BUILT[el] && effTool() === 'brush')) builtSupport();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
@@ -6491,7 +6525,7 @@ function restAt(x, y, any) {
   }
 }
 // (land: ground that holds things up. Not water, and not the edge of what is loaded)
-const isLand = (x, r) => { const g = r + 1 < H ? type[(r + 1) * W + x] : PEND; return HOLDS[g] === 1 && g !== PEND; };
+const isLand = (x, r) => { const g = r + 1 < H ? type[(r + 1) * W + x] : PEND; return HOLDS[g] === 1 && g !== PEND && g !== CAVES; };
 function landAt(x, y) { const r = restAt(x, y); return r >= 0 && isLand(x, r) ? r : -1; }
 // the row of the surface, water or land, in column x nearest row y (H: none under the pointer)
 function surfaceAt(x, y) { const r = restAt(clamp(x, 0, W - 1), y); return r < 0 ? H : r + 1; }
@@ -7219,7 +7253,7 @@ window.__mote = {
   slots: () => ({ wcw, wch, live: Array.from(slotLive), run: Array.from(slotRun), heat: Array.from(heatRun), idle: Array.from(heatIdle), act: Array.from(slotAct), loaded: winChunks.map(c => c ? 1 : 0), dist: Array.from(slotDist), areaK, wakeR, tickAvg }), viewCounts: () => Object.fromEntries(LABEL.map((l, t) => [l, viewCounts()[t]]).filter(e => e[1])),
   gpu: n => { if (!GLON) return null; const t0 = performance.now(); for (let k = 0; k < n; k++) render(); const t1 = performance.now(); for (let k = 0; k < n; k++) { render(); gl.finish(); } return { cpu: (t1 - t0) / n, all: (performance.now() - t1) / n, px: [glCv.width, glCv.height], scale: glScale, cap: CAPS[capIdx], tuned: glMs }; },
   get glon() { return GLON; }, quality: (sc, cap) => { if (sc) { glScale = sc; fit(); } if (cap !== undefined) { capIdx = cap; remeasure(true); } dirty = true; },
-  levelLiquids, get lqMoved() { return lqMoved; }, RUNNY, PORE, POREL, builtSupport,
+  levelLiquids, get lqMoved() { return lqMoved; }, RUNNY, PORE, POREL, builtSupport, cavesOpen,
   // the sky as the picture has it now: the planet, the hour here, where the sun and moon stand in the view
   sky: () => { skyNow(); skyBodies(); return { C: PLANET_C, R: PLANET_R, month: MONTH, sunDist: SUN_DIST, sunRad: SUN_RAD, moonDist: MOON_DIST, moonRad: MOON_RAD, hour: vHour, sunAlt: vSunAlt, simSunAlt: sunAlt, night: vNight, moonAge, moonAlt: vMoonAlt, moonLit: vMoonLit, kx: vKx, sun: { x: SKB.sx, y: SKB.sy, r: SKB.sr, v: SKB.sv, u: SKB.su }, moon: { x: SKB.mx, y: SKB.my, r: SKB.mr, v: SKB.mv, u: SKB.mu, t: SKB.mt, dx: SKB.mdx, dy: SKB.mdy, dark: SKB.mdk }, dayAt: x => DAYC[x], nightAt: x => NIGHTC[x], sunAltAt: X => sunAltAt(X), hourAt: X => hourAt(X) }; },
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
