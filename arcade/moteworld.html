@@ -247,9 +247,9 @@ input[type=range]::-moz-range-thumb { width:10px; height:18px; background:var(--
   <div class="card">
     <button class="btn close" id="helpClose" aria-label="Close">X</button>
     <h2 id="helpTitle">MOTEWORLD</h2>
-    <p>Every pixel is a mote that follows a few rules. Sand piles, smoke rises, and a liquid finds its level, each at its own pace: water at once, oil slowly, lava at a creep. Water seeps through sand and snow and is held by mud and rock; what is heavy sinks in it, and ash, snow and ice float. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
+    <p>Every pixel is a mote that follows a few rules. Sand piles, smoke rises, and a liquid finds its level, each at its own pace: water at once, oil slowly, lava at a creep. Water seeps through sand and snow and is held by mud and rock; what is heavy sinks in it, and ash, snow and ice float. What is built of brick, timber or glass stands while something holds it up; with its foot cut away and nothing else to hang from, it comes down as rubble. Every mote also carries heat, and heat flows between neighbours: lava boils the sea and sets into basalt, ice melts in warm air, fire dries mud and lights anything hot enough to burn. Press V to see the heat.</p>
     <p class="cycle">Rain soaks soil into mud. Seeds sprout in mud: grass, flowers, trees. Cactus on sand, kelp underwater, vines on stone, mushrooms in the dark. Plants need sunlight and something to hold on to; cut loose, they fall as litter and rot into soil. Flowers seed, bees pollinate, fire turns a forest to ash, and ash in water becomes soil again. Fish graze, lay roe and leave droppings; up close they are big fish chasing algae and bacteria, and what they leave, and their bodies when they die, feeds the bacteria, which free the nutrients the algae need.</p>
-    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x at a time down to 3125x, where sand is a heap of grains with bacteria in the water between them, soil is crumbs threaded with fungus and a leaf is a wall of cells. Zoom out to 1/3125x, past forests, towns and mountain ranges, until the sky turns to space above the land and the crust glows into the mantle below. Each scale has its own elements and life to build with, and what you change at one scale is still there at the others. The world keeps going for about a screen past the edges of the view, so what you look away from carries on. The browser's Back button returns to the world you rolled away from. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
+    <p>The world never ends sideways: pan to walk through valleys, volcanic islands, glaciers, caverns, dunes, tar flats and sky isles. Zoom in 5x at a time down to 3125x, where sand is a heap of grains with bacteria in the water between them, soil is crumbs threaded with fungus and a leaf is a wall of cells. Zoom out to 1/3125x, past forests, towns and mountain ranges, until the sky turns to space above the land and the crust glows into the mantle below. The land is the rim of a planet that turns under its sun, so the hour is later to the east, and from far enough out there is day on one side of the view and night on the other. Its moon goes round once in eight days, rising later each day and showing as much of its lit side as its place allows. Each scale has its own elements and life to build with, and what you change at one scale is still there at the others. The world keeps going for about a screen past the edges of the view, so what you look away from carries on. The browser's Back button returns to the world you rolled away from. Each world is rolled from a seed kept in the address bar, and your changes are saved in this browser.</p>
     <p class="touch">Drag on the world to use the selected tool. Two fingers pan, a pinch zooms. Swipe the tool and element rows to see them all.</p>
     <div class="cols">
       <div><kbd>DRAG</kbd>paint</div>
@@ -477,7 +477,7 @@ function setPores() {
    GRID
    ===================================================================== */
 let W = 0, H = 0, N = 0;
-let type, life, aux, shade, vel, stamp, bg, bgv, stars, temp, gref, edit, veil, amb;
+let type, life, aux, shade, vel, stamp, bg, bgv, temp, gref, edit, veil, amb;
 let tick = 0, tk = 1;
 const counts = new Uint32Array(NT), lastCounts = new Uint32Array(NT);
 let world = { id: 'meadow', seed: 0, start: 0, blank: false, mac: false, xoff: 0 };
@@ -485,7 +485,7 @@ let world = { id: 'meadow', seed: 0, start: 0, blank: false, mac: false, xoff: 0
 function alloc(w, h) {
   W = w; H = h; N = w * h;
   type = new Uint8Array(N); life = new Uint8Array(N); aux = new Uint8Array(N); shade = new Uint8Array(N);
-  vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N); stars = new Uint8Array(N);
+  vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N);
   bgv = new Uint8Array(N); temp = new Float32Array(N).fill(20); gref = new Float32Array(N).fill(20); edit = new Uint8Array(N);
   veil = new Uint8Array(N); veilN = 0; amb = new Float32Array(N).fill(20);
   iceT = new Int32Array(N).fill(-1e9);
@@ -558,17 +558,42 @@ function rn(x, y) {
    ENVIRONMENT
    ===================================================================== */
 const DAY_TICKS = 7200;
+/* The sky. The world is the rim of a round planet, unrolled: PLANET_C ground cells about, so its
+   middle lies PLANET_R under the sea, which is where the world's floor is. It turns once a day
+   under a far-off sun, so the hour is a place: noon where the sun is overhead, later to the east
+   (left), earlier to the west, a whole day round. A moon goes round it the same way once in MONTH
+   days, lit on the side the sun is: it rises later each day and shows as much of its day side as
+   its place allows. The sun and moon are bodies with sizes and distances (in ground cells). The
+   sky's picture is where they lie as seen from the middle of the view (see skyBodies), and that
+   is where they are for a view far enough out to hold them.
+   dayT is the hour at column 0 (the world's start is within a region of it). */
+const TAU = Math.PI * 2, PLANET_C = 6250000, PLANET_R = PLANET_C / TAU, MONTH = 8;
+// how big each looks from the ground (its radius as an angle), how far off it is, and so how big it is
+const SUN_ANG = 0.078, MOON_ANG = 0.07, SUN_DIST = 400 * PLANET_R, MOON_DIST = 4 * PLANET_R;
+const SUN_RAD = SUN_DIST * Math.tan(SUN_ANG), MOON_RAD = MOON_DIST * Math.tan(MOON_ANG);
 let dayT = 0.3, dayN = 1, sunAlt = 1, sun = 1, light = 1, nightK = 0, wind = 0, windBase = 0, windPh = 0;
+// the moon: where in its month this world began, and how far round from the sun it is now (0 new, a half full)
+let moon0 = 0, moonAge = 0.5;
 let cycleOn = true, growBoost = 1;
+const frac = v => v - Math.floor(v);
+// the hour at column X as a fraction of the day (a half is noon), and how high the sun stands
+// there: 1 overhead, 0 on the horizon, -1 under the planet
+const hourAt = X => frac(dayT - X / PLANET_C);
+const sunAltAt = X => Math.sin((hourAt(X) - 0.25) * TAU);
 function env() {
   if (cycleOn) { dayT += 1 / DAY_TICKS; if (dayT >= 1) { dayT -= 1; dayN++; } }
   weather();
 }
+// The light the world lives by is the sun over the part of the planet the window is on: one hour
+// for the whole window, taken in steps of 1/256 of the way round, so the same land looked at from
+// a little to one side lives the same day. (The picture's light is finer: see skyNow.)
 function weather() {
-  sunAlt = Math.sin((dayT - 0.25) * Math.PI * 2);
+  const q = PLANET_C / 256;
+  sunAlt = sunAltAt(Math.round((camX + VW / 2) * scaleOf(level) / q) * q);
   sun = sstep(-0.14, 0.28, sunAlt);
   light = 0.2 + 0.8 * sun;
   nightK = 1 - sstep(-0.3, 0.06, sunAlt);
+  moonAge = frac((dayN + dayT) / MONTH + moon0);
   wind = clamp(windBase + 0.5 * Math.sin(tick / 1900 + windPh) + 0.22 * Math.sin(tick / 430 + windPh * 3), -1, 1);
   dayVar = (sun - 0.5) * 5;
 }
@@ -2249,7 +2274,8 @@ function holdsBuilt(j, under) {
   return true;
 }
 function heldArrays() { if (held.length !== N) { held = new Uint32Array(N); heldQ = new Int32Array(N); heldAll = new Int32Array(N); } }
-// dry: count what would come down, and bring nothing down
+// dry: count what would come down, and bring nothing down. builtSeen: how many built cells the last pass went through
+let builtSeen = 0;
 function builtSupport(dry) {
   heldArrays();
   const g = ++heldGen, sc = slotCnt;
@@ -2270,6 +2296,7 @@ function builtSupport(dry) {
       }
     }
   }
+  builtSeen = pn;
   if (qn === pn) return 0;
   for (let q = 0; q < qn; q++) {
     const i = heldQ[q], y = (i / W) | 0, x = i - y * W;
@@ -2777,7 +2804,8 @@ function step() {
   openSky();
   if (tick % 30 === 15) plantSupport();
   // (not while a hand is still drawing something built: a wall drawn from the top down would fall before it reached the ground)
-  if (tick % 20 === 7 && !(pt.down && !pt.wait && BUILT[el] && effTool() === 'brush')) builtSupport();
+  // (three times a second; once a second where there is a great deal built to go through, as there is up close in a town)
+  if (tick % (builtSeen > 20000 ? 60 : 20) === 7 && !(pt.down && !pt.wait && BUILT[el] && effTool() === 'brush')) builtSupport();
   const every = Math.max(3, Math.round(14 - Math.abs(wind) * 10));
   if (tick % every === 0) driftClouds();
   if (nf) updateFree();
@@ -2871,9 +2899,51 @@ const lit = (c, k, kb) => pk(c[0] * k, c[1] * k, c[2] * kb);
 // dayK, dayKB: the day's light on what the sky lights (blue holds on longest). The canvas picture
 // bakes it into every colour; the GPU picture's colours are unlit and it lights them itself.
 let dayK = 1, dayKB = 1, SKYT = [0, 0, 0], SKYB = [0, 0, 0];
+const CLOUDC = [[243, 246, 251], [229, 234, 243], [205, 212, 226], [190, 198, 214], [150, 160, 180], [128, 138, 160]];
 const WRAMP = new Uint32Array(64), WRAMPC = ['#4d92ea', '#2f6fd6', '#2558b8', '#173f8f'].map(hex);
+// The picture's sky: the hour and the sun's height at the middle of the view (not the window's
+// rounded one: at the wide scales a pan is hours), and each column's own where the view is wide
+// enough to hold more than one hour, which from 1/125x out it is: day on one side of the view
+// and night on the other. By view column: SAC the sun's height, NIGHTC how much it is night,
+// DAYC and DAYB the day's light on what the sky lights and on its blue. And the moon: how high
+// it stands, how much of its day side shows, and the little light it gives the night.
+let vHour = 0.3, vSunAlt = 1, vSun = 1, vNight = 0, vMoonAlt = -1, vMoonLit = 1, vMoonL = 0, vKx = 0;
+let SAC = new Float32Array(0), NIGHTC = new Float32Array(0), DAYC = new Float32Array(0), DAYB = new Float32Array(0);
+// The stars are the sky's, not the world's: as far off as anything is, so they stay where they are
+// in the view when it pans or zooms, and they go round with the sky once a day, rising in the east
+// as the sun does. STARP: how many cells of the view a whole turn is; starOff: how far it has
+// turned. A star is a cell of that turning sheet (starIn: how bright, 0 none), in the night sky
+// well above the land and everywhere out in space, more of them there.
+let STARP = 1, starOff = 0;
+function starIn(vx, vy, alt) {
+  if (alt < 100) return 0;
+  let x = (vx - Math.floor(starOff)) % STARP; if (x < 0) x += STARP;
+  const h = hash2(x, vy);
+  return h % (alt > 60000 ? 70 : 230) === 0 ? 1 + (h >>> 9) % 3 : 0;
+}
+function skyNow() {
+  const s = scaleOf(level);
+  vHour = hourAt((camX + VW / 2) * s);
+  vSunAlt = Math.sin((vHour - 0.25) * TAU);
+  vSun = sstep(-0.14, 0.28, vSunAlt);
+  vNight = 1 - sstep(-0.3, 0.06, vSunAlt);
+  moonAge = frac((dayN + dayT) / MONTH + moon0);
+  vMoonAlt = Math.sin((vHour - moonAge - 0.25) * TAU);
+  vMoonLit = (1 - Math.cos(moonAge * TAU)) / 2;
+  vMoonL = 0.07 * vMoonLit * sstep(0, 0.35, vMoonAlt);
+  vKx = TAU * s / PLANET_C; // how far the hour turns from one column of the view to the next
+  STARP = Math.max(8, Math.round(1.88 * VW)); starOff = vHour * STARP;
+  if (SAC.length !== VW) { SAC = new Float32Array(VW); NIGHTC = new Float32Array(VW); DAYC = new Float32Array(VW); DAYB = new Float32Array(VW); }
+  const wide = vKx * VW > 0.004, a0 = (vHour - 0.25) * TAU + vKx * VW / 2;
+  for (let x = 0; x < VW; x++) {
+    const sa = wide ? Math.sin(a0 - vKx * (x + 0.5)) : vSunAlt, sn = wide ? sstep(-0.14, 0.28, sa) : vSun;
+    const dk = Math.min(1, 0.36 + 0.64 * sn + vMoonL * (1 - sn));
+    SAC[x] = sa; NIGHTC[x] = wide ? 1 - sstep(-0.3, 0.06, sa) : vNight; DAYC[x] = dk; DAYB[x] = Math.min(1, dk + (1 - dk) * 0.45);
+  }
+}
 function computeLighting() {
-  dayK = 0.36 + 0.64 * sun; dayKB = Math.min(1, dayK + (1 - dayK) * 0.45);
+  skyNow();
+  dayK = Math.min(1, 0.36 + 0.64 * vSun + vMoonL * (1 - vSun)); dayKB = Math.min(1, dayK + (1 - dayK) * 0.45);
   const k = GLON ? 1 : dayK, kb = GLON ? 1 : dayKB;
   litK = k; litKB = kb;
   for (let t = 0; t < NT; t++) for (let s = 0; s < 4; s++) {
@@ -2894,14 +2964,13 @@ function computeLighting() {
   CACTSPINE = lit([236, 226, 196], k, kb);
   BEEDARK = pk(34, 28, 24);
   WINGC = lit([232, 244, 255], k, kb);
-  const cl = [[243, 246, 251], [229, 234, 243], [205, 212, 226], [190, 198, 214], [150, 160, 180], [128, 138, 160]];
-  for (let s = 0; s < 6; s++) CLOUDL[s] = lit(cl[s], dayK, dayKB);
+  for (let s = 0; s < 6; s++) CLOUDL[s] = lit(CLOUDC[s], dayK, dayKB);
   // water by how much of it lies overhead: from the shallows down to 16 cells, in quarter cells
   for (let q = 0; q < 64; q++) {
     const d = q / 4, u = d < 4 ? d / 4 : d < 9 ? 1 + (d - 4) / 5 : 2 + (d - 9) / 6.75, n = Math.floor(u), f = u - n, a = WRAMPC[n], b = WRAMPC[Math.min(3, n + 1)];
     WRAMP[q] = lit([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f], k, kb);
   }
-  const sc = skyAt(sunAlt), top = sc[0], bot = sc[1];
+  const sc = skyAt(vSunAlt), top = sc[0], bot = sc[1];
   SKYT = top; SKYB = bot;
   // the canvas picture's sky, row by row (the GPU picture draws its own)
   const hh = Math.max(1, VH * 0.88);
@@ -3029,7 +3098,7 @@ function special(t, i, x, y, p) {
       // roofs on every third row, walls with windows between; the windows light up at night
       if (y % 3 === 0) return (x & 1) ? LIT[TOWN * 4 + 1] : LIT[TOWN * 4 + 3];
       if (((x + y) & 1) === 0 && (shade[i] & 3) !== 0) {
-        if (nightK > 0.25) { gl32[p] = GLOW_WIN; EMO = 255; return WINLIT; }
+        if ((NIGHTC[p - curVY * VW] || 0) > 0.25) { gl32[p] = GLOW_WIN; EMO = 255; return WINLIT; }
         return MORTAR;
       }
       return LIT[TOWN * 4 + ((shade[i] & 2) ? 2 : 0)];
@@ -3089,7 +3158,6 @@ function render2D() {
   const P = px32;
   gl32.fill(0);
   fishN = 0; beeN = 0;
-  const nk = nightK;
   for (let vy = 0; vy < VH; vy++) {
     const gy = vy + offY, prow = vy * VW, s4 = vy * 4;
     curVY = vy;
@@ -3097,15 +3165,15 @@ function render2D() {
       for (let vx = 0; vx < VW; vx++) P[prow + vx] = gy < 0 ? SKYV[s4 + (vx & 3)] : BEYOND;
       continue;
     }
-    const row = gy * W, wy = gy + woy, sk = Math.max(nk, SPACEK[vy]);
+    const row = gy * W, wy = gy + woy, sp = SPACEK[vy], alt = SEA - (camY + vy + 0.5) * scaleOf(level);
     for (let vx = 0; vx < VW; vx++) {
       const gx = vx + offX, i = row + gx, p = prow + vx, t = type[i];
       if (t === 0) {
         const b = bg[i];
         if (b) P[p] = BGL[b * 4 + bgv[i]];
         else {
-          const st = stars[i];
-          if (st && sk > 0.04) {
+          const sk = Math.max(NIGHTC[vx], sp), st = sk > 0.04 ? starIn(vx, vy, alt) : 0;
+          if (st) {
             const tw = ((tick >> 3) + i * 7) % 13 === 0 ? 0.35 : 1;
             P[p] = mix(SKYV[s4 + (vx & 3)], 255, 250, 235, sk * tw * (0.3 + st * 0.2));
           } else P[p] = SKYV[s4 + (vx & 3)];
@@ -3142,26 +3210,57 @@ function render2D() {
   if ((tick >> 1) & 1) for (let k = 0; k < beeN; k++) { const i = beeSeen[k], p = beePix[k]; if (p >= VW && i >= W && type[i - W] === 0) P[p - VW] = mixP(P[p - VW], WINGC, 0.6); }
   ctx.putImageData(img, 0, 0);
   gctx.putImageData(gimg, 0, 0);
-  const go = (0.5 + 0.45 * (1 - sun)).toFixed(2);
+  const go = (0.5 + 0.45 * (1 - vSun)).toFixed(2);
   if (go !== glowOp) { glowOp = go; glowCv.style.opacity = go; }
 }
-const skyR = () => Math.max(3, Math.round(Math.min(VW, VH) * 0.035));
-const skyPath = u => [VW * (0.06 + 0.88 * u), VH * 0.78 - Math.sin(u * Math.PI) * VH * 0.66];
+// Where the sun and moon stand in the view, in view cells. The sky over the middle of the view is
+// laid over it as an arch. A body on the horizon is on the land's line at the side of the view it
+// rises or sets on (the land there on average, or the sea); overhead it is near the top of the
+// view; between, it moves evenly with its angle. So the sun comes up from behind the land where
+// the land is in view, and where the view is higher than the land, from under its bottom edge:
+// never out of open sky. Looked at from high up the horizon dips (by the planet's size), so the
+// arch holds more than half the sky and a body is in it for longer; lower than that it is behind
+// the planet. The discs are as big as their real sizes and distances make them on that arch.
+// The moon's bright side faces along the arch to where the sun is: ahead of it while it waxes.
+const SKB = { sx: 0, sy: 0, sr: 1, sv: 0, su: 0, mx: 0, my: 0, mr: 1, mv: 0, mu: 0, mt: -1, mdx: 1, mdy: 0, mdk: 0, mb: 1 };
+function skyBodies() {
+  const s = scaleOf(level), band = Math.max(3, Math.round(VW * 0.08)), B = SKB;
+  const line = x0 => { let m = 0, n = 0; for (let x = x0; x < x0 + band; x++) { const gx = x + offX; if (gx >= 0 && gx < W) { m += Math.min(surfY[gx], SEA) / s - camY; n++; } } return n ? m / n : VH; };
+  // how far above the land the middle of the view is, and how far round the sky it sees from there
+  const up = Math.max(0, (line((VW - band) >> 1) - VH / 2) * s), Z = Math.PI / 2 + Math.acos(PLANET_R / (PLANET_R + up));
+  const cpr = 0.94 * VW / (2 * Z); // cells to the radian along the arch
+  B.sr = Math.max(2, SUN_ANG * cpr); B.mr = Math.max(1.5, MOON_ANG * cpr);
+  const low = VH + B.sr, hl = Math.min(low, line(0)), hr = Math.min(low, line(VW - band)), top = Math.min(VH * 0.1, Math.min(hl, hr) - 3 * B.sr);
+  // z: how far from overhead it is (radians, the east negative)
+  let z = (vHour - 0.5) * TAU; z -= TAU * Math.round(z / TAU);
+  let u = z / Z, x = VW * (0.5 + 0.47 * u), b = hl + (hr - hl) * clamp(x / VW, 0, 1);
+  B.su = u; B.sx = x; B.sy = b - (b - top) * Math.cos(clamp(u, -2, 2) * Math.PI / 2); B.sv = 1 - sstep(1.03, 1.25, Math.abs(u));
+  z = (vHour - moonAge - 0.5) * TAU; z -= TAU * Math.round(z / TAU);
+  u = z / Z; x = VW * (0.5 + 0.47 * u); b = hl + (hr - hl) * clamp(x / VW, 0, 1);
+  const a = clamp(u, -2, 2) * Math.PI / 2, c = Math.cos(a);
+  B.mu = u; B.mx = x; B.my = b - (b - top) * c; B.mv = 1 - sstep(1.03, 1.25, Math.abs(u));
+  // the way along the arch that the sun lies: ahead (west) of a waxing moon, behind a waning one
+  const tx = 0.47 * VW, ty = (hr - hl) * 0.47 * (x > 0 && x < VW ? 1 - c : 0) + (b - top) * Math.PI / 2 * Math.sin(a), tl = Math.hypot(tx, ty) || 1, w = moonAge < 0.5 ? 1 : -1;
+  B.mdx = w * tx / tl; B.mdy = w * ty / tl;
+  B.mt = Math.cos(moonAge * TAU);
+  B.mb = 0.55 + 0.45 * vNight;
+  B.mdk = 0.9 * vNight * sstep(0.05, 0.2, Math.min(moonAge, 1 - moonAge)); // its night side: dark against the stars, lost in the sky near the sun
+}
 function drawSunMoon() {
-  const r = skyR(), path = skyPath;
-  if (dayT > 0.22 && dayT < 0.78) {
-    const [sx, sy] = path((dayT - 0.22) / 0.56);
-    const red = 1 - sstep(0.05, 0.4, sunAlt);
-    disc(sx, sy, r, (dx, dy) => {
+  skyBodies();
+  const B = SKB;
+  if (B.sv > 0.5) {
+    const red = 1 - sstep(0.05, 0.4, vSunAlt), r = B.sr;
+    disc(B.sx, B.sy, r, (dx, dy) => {
       const q = (dx * dx + dy * dy) / (r * r);
       return q < 0.45 ? pk(255, 248 - red * 40, 200 - red * 90) : pk(255, 210 - red * 70, 74 - red * 30);
     }, true);
   }
-  const mt = (dayT + 0.5) % 1;
-  if (mt > 0.22 && mt < 0.78) {
-    const [mx, my] = path((mt - 0.22) / 0.56);
-    const k = 0.55 + 0.45 * nightK;
-    disc(mx, my, Math.max(2, r - 1), (dx, dy) => {
+  if (B.mv > 0.5) {
+    const k = B.mb, r = B.mr;
+    disc(B.mx, B.my, r, (dx, dy) => {
+      const al = (dx * B.mdx + dy * B.mdy) / r, ac = (dy * B.mdx - dx * B.mdy) / r;
+      if (al < B.mt * Math.sqrt(Math.max(0, 1 - ac * ac))) return 0; // its night side: the sky shows
       const crater = (((dx + 7) * 5 + (dy + 7) * 3) % 7) === 0 || (dx === 1 && dy === -1);
       return crater ? pk(176 * k, 184 * k, 204 * k) : pk(226 * k, 232 * k, 244 * k);
     }, false);
@@ -3177,7 +3276,9 @@ function disc(cx, cy, r, colFn, glow) {
       const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
       if (dx * dx + dy * dy > r * r) continue;
       if (gy >= 0 && gy < H) { const i = gy * W + x + offX; if (type[i] || bg[i]) continue; } else if (gy >= H) continue;
-      px32[y * VW + x] = colFn(Math.round(dx), Math.round(dy));
+      const c = colFn(Math.round(dx), Math.round(dy));
+      if (!c) continue;
+      px32[y * VW + x] = c;
       if (glow) gl32[y * VW + x] = GLOW_SUN;
     }
   }
@@ -3209,13 +3310,33 @@ precision highp float;
 precision highp int;
 uniform sampler2D uC, uD, uS, uG1, uL1, uG2, uL2;
 uniform vec2 uView;
-uniform float uPx, uAmb, uTime, uAltTop, uAltStep, uHor, uBloom, uFlat;
+uniform float uPx, uTime, uAltTop, uAltStep, uHor, uFlat, uMoonL;
 uniform ivec2 uOff;
-uniform vec3 uSkyT, uSkyB, uDay, uSunIn, uSunOut;
-uniform vec4 uSun, uMoon;
+uniform vec2 uHour, uStar;
+uniform vec3 uSunIn, uSunOut;
+uniform vec4 uSun, uMoon, uMoonP;
 in vec2 vUV;
 out vec4 o;
 const float TAU = 6.2831853;
+// The day at a column of the view: the hour turns along it (uHour: the sun's angle at the middle
+// of the view, and how far it turns a column), and with the sun's height there go the sky's two
+// colours, the light on what the sky lights, and how much what glows blooms. (SKY_K, as the
+// canvas picture has it.)
+const float SK_A[6] = float[6](-1., -.22, -.02, .12, .35, 1.);
+const vec3 SK_T[6] = vec3[6](vec3(7., 9., 28.), vec3(9., 11., 36.), vec3(44., 40., 110.), vec3(70., 108., 198.), vec3(52., 112., 212.), vec3(44., 104., 206.));
+const vec3 SK_B[6] = vec3[6](vec3(20., 24., 60.), vec3(30., 32., 84.), vec3(236., 120., 86.), vec3(250., 188., 122.), vec3(160., 214., 245.), vec3(150., 208., 242.));
+vec3 skyT, skyB, dayL;
+float ambL, bloomK, nightV;
+void dayAt(float x) {
+  float sa = sin(uHour.x - uHour.y * (x - uView.x * .5));
+  int k = 0;
+  for (int n = 1; n < 5; n++) if (sa > SK_A[n]) k = n;
+  float t = clamp((sa - SK_A[k]) / (SK_A[k + 1] - SK_A[k]), 0., 1.);
+  skyT = mix(SK_T[k], SK_T[k + 1], t) / 255.; skyB = mix(SK_B[k], SK_B[k + 1], t) / 255.;
+  float sn = smoothstep(-.14, .28, sa), dk = min(1., .36 + .64 * sn + uMoonL * (1. - sn));
+  dayL = vec3(dk, dk, min(1., dk + (1. - dk) * .45)); ambL = .08 + .84 * dk; bloomK = .5 + .45 * (1. - sn);
+  nightV = 1. - smoothstep(-.3, .06, sa);
+}
 // 1 below a, 0 above b (GLSL leaves smoothstep with its edges reversed undefined)
 float fall(float a, float b, float x) { return 1. - smoothstep(a, b, x); }
 vec3 skyC, glowL;
@@ -3239,30 +3360,51 @@ float vb(ivec2 c, vec2 f, int bx, int by) {
   t = t * t * (3. - 2. * t);
   return mix(mix(hash(l), hash(l + uvec2(1u, 0u)), t.x), mix(hash(l + uvec2(0u, 1u)), hash(l + uvec2(1u, 1u)), t.x), t.y);
 }
+// A star, if this point of the sky is in one: the stars are cells of a sheet that turns with the
+// sky (uStar: how far it has turned, and the cells in a whole turn), so they hold still in the
+// view through a pan or a zoom and slide across it as the day goes. vis: how far it is night here,
+// or how far out in space.
+float starAt(vec2 cp, float vis) {
+  float alt = uAltTop - cp.y * uAltStep;
+  if (vis < .04 || alt < 100.) return 0.;
+  vec2 q = vec2(mod(cp.x - uStar.x, uStar.y), cp.y), c = floor(q);
+  uvec2 k = uvec2(c);
+  if (hash(k) > (alt > 60000. ? 1. / 70. : 1. / 230.)) return 0.;
+  float b = .5 + .2 * floor(hash(k + uvec2(7u, 13u)) * 3.);
+  float tw = mod(floor(uTime * 7.5) + floor(hash(k + uvec2(31u, 5u)) * 13.), 13.) < .5 ? .35 : 1.;
+  return fall(.08, .34, length(q - c - .5)) * min(1., vis * tw * b);
+}
 vec3 skyAt(vec2 cp, vec2 f, float star) {
-  vec3 c = mix(uSkyT, uSkyB, clamp(cp.y / uHor, 0., 1.));
+  vec3 c = mix(skyT, skyB, clamp(cp.y / uHor, 0., 1.));
   float sp = smoothstep(25000., 150000., uAltTop - cp.y * uAltStep), aa = .5 / uPx;
   c = mix(c, vec3(.012, .016, .047), sp);
-  if (star > 0.) c = mix(c, vec3(1., .98, .92), fall(.08, .34, length(f - .5)) * star);
+  vec3 bare = c;
+  if (star > 0.) c = mix(c, vec3(1., .98, .92), starAt(cp, max(nightV, sp)));
   if (uSun.w > 0.) {
     float d = distance(cp, uSun.xy), r = d / uSun.z, h = max(r - 1., 0.);
     c += uSunOut * (exp(-h * 1.3) * .30 + exp(-h * .33) * .13) * uSun.w;
-    c = mix(c, mix(uSunIn, uSunOut, smoothstep(.5, .95, r)), fall(uSun.z - aa, uSun.z + aa, d));
+    c = mix(c, mix(uSunIn, uSunOut, smoothstep(.5, .95, r)), fall(uSun.z - aa, uSun.z + aa, d) * uSun.w);
   }
   if (uMoon.w > 0.) {
     vec2 q = (cp - uMoon.xy) / uMoon.z;
-    float r = length(q), h = max(r - 1., 0.);
+    float r = length(q), h = max(r - 1., 0.), ae = aa / uMoon.z;
     float cr = fall(.26, .34, distance(q, vec2(-.3, -.22))) + fall(.15, .22, distance(q, vec2(.36, .24))) + fall(.09, .15, distance(q, vec2(-.02, .52)));
     vec3 mc = mix(vec3(.886, .91, .957), vec3(.69, .72, .8), min(cr, 1.) * .8) * (1. - .16 * smoothstep(.3, 1., r)) * uMoon.w;
-    c += vec3(.5, .58, .78) * exp(-h * 1.6) * .10 * uMoon.w;
-    c = mix(c, mc, fall(1. - aa / uMoon.z, 1. + aa / uMoon.z, r));
+    // its day side: from the limb that faces the sun to the line where its day ends, half an
+    // ellipse across the disc (uMoonP: how far round that line has come, 1 new to -1 full; the way
+    // to the sun; how dark its night side shows)
+    float al = dot(q, uMoonP.yz), ac = dot(q, vec2(-uMoonP.z, uMoonP.y)), lim = uMoonP.x * sqrt(max(0., 1. - ac * ac));
+    float day = smoothstep(lim - 2. * ae, lim + 2. * ae, al), on = fall(1. - ae, 1. + ae, r), lit = .5 - .5 * uMoonP.x;
+    c += vec3(.5, .58, .78) * exp(-h * 1.6) * .10 * uMoon.w * lit;
+    c = mix(c, bare * .55 + vec3(.012, .015, .026), on * uMoonP.w);
+    c = mix(c, mc, on * day);
   }
   return c;
 }
 // one cell's stuff, lit, at a point (f is measured from that cell's corner)
 vec3 shade(vec4 C, vec4 D, ivec2 c, vec2 f, float top, float bot) {
   int cls = int(D.r * 255. + .5), rk = cls & 3;
-  vec3 a = C.rgb, lv = mix(vec3(uAmb * .93, uAmb * .97, uAmb * 1.07), uDay * vec3(1.08, 1.05, .99), lit);
+  vec3 a = C.rgb, lv = mix(vec3(ambL * .93, ambL * .97, ambL * 1.07), dayL * vec3(1.08, 1.05, .99), lit);
   if (rk == 0) {
     if ((cls & 8) != 0) return a * 1.3 * (lv * (1. - .3 * smoothstep(.1, .75, occ)) + glowL);
     return mix(skyC, a * lv, C.a);
@@ -3316,6 +3458,7 @@ void main() {
   vec2 f = cp - vec2(ci);
   vec4 C = texelFetch(uC, ci, 0);
   if (uFlat > .5) { o = vec4(C.rgb, 1.); return; }
+  dayAt(cp.x);
   vec4 D = texelFetch(uD, ci, 0);
   int cls = int(D.r * 255. + .5), rk = cls & 3;
   ivec2 q = ivec2(f.x < .5 ? -1 : 1, f.y < .5 ? -1 : 1);
@@ -3327,7 +3470,7 @@ void main() {
   occ = mix(texture(uL1, vUV).b, texture(uL1, vUV - up * 2.).b, .6);
   lit = smoothstep(.02, .5, mix(texture(uL2, vUV).g, texture(uL2, vUV - up * 4.).g, .6));
   glowL = g1 * .8 + g2 * 1.5;
-  skyC = skyAt(cp, f, (cls & 16) != 0 ? D.a : 0.);
+  skyC = skyAt(cp, f, 1.);
   float top = 0., bot = 0.;
   if (rk > 0 && rv == 0) {
     if (q.y < 0) top = rk == 1 ? fall(.12, .3, f.y) : fall(0., .5, f.y);
@@ -3348,7 +3491,7 @@ void main() {
   vec4 s = (texture(uS, vUV + h) + texture(uS, vUV - h) + texture(uS, vUV + vec2(h.x, -h.y)) + texture(uS, vUV + vec2(-h.x, h.y))) * .25;
   s = min(s * 1.25, 1.);
   col = col * (1. - s.a) + s.rgb;
-  vec3 b = min((g1 * .3 + g2 * .5) * uBloom, 1.) * (1. - .6 * dot(col, vec3(.299, .587, .114)));
+  vec3 b = min((g1 * .3 + g2 * .5) * bloomK, 1.) * (1. - .6 * dot(col, vec3(.299, .587, .114)));
   col = 1. - (1. - col) * (1. - b);
   col = clamp(mix(vec3(dot(col, vec3(.299, .587, .114))), col, 1.1), 0., 1.);
   col = mix(col, col * col * (3. - 2. * col), .12);
@@ -3372,7 +3515,7 @@ let gl = null, GLR = null, glScale = 1;
     };
     const R = { w: 0, h: 0, tex: null, fbo: null };
     R.blur = prog(GL_BLUR, ['uA', 'uB', 'uStep', 'uFlip']);
-    R.fin = prog(GL_FIN, ['uC', 'uD', 'uS', 'uG1', 'uL1', 'uG2', 'uL2', 'uView', 'uPx', 'uAmb', 'uTime', 'uAltTop', 'uAltStep', 'uHor', 'uBloom', 'uFlat', 'uOff', 'uSkyT', 'uSkyB', 'uDay', 'uSunIn', 'uSunOut', 'uSun', 'uMoon', 'uFlip']);
+    R.fin = prog(GL_FIN, ['uC', 'uD', 'uS', 'uG1', 'uL1', 'uG2', 'uL2', 'uView', 'uPx', 'uTime', 'uAltTop', 'uAltStep', 'uHor', 'uFlat', 'uOff', 'uHour', 'uStar', 'uMoonL', 'uMoonP', 'uSunIn', 'uSunOut', 'uSun', 'uMoon', 'uFlip']);
     g.useProgram(R.blur.p); g.uniform1i(R.blur.u.uA, 7); g.uniform1i(R.blur.u.uB, 8); g.uniform1f(R.blur.u.uFlip, 1);
     g.useProgram(R.fin.p); ['uC', 'uD', 'uS', 'uG1', 'uL1', 'uG2', 'uL2'].forEach((n, k) => g.uniform1i(R.fin.u[n], k)); g.uniform1f(R.fin.u.uFlip, -1);
     g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer()); g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), g.STATIC_DRAW);
@@ -3449,22 +3592,20 @@ function glDraw(flat) {
   g.bindFramebuffer(g.FRAMEBUFFER, null); g.viewport(0, 0, glCv.width, glCv.height);
   g.useProgram(R.fin.p);
   bind(0, 0); bind(1, 1); bind(2, 2); bind(3, 6); bind(4, 7); bind(5, 8); bind(6, 9);
-  const u = R.fin.u, s = scaleOf(level), r = skyR();
+  const u = R.fin.u, s = scaleOf(level), B = SKB;
+  skyBodies();
   g.uniform1f(u.uFlat, flat ? 1 : 0);
   g.uniform2f(u.uView, VW, VH); g.uniform1f(u.uPx, glCv.width / VW);
   g.uniform2i(u.uOff, (wox + offX) & 0xFFFFF, (woy + offY) & 0xFFFFF);
-  g.uniform3f(u.uSkyT, SKYT[0] / 255, SKYT[1] / 255, SKYT[2] / 255); g.uniform3f(u.uSkyB, SKYB[0] / 255, SKYB[1] / 255, SKYB[2] / 255);
-  g.uniform3f(u.uDay, dayK, dayK, dayKB); g.uniform1f(u.uAmb, 0.08 + 0.84 * dayK);
+  g.uniform2f(u.uHour, (vHour - 0.25) * TAU, vKx); g.uniform1f(u.uMoonL, vMoonL); g.uniform2f(u.uStar, starOff, STARP);
   g.uniform1f(u.uTime, (tick % 36000) / 60);
   g.uniform1f(u.uAltTop, SEA - camY * s); g.uniform1f(u.uAltStep, s); g.uniform1f(u.uHor, Math.max(1, VH * 0.88));
-  g.uniform1f(u.uBloom, 0.5 + 0.45 * (1 - sun));
-  if (dayT > 0.22 && dayT < 0.78) {
-    const [sx, sy] = skyPath((dayT - 0.22) / 0.56), red = 1 - sstep(0.05, 0.4, sunAlt);
-    g.uniform4f(u.uSun, sx, sy, r, 1);
+  if (B.sv > 0) {
+    const red = 1 - sstep(0.05, 0.4, vSunAlt);
+    g.uniform4f(u.uSun, B.sx, B.sy, B.sr, B.sv);
     g.uniform3f(u.uSunIn, 1, (250 - red * 40) / 255, (214 - red * 90) / 255); g.uniform3f(u.uSunOut, 1, (214 - red * 70) / 255, (96 - red * 40) / 255);
   } else g.uniform4f(u.uSun, 0, 0, 1, 0);
-  const mt = (dayT + 0.5) % 1;
-  if (mt > 0.22 && mt < 0.78) { const [mx, my] = skyPath((mt - 0.22) / 0.56); g.uniform4f(u.uMoon, mx, my, Math.max(2, r - 1), 0.55 + 0.45 * nightK); }
+  if (B.mv > 0) { g.uniform4f(u.uMoon, B.mx, B.my, B.mr, B.mb * B.mv); g.uniform4f(u.uMoonP, B.mt, B.mdx, B.mdy, B.mdk * B.mv); }
   else g.uniform4f(u.uMoon, 0, 0, 1, 0);
   g.drawArrays(g.TRIANGLES, 0, 3);
 }
@@ -3484,7 +3625,7 @@ function renderGL() {
   const P = px32, G = gl32, D = dat32, SF = soft32, LM = lightMap.length === N ? lightMap : null;
   G.fill(0); SF.fill(0);
   fishN = 0; beeN = 0;
-  const nk = nightK, far = level > FISH_L, gk = dayK, gb = dayKB;
+  const far = level > FISH_L;
   // how much water lies over the top row of the view, column by column
   const gy0 = Math.max(0, offY);
   for (let vx = 0; vx < VW; vx++) {
@@ -3497,7 +3638,7 @@ function renderGL() {
     curVY = vy;
     if (gy < 0) { P.fill(0, prow, prow + VW); D.fill(0xFF00, prow, prow + VW); WD.fill(0); continue; } // above the world: sky
     if (gy >= H) { P.fill(BEYOND, prow, prow + VW); D.fill(0xFF0002, prow, prow + VW); continue; }
-    const row = gy * W, wy = gy + woy, sk = Math.max(nk, SPACEK[vy]);
+    const row = gy * W, wy = gy + woy;
     // (open air ends a column's water; a stone or a grain in it does not)
     let wet = 0;
     for (let vx = 0, i = row + offX; vx < VW; vx++, i++) { const t = type[i]; if (WETBORN[t]) { if (WD[vx] < 16) WD[vx]++; wet = 1; } else if (t === 0 || CAT[t] === C_GAS) WD[vx] = 0; }
@@ -3517,10 +3658,9 @@ function renderGL() {
         if (b) { P[p] = BGL[b * 4 + bgv[i]]; D[p] = 8 | lb; }
         else {
           P[p] = 0;
-          const st = stars[i];
-          D[p] = st && sk > 0.04 ? 16 | lb | ((255 * Math.min(1, sk * (((tick >> 3) + i * 7) % 13 === 0 ? 0.35 : 1) * (0.3 + st * 0.2))) << 24) : lb;
+          D[p] = lb;
         }
-        if (t === CLOUD) { const l = life[i], c = CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + (shade[i] & 1)]; SF[p] = pm(c & 255, (c >>> 8) & 255, (c >>> 16) & 255, 0.93); }
+        if (t === CLOUD) { const l = life[i], c = CLOUDC[(l > 14 ? 4 : l > 7 ? 2 : 0) + (shade[i] & 1)], gk = DAYC[vx]; SF[p] = pm(c[0] * gk, c[1] * gk, c[2] * DAYB[vx], 0.93); }
         else if (t === FIRE) {
           G[p] = GLOW_FIRE;
           const l = life[i];
@@ -3528,8 +3668,8 @@ function renderGL() {
           if (!(aux[i] & ANCH) && rnd() < 0.3 && k < 4) k++;
           SF[p] = FIREL[k];
         }
-        else if (t === STEAM) SF[p] = pm(223 * gk, 233 * gk, 243 * gb, 0.3 + (shade[i] & 3) * 0.06);
-        else if (t === SMOKE) SF[p] = pm(70 * gk, 70 * gk, 78 * gb, Math.min(0.88, 0.34 + life[i] / 110));
+        else if (t === STEAM) SF[p] = pm(223 * DAYC[vx], 233 * DAYC[vx], 243 * DAYB[vx], 0.3 + (shade[i] & 3) * 0.06);
+        else if (t === SMOKE) SF[p] = pm(70 * DAYC[vx], 70 * DAYC[vx], 78 * DAYB[vx], Math.min(0.88, 0.34 + life[i] / 110));
         continue;
       }
       curVX = vx; EMO = 0;
@@ -5571,7 +5711,7 @@ function pendSlot(bx, by) {
   for (let v = 0; v < S; v++) {
     const r = (y0 + v) * W + x0, e = r + S;
     type.fill(PEND, r, e); life.fill(0, r, e); aux.fill(0, r, e); shade.fill(0, r, e); vel.fill(0, r, e); stamp.fill(0, r, e); edit.fill(0, r, e);
-    bg.fill(0, r, e); stars.fill(0, r, e); veil.fill(0, r, e); temp.fill(20, r, e); amb.fill(20, r, e); gref.fill(20, r, e);
+    bg.fill(0, r, e); veil.fill(0, r, e); temp.fill(20, r, e); amb.fill(20, r, e); gref.fill(20, r, e);
     if (lightMap.length === N) lightMap.fill(1, r, e); // lit until the next light pass, so nothing withers for it
   }
   slotCnt.fill(0, s * NT, s * NT + NT);
@@ -5586,7 +5726,7 @@ function shiftGrid(a, per, dx, dy) {
 // amb: each cell's air temperature before the day's swing; cbL: each column's cloud base, as an
 // absolute row at this level (steam above it turns to cloud)
 let winChunks = [], cbL = new Float32Array(0);
-function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, stars, gref, edit, veil, amb, lightMap, iceT]; }
+function winArrays() { return [type, life, aux, shade, vel, stamp, temp, bg, bgv, gref, edit, veil, amb, lightMap, iceT]; }
 function colEnv(x) {
   const X = (wox + x + 0.5) * scaleOf(level), E = macroE(X);
   surfY[x] = heightAt(X) - E;
@@ -5631,14 +5771,12 @@ function loadSlot(bx, by, inPlace) {
     vel.fill(0, wrow, wrow + S); stamp.fill(0, wrow, wrow + S); veil.fill(0, wrow, wrow + S);
     for (let u = 0; u < S; u++) {
       const i = wrow + u, lx = wox + x0 + u, hz = c.hz[cr + u];
-      const Y = (ly + 0.5) * sc, E = c.colE[u], a = amb[i] = airT(c.colT[u], E, Y), alt = SEA - Y - (E > 0 ? E : 0);
+      const Y = (ly + 0.5) * sc, E = c.colE[u], a = amb[i] = airT(c.colT[u], E, Y);
       // open air comes in at today's air temperature (a chunk keeps it without the day's swing),
       // rather than spending its first few hundred ticks drifting there
       if ((type[i] === 0 || type[i] === CLOUD) && temp[i] - a < 3 && a - temp[i] < 3) temp[i] = a + dayVar;
       gref[i] = hz ? HZT[hz] : deepT(Y + E, a);
       bgv[i] = BGPAT[(hash2(lx >> 1, ly >> 1) >>> 5) % 9];
-      // stars: in the night sky well above the land, and everywhere out in space
-      stars[i] = !c.bg[cr + u] && alt > 100 && hash2(lx, ly) % (alt > 60000 ? 70 : 230) === 0 ? 1 + hash2(ly, lx) % 3 : 0;
     }
   }
   c.base = blockSum(bx, by, SUMK); c.baseL = blockSum(bx, by, SUML);
@@ -6154,6 +6292,7 @@ function newWorld(id, seed, saved, drop) {
   if (world.mac) world.xoff = placeStart();
   MAPS = newMaps(); MF.length = 0; HMC = null; mfSpot.clear();
   windBase = (hf(1, 2, 3) - 0.5) * 0.6; windPh = hf(4, 5, 6) * 6.28; dayT = 0.29 + hf(7, 8, 9) * 0.07;
+  moon0 = 0.33 + 0.12 * hf(10, 11, 12) - 1.3 / MONTH; // (a waxing moon on the first evening, full a night or two on)
   tick = 0; tk = 1; dayN = 1; nf = 0; boomQ.length = 0;
   [VW, VH] = measure();
   setupCanvases(); fit();
@@ -6903,14 +7042,15 @@ function hoverName(i) {
 let fpsN = 0, fpsT = 0, fps = 0, hudT = 0, hudPlace = '';
 function placeHere() { return world.blank ? 'blank' : BIOMES[biomeAt((camX + VW / 2) * scaleOf(level))].id; }
 function updHud(now) {
-  const h = Math.floor(dayT * 24), m = Math.floor((dayT * 24 - h) * 60);
+  // (the day and the hour at the middle of the view: a quarter of the way round the planet it is six hours on, or back)
+  const here = dayN + dayT - (camX + VW / 2) * scaleOf(level) / PLANET_C, hr = frac(here) * 24, h = Math.floor(hr), m = Math.floor((hr - h) * 60);
   const wa = Math.abs(wind) < 0.12 ? '--' : wind > 0 ? (wind > 0.5 ? '>>' : '>') : (wind < -0.5 ? '<<' : '<');
   const vc = viewCounts();
   let motes = 0, green = vc[PLANT] + vc[LEAF] + vc[FLOWER] + vc[MOSS] + vc[FOREST] + vc[CELL] + vc[ALGA];
   for (let t = 1; t < NT; t++) if (CAT[t] !== C_STATIC) motes += vc[t];
   for (let k = 0; k < nf; k++) { const x = fx[k] - offX, y = fy[k] - offY; if (x >= 0 && y >= 0 && x < VW && y < VH) motes++; }
   const state = running ? '' : 'PAUSED  ';
-  hudA.textContent = state + LEVEL_NAME[level] + '  DAY ' + dayN + ' ' + pad(h) + ':' + pad(m) + '  WIND ' + wa + '  ' + fmt(motes) + ' MOTES  ' + fmt(green) + ' GREEN';
+  hudA.textContent = state + LEVEL_NAME[level] + '  DAY ' + Math.floor(here) + ' ' + pad(h) + ':' + pad(m) + '  WIND ' + wa + '  ' + fmt(motes) + ' MOTES  ' + fmt(green) + ' GREEN';
   const place = placeHere();
   if (place !== hudPlace) {
     hudPlace = place;
@@ -7080,6 +7220,8 @@ window.__mote = {
   gpu: n => { if (!GLON) return null; const t0 = performance.now(); for (let k = 0; k < n; k++) render(); const t1 = performance.now(); for (let k = 0; k < n; k++) { render(); gl.finish(); } return { cpu: (t1 - t0) / n, all: (performance.now() - t1) / n, px: [glCv.width, glCv.height], scale: glScale, cap: CAPS[capIdx], tuned: glMs }; },
   get glon() { return GLON; }, quality: (sc, cap) => { if (sc) { glScale = sc; fit(); } if (cap !== undefined) { capIdx = cap; remeasure(true); } dirty = true; },
   levelLiquids, get lqMoved() { return lqMoved; }, RUNNY, PORE, POREL, builtSupport,
+  // the sky as the picture has it now: the planet, the hour here, where the sun and moon stand in the view
+  sky: () => { skyNow(); skyBodies(); return { C: PLANET_C, R: PLANET_R, month: MONTH, sunDist: SUN_DIST, sunRad: SUN_RAD, moonDist: MOON_DIST, moonRad: MOON_RAD, hour: vHour, sunAlt: vSunAlt, simSunAlt: sunAlt, night: vNight, moonAge, moonAlt: vMoonAlt, moonLit: vMoonLit, kx: vKx, sun: { x: SKB.sx, y: SKB.sy, r: SKB.sr, v: SKB.sv, u: SKB.su }, moon: { x: SKB.mx, y: SKB.my, r: SKB.mr, v: SKB.mv, u: SKB.mu, t: SKB.mt, dx: SKB.mdx, dy: SKB.mdy, dark: SKB.mdk }, dayAt: x => DAYC[x], nightAt: x => NIGHTC[x], sunAltAt: X => sunAltAt(X), hourAt: X => hourAt(X) }; },
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
   brush: (x, y) => { brushAt(x, y); dirty = true; }, landAt, surfaceAt, stampRow,
 };

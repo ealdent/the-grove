@@ -332,3 +332,34 @@ standing on a slope at 5x, "the rate at which water levels is very slow".
   sand bed (my "sunk sand" count), an old ice lid (my "ice in the air" count), steam over it
   and fish at its surface (my "tilt"). Look at one frame of the real scene before writing the
   number that judges it.
+
+## Moteworld: stiff is not strong, and a picture has to survive the camera (2026-12-09)
+
+Three corrections from Jason in one round, each a thing an earlier round of mine had left wrong.
+
+- **Lava stood as a wall** ("i think it's not following wave dynamics"). I had made lava slow
+  near setting by letting its cell rule run one tick in ten, and that gate sat in front of
+  everything the cell does, falling included. Viscosity slows a flow; it holds nothing up and
+  stops nothing falling. Rule: a property that slows something goes on the motion it slows
+  (the sideways run), and weight still drives it. And test a liquid at both ends of its range,
+  standing free: last round I timed lava only fresh, and only in a tank.
+- **The sun and moon were "nonsensical".** They were drawn along an arc of the screen, so with
+  the view panned up they came out of open sky, and at planet scale the whole world had one
+  hour. A thing in the sky is a thing: give it a place, a size and a law, and work the picture
+  out from those. Then try the picture with the camera moved every way it can move (up, down,
+  sideways at the widest scale, each zoom) before calling it done. A before-and-after sheet
+  from the old build made the fault plain in one look; I should have made that sheet when the
+  sky was first drawn.
+- **A building with its foot gone stayed up.** I had listed this the round before under "left
+  as is, for Jason to say" (rock, wood, glass and wall stay where put). That is the third time
+  a "left as is" item came back as the next report. If I can see it is wrong, it is work, not a
+  question.
+- **Before a new rule about what may exist, survey what already exists against it.** The
+  support rule would have shattered every village window (panes drawn hanging in mid-air) and
+  dropped every village at 1/5x (the generator sampled the 1x picture every fifth cell: bits of
+  roof in the air), and through the scale paste would have cut holes in the 1x houses. A dry
+  run of the rule over generated worlds at every scale found both before a single test did.
+  Do the dry run first, and over an old save too.
+- My test suites built their fixtures out of brick and glass in mid-air. When a rule changes
+  what stands, the tests that fail are telling the truth: fix the fixture (rock, or a foot on
+  the ground), not the rule.

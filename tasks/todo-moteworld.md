@@ -1100,3 +1100,93 @@ Old build beside new, same scripts (ticks; 60 a second):
   are what things are built from (the BUCKET and FUNNEL stamps hang in the air on purpose).
   Only ice falls when nothing holds it. Making hand-placed rock fall too is possible.
 - A long thin sheet of ice still spans a hollow if both its ends are held (a lake's old lid).
+
+## Lava that stood as a wall; what is built comes down; a sky that is a planet's (2026-12-09)
+
+Jason, four asks in one round, the last three while I was working:
+1. "the sun and moon animation is somewhat nonsensical, also i plan on being able to zoom out
+   into deep space so let's fix the physics to make that possible including panning up and down"
+2. "if the bottom of a building is removed and there is no supporting connector, the building
+   should crumble, this goes for any wood structure also"
+3. (with a screenshot: Frostbound at 1/5x, a body of lava with a ragged vertical side 60 cells
+   tall) "i dunno if this is the right way lava flows like i think it's not following wave
+   dynamics"
+
+My reading of 1: the sun and moon were pictures moved along an arc of the screen. Make them
+bodies of a planet that turns, with the picture worked out from where they are, right when the
+view pans up or down or goes out to planet scale. The deep-space scales themselves are his plan
+for later and were not asked for now.
+
+### Done
+- [x] **Lava** (e0a5d2c). The wall was lava cooled to 950..1050 degrees. Its cell rule ran one
+  tick in ten near setting whatever stood on it, and that gate covered falling too. Now a cell
+  with nothing under it falls, one with lava standing on it is pushed out by that weight, and
+  levelling goes by the drop as well as the runniness (every liquid).
+- [x] **What is built** (2865b5d). `builtSupport`: brick, timber, glass and a far-off town hold
+  each other corner to corner, and are held by ground under a part of them or by rock, ice, a
+  trunk or a machine that a part touches; the window's edges and ground still to load count.
+  What is left comes down: glass to sand, brick and timber as rubble (aux LOOSE, a powder that
+  piles; timber floats), some to dust and splinters. A pane is set in the building round it.
+  Not while a brush stroke of something built is still being drawn.
+- [x] Stamps of the ground tier stand on the ground under the pointer (Shift: free). The funnel
+  has legs.
+- [x] The generator's buildings at 1/5x are whole (a house is every cell its 1x picture has
+  anything in; a stack or pillar one cell wide; a tank's walls a cell thick). They were the 1x
+  picture sampled every fifth cell: bits of roof in the air, which the new rule would have
+  brought down, and then pasted the loss into the 1x houses. GEN_V 10; an older save's 1/5x
+  chunks are redrawn where still as made (`rebuilt`), and the chunks under them told so.
+- [x] A village house brought down at 1x is gone at 1/5x (`pushUp`: a house cell with nothing
+  standing under it), and a village with no house left is no town at 1/25x.
+- [x] **The sky**. The world is the rim of a planet 6,250,000 cells round (its middle 994,718
+  under the sea, where the world's floor already was). It turns once a day under a far sun:
+  `hourAt(X)`, later to the east. A moon goes round in 8 days: `moonAge`, phases, rising a
+  seventh of a day later each time. Sizes and distances are constants (sun 400 radii off, moon
+  4), ready for a view that holds them.
+- [x] The picture (`skyBodies`): the sky over the middle of the view as an arch whose feet are
+  on the land's line at each side of the view, or on its bottom edge when the land is below
+  it. The horizon dips with height (the planet's size), so from high up the arch holds more of
+  the sky. Stars are the sky's too: they stay put through a pan or a zoom and turn with the day.
+- [x] From 1/125x out the view holds more than one hour: day and night by column in the GPU
+  picture (`dayAt` in the shader), stars and town windows by the column's own night.
+- [x] The clock shows the day and hour at the middle of the view.
+
+### Review
+Old build beside new (ticks; 60 a second):
+
+| | before | after |
+|---|---|---|
+| lava near setting (730 degrees), a face 60 tall on flat ground: height after 1 s / 5 s / 15 s | 55 / 53 / 49 | 50 / 31 / 16 |
+| the same of fresh lava: after 1 s / 5 s | 50 / 25 | 37 / 14 |
+| the same block on a slope, near setting: after 5 s / 40 s | 57 / 49 | 25 / gone down the slope |
+| a drop of lava near setting, in the air | falls one tick in ten | falls |
+| a flow two cells thick near setting, in 2 s | runs 2 cells | runs 4 |
+| a house with its floor rubbed out | stands for good | down within half a second, a heap |
+| a tower hanging from a bridge to the next / the bridge cut | - | hangs / comes down |
+| generated worlds, 5 worlds at 6 scales: built cells that would come down | - | 0 of 556,095 |
+| sun, panned up into the sky at 1x | appears in open sky | comes up from under the view |
+| where the sun's middle is when the light says it is on the horizon | two thirds of the way down the screen, wherever the land is | on the land line at the edge of the view (within half its radius) |
+| planet scale, dawn in the middle of the view | one light for all of it | day at the east edge (1.0), night at the west (0.36) |
+
+- The sun's path over a day has no jump (most between two of 1,440 looks: 0.94 cells), one
+  rising and one setting, both below the land line at the edge of the view.
+- The light the world lives by at home is bit for bit what it was (the hour at column 0); the
+  sim takes one hour for the whole window, in steps of 1/256 of the way round.
+- Cost: the support pass is 0.06..0.5 ms a call three times a second (it reads only the slots
+  that hold anything built); at 25x over a whole village (103,594 cells of it) 4.8 ms, so past
+  20,000 cells it runs once a second.
+- Old saves: a world saved by the old build with a village seen at 1/5x and 1x opens with whole
+  houses at 1/5x, nothing waiting to come down at either scale, and the 1x houses cell for
+  cell as saved (`nh-builtsave`).
+- Tests of mine that built brick or glass in mid-air (tanks, rings, a box) were re-anchored
+  or made of rock. They failed for the right reason.
+
+### Not done, and what the deep-space round needs
+- **The land does not yet close into a ring.** The hour wraps every 6,250,000 cells but the
+  generator goes on making new land. A planet seen from space has to be the same land when
+  you come round: the generator's noise made periodic, chunk columns wrapped. It changes
+  generation far from the start, so it wants its own round and a decision about old worlds.
+- The picture at 1/3125x is still the rim unrolled (a flat strip); a round planet, and scales
+  beyond it, are the plan.
+- The sim's sunlight is one hour for the whole window (the picture's is per column).
+- The canvas fallback (`?gl=0`) lights the whole view by its middle.
+- Rock and basalt still stay where they are put. Brick, timber and glass no longer do.
