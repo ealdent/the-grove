@@ -487,7 +487,7 @@ function alloc(w, h) {
   type = new Uint8Array(N); life = new Uint8Array(N); aux = new Uint8Array(N); shade = new Uint8Array(N);
   vel = new Uint8Array(N); stamp = new Uint16Array(N); bg = new Uint8Array(N);
   bgv = new Uint8Array(N); temp = new Float32Array(N).fill(20); gref = new Float32Array(N).fill(20); edit = new Uint8Array(N);
-  veil = new Uint8Array(N); veilN = 0; amb = new Float32Array(N).fill(20);
+  veil = new Uint8Array(N); veilRow = new Uint8Array(h); amb = new Float32Array(N).fill(20);
   iceT = new Int32Array(N).fill(-1e9);
 }
 function inb(x, y) { return x >= 0 && y >= 0 && x < W && y < H; }
@@ -495,6 +495,7 @@ function hash2(a, b) { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663); 
 const BGPAT = [0, 0, 0, 1, 1, 1, 0, 2, 3];
 
 function spawn(i, t, tt) {
+  if (t === CLOUD) { if (!veil[i]) cloudPut(i, 10 + ri(14)); return; } // (a cloud is not in the grid: see CLOUDS)
   const was = type[i];
   type[i] = t; life[i] = 0; aux[i] = 0; vel[i] = 0; stamp[i] = tk; shade[i] = ri(256);
   wake(i);
@@ -506,8 +507,8 @@ function spawn(i, t, tt) {
     case FIRE: life[i] = 8 + ri(16); break;
     case STEAM: life[i] = 130 + ri(120); break;
     case SMOKE: life[i] = 30 + ri(60); break;
-    case CLOUD: life[i] = 10 + ri(14); break;
     case EMBER: life[i] = 50 + ri(90); break;
+    case ICE: iceT[i] = -1e9; break; // (a new piece: nobody has asked yet what holds it)
     case SEED: life[i] = 255; aux[i] = 255; break;
     case MOSS: life[i] = 40; break;
     case FISH: life[i] = 255; aux[i] = ri(2) | (FISH_ADULT << 1); break; // a grown fish
@@ -940,7 +941,7 @@ function gas(x, y, i) {
         swap(i, j); return;
       }
     } else if (CAT[t] === C_LIQUID && rnd() < 0.3) { swap(i, j); return; }
-    else if (CAT[t] === C_GAS && t !== type[i] && t !== CLOUD && !burning(j) && rnd() < 0.1) { swap(i, j); return; }
+    else if (CAT[t] === C_GAS && t !== type[i] && !burning(j) && rnd() < 0.1) { swap(i, j); return; }
   }
   const nx = x + (rnd() < 0.5 + wind * 0.35 ? 1 : -1);
   if (nx < 0 || nx >= W) { if (type[i] === STEAM) cloudBank++; spawn(i, 0); return; } // drifts out of the window
@@ -996,7 +997,7 @@ function fireUpd(x, y, i) {
     const nx = x + dx;
     if (nx >= 0 && nx < W) {
       const j = i - W + dx, tj = type[j];
-      if (tj === 0 || (CAT[tj] === C_GAS && tj !== FIRE && tj !== CLOUD)) swap(i, j);
+      if (tj === 0 || (CAT[tj] === C_GAS && tj !== FIRE)) swap(i, j);
     }
   }
 }
@@ -1061,7 +1062,7 @@ function settle(t, x, y) {
     if (k >= 3 && (gasAt >= 0 || CAT[tj] === C_STATIC)) break;
   }
   // nothing empty there: it takes the place of the vapour, smoke or flame it landed in
-  if (gasAt >= 0) { cloudBank += type[gasAt] === STEAM ? 1 : type[gasAt] === CLOUD ? life[gasAt] : 0; spawn(gasAt, t); }
+  if (gasAt >= 0) { if (type[gasAt] === STEAM) cloudBank++; spawn(gasAt, t); }
 }
 function updateFree() {
   let w = 0;
@@ -1080,7 +1081,7 @@ function updateFree() {
         alive = false; break;
       }
       if (ny < 0) {
-        if (g < 0) { cloudBank += t === STEAM ? 1 : t === CLOUD ? fl[k] : 0; alive = false; break; } // vapour and smoke rise away for good
+        if (g < 0) { if (t === STEAM) cloudBank++; alive = false; break; } // vapour and smoke rise away for good
         if (vy < 0) vy *= 0.5;
         x = nx; y = ny; continue;
       }
@@ -2007,24 +2008,13 @@ function lavaUpd(x, y, i) {
 }
 function steamUpd(x, y, i) {
   if (--life[i] === 0) { if (rnd() < 0.5) rainAt(i); else spawn(i, 0); return; }
-  if (cloudAt(x, y) && rnd() < 0.06) { spawn(i, CLOUD); life[i] = 1; return; }
+  if (cloudAt(x, y) && rnd() < 0.06) { spawn(i, 0); cloudPut(i, 1); return; }
   if (y > 0) {
     const u = type[i - W];
-    if (u === CLOUD) { if (life[i - W] < 250) life[i - W]++; spawn(i, 0); return; }
+    if (u === 0 && veil[i - W] && !bg[i - W]) { cloudPut(i - W, 1); spawn(i, 0); return; }
     if (CAT[u] === C_STATIC && temp[i - W] < 60 && rnd() < 0.015) { rainAt(i, 70); return; }
   }
   gas(x, y, i);
-}
-function cloudUpd(x, y, i) {
-  const l = life[i];
-  // a lone wisp with barely any water evaporates instead of hanging in the sky like a star
-  if (l <= 2 && rnd() < 0.01 && !(x > 0 && type[i - 1] === CLOUD) && !(x + 1 < W && type[i + 1] === CLOUD) && !(y > 0 && type[i - W] === CLOUD) && !(y + 1 < H && type[i + W] === CLOUD)) { spawn(i, 0); return; }
-  if (l > 5) {
-    if (rnd() < (0.003 + l * 0.00006) * wetK && y + 1 < H && type[i + W] === 0) {
-      if (airAt(i + W) >= 1) rainAt(i + W); else if (!wideWet()) spawn(i + W, SNOW);
-      life[i] = l - 1;
-    }
-  } else if (rnd() < (l === 0 ? 0.0015 : 0.0002)) spawn(i, 0);
 }
 // Ice melts and freezes through heat alone. Here it moves. Under water it comes up, unless it is
 // frozen on to rock, a wall or the bed beneath it. And ice that nothing holds does not hang in
@@ -2044,17 +2034,28 @@ function iceUpd(x, y, i) {
   // over air: now and then, is anything holding the piece this belongs to?
   if (((i + tick) & 31) === 0 && y + 1 < H && airy(i + W) && tick - iceT[i] > 240) iceHangs(i);
 }
+// Loose stuff (cell j, and whatever is piled under it): is it lying on anything, or on its way
+// down itself? A flake in the air is no ground to land on, nor two flakes one on the other.
+function lies(j) {
+  let n = 0;
+  while (n++ < 12 && j < N && CAT[type[j]] === C_POWDER) j += W;
+  return j >= N || !(airy(j) || (type[j] === ICE && (aux[j] & LOOSE) !== 0)); // (nor is ice that is falling under it)
+}
 function looseIce(x, y, i) {
   if (y + 1 >= H) { vel[i] = 0; if (!exportCell(i, x, y, 0, 1)) aux[i] &= ~LOOSE; return; }
   const j = i + W, f = canFall(j, ICE_D);
   if (f === 2) { freeFall(i, j); return; }
   const b = type[j];
   if (f === 1 || (LIQ[b] && vel[i] >= 6)) { sink(x, y, i, j); return; } // through vapour or oil; or into water, on the speed of its fall
+  // what is under it is loose and on its way down too (a snowflake, falling sand): it has not
+  // landed. It goes past what is lighter than itself, and follows the rest down.
+  if (CAT[b] === C_POWDER && !lies(j)) { if (DENS[b] < ICE_D) swap(i, j); return; }
   vel[i] = 0;
   if (y > 0) { const u = type[i - W]; if (LIQ[u] && DENS[u] > ICE_D && rnd() < 0.5) { swap(i, i - W); return; } } // it floats: up, while the water is over it
   if (LIQ[b]) { iceSettle(x, y, i, b); return; } // afloat
   if (b === ICE && (aux[j] & LOOSE)) return; // lying on ice that is
   aux[i] &= ~LOOSE;
+  iceT[i] = -1e9; // (landed: if what it landed on goes, it is asked again what holds it without waiting its turn)
 }
 // Ice floats nine tenths under. The foot of a floating column (cell i, on liquid b): while less
 // of the column than that is below the waterline beside the piece, it goes down a cell, and the
@@ -2100,9 +2101,10 @@ function iceHangs(i0) {
       const t = type[j];
       if (t === ICE) { if (T[j] !== g) { if (n >= iceCap) { held = true; break; } T[j] = g; Q[n++] = j; } continue; }
       if (t === 0 || CAT[t] === C_GAS) continue;
-      // under it, anything will do but a liquid it would sink in; beside or over it, only what is
-      // solid, and no plant (a twig holds no ice up: ice on a canopy lies on it)
-      if (k === 0 ? !(LIQ[t] && DENS[t] < ICE_D) : CAT[t] === C_STATIC && !PLANTISH[t]) { held = true; break; }
+      // under it, anything will do but a liquid it would sink in, or something that is itself on
+      // its way down (a snowflake, a raindrop); beside or over it, only what is solid, and no
+      // plant (a twig holds no ice up: ice on a canopy lies on it)
+      if (k === 0 ? (CAT[t] === C_POWDER ? lies(j) : LIQ[t] ? DENS[t] >= ICE_D && vel[j] === 0 : true) : CAT[t] === C_STATIC && !PLANTISH[t]) { held = true; break; }
     }
   }
   iceLeft -= n;
@@ -2556,7 +2558,7 @@ function heatPass() {
         const i = row + x, a = ty[i], was = T[i];
         let ti = was, aT = 0;
         // a cloud is air with droplets in it: it keeps the air's temperature (and leaves it behind as it drifts)
-        if (a === 0 || a === CLOUD) { aT = amb[i] + dayVar; const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
+        if (a === 0) { aT = amb[i] + dayVar; const d = aT - ti; if (d > 0.05 || d < -0.05) ti += d * AIR_RELAX; }
         else if (GEO[a]) ti += (gref[i] - ti) * GROUND_RELAX;
         else if (a === LAVA) { const g = gref[i]; if (g > 500) ti += (g - ti) * GROUND_RELAX; }
         else if (a === SNOW) {
@@ -2589,7 +2591,7 @@ function heatPass() {
           }
         }
         T[i] = ti;
-        if (T[i] !== was) { chg = 1; if (a !== 0 && a !== CLOUD && (ti - was > 0.05 || was - ti > 0.05)) warm = 1; } // (the air's own drift is weather, not news)
+        if (T[i] !== was) { chg = 1; if (a !== 0 && (ti - was > 0.05 || was - ti > 0.05)) warm = 1; } // (the air's own drift is weather, not news)
         if (a !== 0) { calm = 0; if (ti > HI[a] || ti < LO[a]) { thermal(i, a, x, y); chg = 1; } }
         else if (ti - aT > 0.3 || aT - ti > 0.3) calm = 0;
       }
@@ -2666,7 +2668,6 @@ function upd(t, x, y, i) {
     case LAVA: lavaUpd(x, y, i); return;
     case STEAM: steamUpd(x, y, i); return;
     case SMOKE: if (--life[i] === 0) { spawn(i, 0); return; } if (rnd() < 0.7) gas(x, y, i); return;
-    case CLOUD: cloudUpd(x, y, i); return;
     case FIRE: fireUpd(x, y, i); return;
     case ICE: iceUpd(x, y, i); return;
     case PLANT: plantUpd(x, y, i); return;
@@ -2710,8 +2711,9 @@ function seedCloud(d) {
     if (!cloudAt(x0, y + 1)) continue;
     for (let dy = -1; dy <= 1 && cloudBank > 0; dy++) for (let k = 0; k < len - Math.abs(dy) * 2 && cloudBank > 0; k++) {
       const x = x0 + d * (k + Math.abs(dy)), j = (y + dy) * W + x;
-      if (x < 0 || x >= W || type[j] !== 0) continue;
-      spawn(j, CLOUD); life[j] = Math.min(cloudBank, dy ? 3 + ri(4) : 7 + ri(5)); cloudBank -= life[j];
+      if (x < 0 || x >= W || type[j] !== 0 || veil[j]) continue;
+      const v = Math.min(cloudBank, dy ? 3 + ri(4) : 7 + ri(5));
+      cloudPut(j, v); cloudBank -= v;
     }
     return;
   }
@@ -2723,59 +2725,64 @@ function releaseBank() {
   if (cloudAt(W >> 1, 2)) { if (cloudBank > 40 && rnd() < 0.05) seedCloud(wind >= 0 ? 1 : -1); }
   else if (rnd() < Math.min(0.5, cloudBank / 300)) { const x = ri(W); if (type[x] === 0) { if (airAt(x) >= 1) rainAt(x); else if (!wideWet()) spawn(x, SNOW); cloudBank--; } }
 }
-// Clouds are a backdrop to everything but other vapour. A run that meets anything except open
-// air, steam or smoke slips behind it a cell at a time: that cell's water goes into the veil
-// under whatever hides it, moves on behind with the wind, and comes out as cloud again in open
-// air with sky behind it (not into a cave). Only open cloud rains, so rain still lands on
-// whatever a cloud is passing behind.
-const CLOUDSWAP = new Uint8Array(NT); [0, STEAM, SMOKE].forEach(t => CLOUDSWAP[t] = 1);
-let veilN = 0;
-function driftClouds() {
-  const d = wind > 0.12 ? 1 : wind < -0.12 ? -1 : 0;
-  if (veilN) driftVeil(d);
-  if (!d) return;
+/* ---------- CLOUDS ----------
+   A cloud is not in the grid. It is water held in the air behind whatever is there: veil[i] is
+   how many drops hang at cell i, be the cell open sky, a falling stone, a mountain or a cave.
+   Nothing meets a cloud, so nothing is stopped, slowed or pushed aside by one: to all that moves
+   the cell is whatever its type says, and the cloud goes on behind. It shows, and rains, where
+   the cell is empty with sky behind it (cloudOpen); passing behind anything else, or through a
+   cave, it is neither seen nor rains. It keeps its row and goes with the wind, a cell at a time,
+   and what drifts out of the window is banked (cloudBank) and comes back from upwind.
+   A chunk keeps its open cloud as CLOUD cells (as the generator makes them, and as other scales
+   read them): they are taken out of the grid as the chunk comes into the window (loadSlot) and
+   written back as it leaves (saveSlot, syncSlot); cloud that is behind something then is banked.
+   veilRow: the rows that may hold any. */
+let veilRow = new Uint8Array(0);
+function cloudPut(i, v) { const n = veil[i] + v; veil[i] = n > 250 ? 250 : n; veilRow[(i / W) | 0] = 1; }
+const cloudOpen = i => veil[i] !== 0 && type[i] === 0 && bg[i] === 0;
+// Open cloud rains from its underside, and a wisp with barely any water dries away instead of
+// hanging in the sky like a star. (Where the chunk is running: far off-screen it rains on the
+// same slow beat as everything else there.)
+function cloudsRain() {
+  const run = slotRun;
   for (let y = 0; y < H; y++) {
-    const row = y * W;
-    // (a band of slots with no cloud in it at its last census has none to move)
-    if (y % S === 0) { let any = 0; for (let bx = 0, c0 = ((y / S) | 0) * wcw * NT + CLOUD; bx < wcw && !any; bx++) any = slotCnt[c0 + bx * NT]; if (!any) { y += S - 1; continue; } }
-    let x = d > 0 ? W - 1 : 0;
-    while (x >= 0 && x < W) {
-      if (type[row + x] !== CLOUD) { x -= d; continue; }
-      const lead = x;
-      while (x >= 0 && x < W && type[row + x] === CLOUD) x -= d;
-      const tail = x + d, ahead = lead + d;
-      let from = lead;
-      if (ahead < 0 || ahead >= W) { cloudBank += life[row + lead]; spawn(row + lead, 0); from = lead - d; }
-      else if (!CLOUDSWAP[type[row + ahead]]) {
-        if (veil[row + ahead]) continue; // the hidden cloud in there has not moved on yet
-        veil[row + ahead] = Math.max(1, life[row + lead]); veilN++;
-        spawn(row + lead, 0); from = lead - d;
+    if (!veilRow[y]) continue;
+    const row = y * W, sr = ((y / S) | 0) * wcw;
+    for (let bx = 0; bx < wcw; bx++) {
+      if (!run[sr + bx]) continue;
+      for (let i = row + bx * S, e = i + S; i < e; i++) {
+        const l = veil[i];
+        if (l === 0 || type[i] !== 0 || bg[i] !== 0) continue;
+        if (l <= 2 && rnd() < 0.01) { const x = i - row; if (!(x > 0 && veil[i - 1]) && !(x + 1 < W && veil[i + 1]) && !(y > 0 && veil[i - W]) && !(y + 1 < H && veil[i + W])) { veil[i] = 0; continue; } }
+        if (l > 5) {
+          if (rnd() < (0.003 + l * 0.00006) * wetK && y + 1 < H && type[i + W] === 0 && !veil[i + W]) {
+            if (airAt(i + W) >= 1) rainAt(i + W); else if (!wideWet()) spawn(i + W, SNOW);
+            veil[i] = l - 1;
+          }
+        } else if (rnd() < 0.0002) veil[i] = 0;
       }
-      for (let p = from; d > 0 ? p >= tail : p <= tail; p -= d) swap(row + p, row + p + d);
     }
   }
 }
-// the hidden part of a cloud, leading side first so nothing moves twice
-function driftVeil(d) {
-  let left = 0;
+// The wind carries every cloud a cell along its row, leading side first so that a run moves as
+// one; what reaches the edge of the window drifts out of it.
+function driftClouds() {
+  const d = wind > 0.12 ? 1 : wind < -0.12 ? -1 : 0;
   for (let y = 0; y < H; y++) {
+    if (!veilRow[y]) continue;
     const row = y * W;
-    for (let n = 0; n < W; n++) {
+    let any = 0;
+    if (!d) { for (let i = row, e = row + W; i < e; i++) if (veil[i]) { any = 1; break; } }
+    else for (let n = 0; n < W; n++) {
       const x = d < 0 ? n : W - 1 - n, i = row + x, v = veil[i];
       if (!v) continue;
-      const t = type[i];
-      // whatever hid it is gone (dug out, burnt, fallen away): there it is
-      if (t === 0 && !bg[i]) { spawn(i, CLOUD); life[i] = v; veil[i] = 0; continue; }
-      if (t === CLOUD) { life[i] = Math.min(250, life[i] + v); veil[i] = 0; continue; }
       const nx = x + d;
-      if (d && (nx < 0 || nx >= W)) { cloudBank += v; veil[i] = 0; continue; }
-      const j = i + d, u = type[j];
-      if (d && u === 0 && !bg[j]) { spawn(j, CLOUD); life[j] = v; veil[i] = 0; }
-      else if (d && u !== CLOUD && !veil[j]) { veil[j] = v; veil[i] = 0; left++; }
-      else left++;
+      if (nx < 0 || nx >= W) { cloudBank += v; veil[i] = 0; continue; }
+      any = 1;
+      if (!veil[i + d]) { veil[i + d] = v; veil[i] = 0; }
     }
+    if (!any) veilRow[y] = 0;
   }
-  veilN = left;
 }
 
 // Which chunks of the window run this tick: those in and near the view always; one off-screen
@@ -2806,7 +2813,7 @@ function schedule() {
 function countSlot(s) {
   const c0 = s * NT, x0 = (s % wcw) * S, y0 = ((s / wcw) | 0) * S, sc = slotCnt;
   sc.fill(0, c0, c0 + NT);
-  for (let v = 0; v < S; v++) { const r = (y0 + v) * W + x0; for (let u = 0; u < S; u++) sc[c0 + type[r + u]]++; }
+  for (let v = 0; v < S; v++) { const r = (y0 + v) * W + x0; for (let u = 0; u < S; u++) { const t = type[r + u]; sc[c0 + (t === 0 && veil[r + u] !== 0 && bg[r + u] === 0 ? CLOUD : t)]++; } }
 }
 function step() {
   tick++; tk = (tick % 65535) + 1;
@@ -2832,6 +2839,7 @@ function step() {
     }
   }
   levelLiquids();
+  cloudsRain();
   heatPass();
   releaseBank();
   if (tick % 20 === 0) updateLight();
@@ -3094,10 +3102,6 @@ function special(t, i, x, y, p) {
       return (aux[i] & 1) ? LIT[LEAF * 4 + (shade[i] & 3)] : (bg[i] === 0 && i + W < N && type[i + W] === WATER ? KELPLEAF : LIT[LEAF * 4 + ((shade[i] & 1) * 2)]);
     }
     case FLOWER: return FLL[aux[i] % 6];
-    case CLOUD: {
-      const l = life[i], s = shade[i] & 1;
-      return CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + s];
-    }
     case STEAM: return mix(behind(i, p), 223, 233, 243, 0.26 + (shade[i] & 3) * 0.05);
     case SMOKE: return mix(behind(i, p), 70, 70, 78, Math.min(0.85, 0.3 + life[i] / 110));
     case GLASS: {
@@ -3279,6 +3283,7 @@ function render2D() {
       if (t === 0) {
         const b = bg[i];
         if (b) P[p] = BGL[b * 4 + bgv[i]];
+        else if (veil[i]) { const l = veil[i]; P[p] = CLOUDL[(l > 14 ? 4 : l > 7 ? 2 : 0) + (l & 1)]; }
         else {
           const sk = Math.max(NIGHTC[vx], sp), st = sk > 0.04 ? starIn(vx, vy, alt) : 0;
           if (st) {
@@ -3804,7 +3809,7 @@ function renderGL() {
           P[p] = 0;
           D[p] = lb;
         }
-        if (t === CLOUD) { const l = life[i], c = CLOUDC[(l > 14 ? 4 : l > 7 ? 2 : 0) + (shade[i] & 1)], gk = DAYC[vx]; SF[p] = pm(c[0] * gk, c[1] * gk, c[2] * DAYB[vx], 0.93); }
+        if (t === 0) { const l = veil[i]; if (l && !b) { const c = CLOUDC[(l > 14 ? 4 : l > 7 ? 2 : 0) + (l & 1)], gk = DAYC[vx]; SF[p] = pm(c[0] * gk, c[1] * gk, c[2] * DAYB[vx], 0.93); } }
         else if (t === FIRE) {
           G[p] = GLOW_FIRE;
           const l = life[i];
@@ -6006,10 +6011,11 @@ function loadSlot(bx, by, inPlace) {
     vel.fill(0, wrow, wrow + S); stamp.fill(0, wrow, wrow + S); veil.fill(0, wrow, wrow + S);
     for (let u = 0; u < S; u++) {
       const i = wrow + u, lx = wox + x0 + u, hz = c.hz[cr + u];
+      if (type[i] === CLOUD) { veil[i] = life[i] || 1; veilRow[gy] = 1; type[i] = 0; life[i] = 0; aux[i] = 0; } // (its cloud comes out of the grid)
       const Y = (ly + 0.5) * sc, E = c.colE[u], a = amb[i] = airT(c.colT[u], E, Y);
       // open air comes in at today's air temperature (a chunk keeps it without the day's swing),
       // rather than spending its first few hundred ticks drifting there
-      if ((type[i] === 0 || type[i] === CLOUD) && temp[i] - a < 3 && a - temp[i] < 3) temp[i] = a + dayVar;
+      if (type[i] === 0 && temp[i] - a < 3 && a - temp[i] < 3) temp[i] = a + dayVar;
       gref[i] = hz ? HZT[hz] : deepT(Y + E, a);
       bgv[i] = BGPAT[(hash2(lx >> 1, ly >> 1) >>> 5) % 9];
     }
@@ -6023,11 +6029,14 @@ function saveSlot(bx, by) {
   const c = winChunks[by * wcw + bx], x0 = bx * S, y0 = by * S;
   for (let v = 0; v < S; v++) {
     const wrow = (y0 + v) * W + x0, cr = v * S;
-    for (let u = wrow; u < wrow + S; u++) if (veil[u]) { cloudBank += veil[u]; veil[u] = 0; } // cloud hidden here comes back from upwind
-    if (!c) continue; // a slot still waiting to load holds nothing else
-    c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
-    c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
-    c.bg.set(bg.subarray(wrow, wrow + S), cr);
+    if (c) {
+      c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
+      c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
+      c.bg.set(bg.subarray(wrow, wrow + S), cr);
+    }
+    // its open cloud goes with it, as cells; cloud behind something here (or over a slot still
+    // waiting to load) comes back from upwind
+    for (let u = wrow; u < wrow + S; u++) { const v = veil[u]; if (!v) continue; if (c && type[u] === 0 && !bg[u]) { c.type[cr + u - wrow] = CLOUD; c.life[cr + u - wrow] = v; } else cloudBank += v; veil[u] = 0; }
   }
   if (!c) return;
   if (slotChanged(bx, by, c)) { c.stored = true; if (SUM_STRICT) c.dirty = true; }
@@ -6118,6 +6127,7 @@ function shiftWindow(dx, dy) {
     wcy0 += dy; woy = wcy0 * S;
     for (let bx = 0; bx < wcw; bx++) pendSlot(bx, enter);
   }
+  veilRow.fill(1);
   // loose things in flight and the pointer move with the grid
   const sx = dx * S, sy = dy * S;
   let w = 0;
@@ -6372,6 +6382,7 @@ function syncSlot(s) {
     c.type.set(type.subarray(wrow, wrow + S), cr); c.life.set(life.subarray(wrow, wrow + S), cr); c.aux.set(aux.subarray(wrow, wrow + S), cr);
     c.shade.set(shade.subarray(wrow, wrow + S), cr); c.temp.set(temp.subarray(wrow, wrow + S), cr); c.edit.set(edit.subarray(wrow, wrow + S), cr);
     c.bg.set(bg.subarray(wrow, wrow + S), cr);
+    for (let u = 0; u < S; u++) { const v = veil[wrow + u]; if (v && type[wrow + u] === 0 && !bg[wrow + u]) { c.type[cr + u] = CLOUD; c.life[cr + u] = v; } } // (its open cloud, as cells)
   }
   c.enc = null;
 }
@@ -6854,6 +6865,7 @@ function paintCell(i, e, p) {
   if (e === FISH && mfOn) { if (rnd() < p * 0.5) { const y = (i / W) | 0; mfAdd(i - y * W, y, 0.85, FISH_ADULT * 1024, 1); } return; }
   if (e === 0) {
     if (t) spawn(i, 0);
+    veil[i] = 0; // (and whatever cloud is there)
     // (a wood or a town rubbed out at the wide scales leaves its mark, so the closer scales take
     // their trees or buildings away, and nothing else: see FELL_W)
     if ((t === FOREST || t === TOWN) && tierOf(level) === 2) edit[i] = fellE(edit[i], t === TOWN ? FELL_T : FELL_W); else touch(i);
@@ -7295,12 +7307,11 @@ function hoverText() {
 }
 function hoverName(i) {
   const t = type[i];
-  if (!t) return bg[i] ? ['', 'EARTH', 'STONE', 'SAND'][bg[i]] + ' (BACKDROP)' : 'SKY';
+  if (!t) return bg[i] ? ['', 'EARTH', 'STONE', 'SAND'][bg[i]] + ' (BACKDROP)' : veil[i] ? 'CLOUD · ' + veil[i] + ' DROPS' : 'SKY';
   if (t === PLANT) return SP_NAME[aux[i] & 7] + (life[i] > 0 ? ' · GROWING' : '');
   if (t === GEN && aux[i] === LAVA && shade[i] === 1) return 'VOLCANO VENT · ' + (eruption() ? 'ERUPTING' : 'QUIET');
   if (t === GEN) return 'GEN → ' + (aux[i] ? LABEL[aux[i]] : 'EMPTY (TOUCH IT WITH SOMETHING)') + (aux[i] === BEE && vel[i] ? ' · ' + vel[i] + ' NECTAR' : '');
   if (t === CAVES) return aux[i] & 1 ? 'CAVES · FLOODED' : 'CAVES';
-  if (t === CLOUD) return 'CLOUD · ' + life[i] + ' DROPS';
   if (t === FLOWER) return 'FLOWER · ' + life[i] + ' SEEDS';
   if (t === FIRE) return (aux[i] & ANCH) ? 'FIRE · BURNING FUEL' : 'FIRE';
   if (t === SAND && aux[i]) return 'WET SAND';
@@ -7346,7 +7357,7 @@ function updHud(now) {
 const VCNT = new Uint32Array(NT);
 function viewCounts() {
   VCNT.fill(0);
-  for (let y = Math.max(0, offY); y < Math.min(H, offY + VH); y++) { const r = y * W; for (let x = Math.max(0, offX); x < Math.min(W, offX + VW); x++) VCNT[type[r + x]]++; }
+  for (let y = Math.max(0, offY); y < Math.min(H, offY + VH); y++) { const r = y * W; for (let x = Math.max(0, offX); x < Math.min(W, offX + VW); x++) { const t = type[r + x]; VCNT[t === 0 && veil[r + x] !== 0 && bg[r + x] === 0 ? CLOUD : t]++; } }
   return VCNT;
 }
 let raf = 0, last = 0, acc = 0, tickAvg = 0, tuneN = 0, pourAcc = 0, slowN = 0;

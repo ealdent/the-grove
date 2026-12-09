@@ -1286,3 +1286,42 @@ instead of turning back to sky and the building rests on just the cave".
   over (older behaviour, by `zoomMemo`).
 - The sim's sunlight is still one hour for the whole window.
 - Not tried on phones, Safari or Firefox.
+
+## Clouds touch nothing; a wider scale that holds the whole planet; the core (2026-12-09, evening)
+
+Jason: "add wider scales so the whole planet fits and draw the core", and, with a screenshot
+of ice dropped over a cloud at 1/25x in Frostbound: "dropping ice through a cloud causes the
+ice to get stopped by the cloud and then it slowly passes through it. clouds shouldn't be
+interacting with anything".
+
+### Clouds are not in the grid
+- [x] A cloud was a cell of gas. Everything that fell met it as a fluid to sink through: speed
+  lost, a cell a tick at best, the cloud churned upward past it. Now a cloud is water held
+  behind the grid (`veil`, which used to hold only the part of a cloud that was behind
+  something): to everything that moves the cell is what its type says, and nothing is
+  stopped, slowed or pushed by a cloud. `cloudsRain` (once a tick: rain from the underside,
+  wisps dry away) and `driftClouds` (the wind, a cell along the row) replace the cell rule.
+- [x] A chunk still keeps its open cloud as `CLOUD` cells, as the generator makes them and
+  as other scales read them: taken out of the grid in `loadSlot`, written back in `saveSlot`
+  and `syncSlot`. No save format change.
+- [x] The brush paints through cloud; the eraser rubs cloud out; the census, the hover text and
+  both pictures read the layer.
+- [x] Three ways ice could hang in the air, found filming the report: a second disc poured
+  where the first had just been waited four seconds to be let go (the cell's stamp from the
+  first, `iceT`); a falling piece that met a snowflake "landed" on it; and ice in the air over
+  a falling flake was held by it. New ice is looked at afresh; `lies(j)` asks whether loose
+  stuff under ice is itself lying on anything; a piece that has landed is asked again at once
+  if what it landed on goes.
+
+| | before | after |
+|---|---|---|
+| ice, sand, water dropped through a cloud 51 rows deep, against the same block in clear air | lands 45..48 ticks later (107 against 60 at 1x) | row for row the same, lands the same tick |
+| the cloud afterwards | holed and smeared upward | every cell and every drop as it was |
+| ice poured with the brush held, 1/25x | discs after the first hang 4 s | gone from the brush within 10 ticks of lifting it |
+| real mouse, Frostbound 1/25x, ice over a cloud, 4 s on | 75 of 80 cells still in the cloud | all on the ground, cloud untouched |
+
+- Tests: `nh-clouds.mjs` (34 checks, in `runall.sh`), `cloudtest`/`cloudisle` rewritten for
+  the layer, `cloudice.mjs` (real mouse, old build beside new, `out/cloudice/sheet.jpg`).
+  Engine 26 of 26, browser 21 of 21 (`newfeat`'s vine check failed once in the run and passed
+  3 of 3 on rerun in both builds: its wooden beam in mid-air came down by chance of timing;
+  the beam is rock now).
