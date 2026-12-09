@@ -1060,7 +1060,8 @@ Old build beside new, same scripts (ticks; 60 a second):
 
 | | before | after |
 |---|---|---|
-| tilted lake, 240 wide, level within a cell (1x / 5x) | 940 / not in 6,000 | 20 / 30 |
+| tilted lake, 240 cells wide, level within a cell (1x / 5x) | 940 / 930 | 20 / 30 |
+| the same real lake: 48 wide at 1x / 240 wide at 5x | 37 / 950 | 10 / 20 |
 | the same of oil / of fresh lava | 1,180 / never | 60 / 100 |
 | lake fed at one end: most it is out of level | 23 cells and rising | 2 |
 | two pools joined under a wall | never | 20 |
