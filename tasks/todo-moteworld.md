@@ -1190,3 +1190,99 @@ Old build beside new (ticks; 60 a second):
 - The sim's sunlight is one hour for the whole window (the picture's is per column).
 - The canvas fallback (`?gl=0`) lights the whole view by its middle.
 - Rock and basalt still stay where they are put. Brick, timber and glass no longer do.
+
+## The land is a ring, the planet is drawn round; nothing rests on a cave (2026-12-09)
+
+Jason: "make the land wrap into a ring and draw the planet round", and: with open cave under
+a building, cut the building off from everything with no ground left, "the cave stays visible
+instead of turning back to sky and the building rests on just the cave".
+
+### Nothing rests on a cave at 1/125x (`223dc22`)
+- [x] At 1/125x a cave is one solid `CAVES` cell drawn as cave backdrop (its openings are too
+  small to be cells there). It looked open and held a building up. Now a `CAVES` cell with
+  something built over it, or with a place over it that a hand has rubbed out, and no roof of
+  its own, opens (`cavesOpen`, every 20 ticks over slots that hold caves): air, or water if it
+  was a wet cave, and the hole runs on down through the cells under it.
+- [x] `CAVES` is no longer a footing (`FOOT`), and is not land for laying woods and towns.
+- [x] A bomb wakes the cells it empties, so what stood over the hole is looked at again.
+- [x] Caves that lose their cover by themselves (snow sliding off) stay as they are: first try
+  opened those too, and two meadow caves a world opened untouched.
+
+### The land is a ring (`afc9272`)
+- [x] The planet is 5,500,000 cells round at 1x (it was 6,250,000 for the hour only): 5,000
+  regions, 44 chunk columns at 1/3125x, a whole number at every scale. Radius 875,352. (This
+  commit put the world's floor at 875,000 down, just short of the planet's middle; the round
+  picture moved it to the top of the core, below.)
+- [x] The generator's noise is periodic: every lattice is unchanged except the one cell at the
+  far side from column 0, which is stretched or shrunk to close (0.5 to 1.5 of a wavelength).
+  Land near home is bit for bit what it was. Regions, biomes, climate, trees, dunes, features
+  are looked up by their place on the ring.
+- [x] Chunks are stored by their column on the ring (`ringCX`); the window runs unbroken across
+  the far side and is counted from the start again when it has gone a turn (`ringFrame`);
+  neighbours across the join read each other (`lvAt`, `winX`); saves keep only columns on the
+  ring and rows over the floor. `GEN_V` 11.
+
+### The planet is drawn round (GPU picture)
+- [x] From 1/125x out (where the land's line sags a cell and a half by the sides of the view)
+  the picture rolls the land up round the planet's middle (`bend`, `picRect`, `withPicture`):
+  the screen is painted from a rectangle of the window wider than the view, by the same paint
+  code, and the shader does the rolling. At 1/3125x it is the limb of a planet.
+- [x] The pointer is unrolled (`viewOf`), so every tool works where it points; the tool's ring
+  and ghosts are drawn into an overlay that is rolled up with the land.
+- [x] Zoom keeps the place under the pointer through a change of how tightly the land is rolled
+  (`zoomBy` takes the pointer's place on the screen; closed form for the new camera).
+- [x] The sun, moon and stars keep their places on the screen; the horizon they rise over is
+  the round limb.
+- [x] What the picture shows beyond the view's own columns is loaded but not made to run
+  (`slotPic`): it runs when something in it stirs, like anything off-screen.
+- [x] Far down, the hour overhead does not change the light (from 1/20 to 1/4 of the way to
+  the planet's middle): a hot mantle is lit the same at midnight.
+- [x] **The world's floor is the top of the planet's core**: 375,000 cells down (it was
+  875,000, the middle), so the core is the inner 57% of the radius, a little more than the
+  Earth's. With cells all the way to the middle the columns pinched to a point: at 1/3125x the
+  mantle's pockets drew as rays, the day and night columns met in a hard line, and at 1/625x
+  and 1/125x a view near the middle needed a quarter of the planet's columns and got a wedge
+  with black either side. At the floor now a cell of the screen spans 1.75 columns at most and
+  the view reads under twice its own width of land, which the window is sized to hold
+  (`picReach`). Nothing of the core is ever on the screen at these scales (the lowest point
+  shown is the floor, at the bottom middle); from deep space it will have to be drawn.
+- [x] Words: the page, its card and the README no longer call the world endless.
+
+### Review
+
+| | before | after |
+|---|---|---|
+| a town at 1/125x over caves, the ground between rubbed out | stands on the cave, cave backdrop stays | comes down; the caves under it open to sky; rubble rests 2 cells lower |
+| caves in untouched worlds (8 worlds, 600 ticks) | - | 0 open by themselves |
+| pan one way at 1/3125x for 1,760 cells | new land for ever | the same land, with a rock mark left there |
+| land near home against the build before the ring (8 worlds, 6 scales) | - | 0 cells different |
+| land out to 1,250,000 cells against the old build (3 worlds, every scale) | - | identical |
+| step in the land's height across the join | - | 0.03..0.15 cells |
+| picture at 1/3125x | the rim unrolled: a flat strip | the limb of a planet |
+| rock put down by the brush at five points of the round picture | - | shows 0.07..0.28 cells from the pointer |
+| Ctrl+wheel at the far left and far right, 1/3125x in to 1/25x and back | - | the place under the pointer stays within 1.6 cells of the closer scale |
+| view on the floor at 1/625x (first try, floor at the planet's middle) | a wedge of land, black either side | the whole view; every window size tried keeps the screen inside loaded land |
+| frame work, median ms, flat build / round: 1/125x at the land | 3.1 | 3.3 |
+| ... 1/125x, 1/625x, 1/3125x with the view on the floor | 3.5 / 5.0 / 4.4 | 5.0 / 6.4 / 4.7 (worst frame 8.8) |
+
+- Suites on the final build: engine 25 of 25 (`runall.sh node`, now with `nh-floorsave`), browser
+  21 of 21 (with `roundshot`, `roundzoom`), `roundfit` at five window sizes, real-mouse
+  `builtshot`, `layshot`, `fluidshot`, fuzz seeds 1 2 3 4 5 9 11 and live-input fuzz 3 7 clean.
+  (The fuzzer flagged "loaded slot has no chunk" on two seeds: its lookup hook `chunkAt` did
+  not count columns round the ring. Fixed in the hook; the game was right.)
+- Old saves: one saved by the ring build with the view deep in what is now the core opens
+  with the view on the floor, nothing kept from under it, marks over the floor in place.
+
+### Not done
+- No scale wider than 1/3125x: the planet is 560 cells across there and the view about 400,
+  so the whole disc is never on the screen. Deep space wants wider scales, and those will
+  have to draw the core (at these scales it is never on the screen).
+- The canvas fallback (`?gl=0`) stays flat. A view wider than the planet (aspect past about
+  3:1 at 1/3125x) stays flat; a narrow view (phone upright) is flat at 1/125x, where the sag
+  is under a cell and a half.
+- A drag pans the unrolled land by the pointer's travel: exact at the middle of the screen,
+  a little off toward the sides of the round picture.
+- Zooming straight back the way the view came returns to that view whatever the pointer is
+  over (older behaviour, by `zoomMemo`).
+- The sim's sunlight is still one hour for the whole window.
+- Not tried on phones, Safari or Firefox.

@@ -363,3 +363,33 @@ Three corrections from Jason in one round, each a thing an earlier round of mine
 - My test suites built their fixtures out of brick and glass in mid-air. When a rule changes
   what stands, the tests that fail are telling the truth: fix the fixture (rock, or a foot on
   the ground), not the rule.
+
+## Moteworld: a stand-in that looks open has to act open; "not done" is the next request (2026-12-09)
+
+- **A building rested on a cave** (Jason: "the cave stays visible instead of turning back to
+  sky and the building rests on just the cave"). At 1/125x a cave is one solid cell drawn as
+  cave backdrop, and last round's support rule counted it as footing. A cell that stands in
+  for something has to behave as the thing it shows: if it draws as open space, nothing rests
+  on it. When adding a rule about what holds things up, list every cell type that is drawn as
+  empty and check each against the rule.
+- **My first fix opened caves nobody touched.** "Open a cave with no roof" also fired when
+  snow slid off a cave by itself. Count what a new rule would change in untouched generated
+  worlds over time (200 and 600 ticks, several worlds), not only at the first tick.
+- **The ring and the round picture were on last round's "not done" list.** They were the next
+  message. That list is the queue: say plainly what the next round costs, and expect it.
+- **I overwrote a test by reusing its file name** (`nh-ring.mjs` was the fish-ring test). Look
+  for the name before writing a new file in a folder of tests; the suite list still called
+  it, so the old test would have silently become mine twice.
+- **A picture that bends the land needs every reader of screen coordinates checked.** The
+  pointer, the tool ring, the zoom anchor and the loaded region all assumed the screen was
+  the view. The zoom-back memo also hid a broken anchor in my first test (it returns the old
+  view whatever the pointer is over): move the view before testing an anchor.
+- **Try the new picture at every scale it applies to, at its extreme camera, before the suite
+  run.** I looked at the round planet's middle only at 1/3125x. At 1/625x the same pan gave a
+  wedge of land with black either side (the view needed a quarter of the planet's columns),
+  and I found it by luck from a screenshot I had taken and not opened. I then spent an hour
+  filtering the pinch at the middle (angular means, spread glow) before seeing that the fault
+  was the design: cells running to the planet's middle. Moving the floor to the top of a core
+  removed the pinch, the hard day/night line and the wedge together, and the filter code went
+  out again. When a fix needs a second and a third patch for the same place, question the
+  thing being patched.
