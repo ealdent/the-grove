@@ -3147,7 +3147,6 @@ Object.assign(STAMPS, {
   'PLANT CELL': ['  CCCC  ', ' CllllC ', 'CllllllC', 'CllnnllC', 'CllnnllC', 'CllllllC', ' CllllC ', '  CCCC  '],
   DROPLET: ['   www   ', ' wwwwwww ', 'wwwuwwwww', 'wwwwwwaww', 'wwawwwuww', 'wwwwwwwww', ' wwwwwww ', '   www   '],
   'GRAIN PILE': ['    ggg    ', '  ggggggg  ', ' ggg ggggg ', 'ggggggg ggg', 'ggg ggggggg', 'ggggggggggg'],
-  VILLAGE: ['T  T   T  T', 'TTTT T TTTT', 'TTTTTTTTTTT'],
   DAM: ['WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW', 'WW'],
   // a hill of soil on a rock base with a rocky shore, its woods one cell deep over the hill at any
   // size (f: woods on top, soil under them). Woods any deeper are trees standing on trees up close.
@@ -3160,6 +3159,8 @@ const STAMP_CH = { W: WALL, G: GLASS, D: WOOD, R: ROCK, S: SOIL, A: SAND, w: WAT
 // what a stamp's letter is in row a of its sc x sc square
 const stampType = (ch, a) => ch === 'f' && a ? SOIL : STAMP_CH[ch];
 function stampCells(name, cx, by, sc, fn) {
+  // (a village is no fixed shape: it is laid along the land, wider and much taller with the size)
+  if (name === 'VILLAGE') { const hw = 4 + ((size / 6) | 0); layCells(cx - hw, cx + hw, cx, by, TOWN, hw, i => fn(i % W, (i / W) | 0, i, 'T', 0)); return; }
   const rows = STAMPS[name], h = rows.length, w = rows[0].length;
   const x0 = Math.round(cx - (w * sc) / 2), y0 = by - h * sc + 1;
   for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) {
@@ -3687,6 +3688,20 @@ function fleckAt(X, Y, s, C) {
     if (hit) { OT = FISH; OL = l; OA = ax; return; }
   }
 }
+// One tree at a cell, as fine as the cell is: its trunk (with bark from 5x in) and its crown (single
+// leaves on their twigs at 25x). True where the tree is, whether or not it left anything there (OT).
+function treeCell(t, X, Y, s, Xc, Yc) {
+  const dx = X - t.x - 1;
+  if (Y < t.base && Y >= t.base - t.th && near(dx, 1, s)) { OT = PLANT; OA = SP_TREE; if (s < 0.5) bark(X, Y, dx); return true; }
+  if (t.conifer) {
+    const top = t.base - t.th - 3;
+    if (Y >= top && Y < t.base - 4 && Math.abs(dx) < (Y - top) * 0.42 + 1) { if (s > 0.05 || !leafMosaic(X, Y, 2.4)) { OT = LEAF; OA = 1; } return true; }
+  } else {
+    const dy = Y - (t.base - t.th), q = dx * dx / (t.rx * t.rx) + dy * dy / (t.ry * t.ry);
+    if (q <= 1 && !(q > 0.7 && (h3(Xc, Yc, 405) & 3) === 0)) { if (s > 0.05 || !leafMosaic(X, Y, 1)) { OT = LEAF; OA = 1; } return true; }
+  }
+  return false;
+}
 function cellAt(X, Y, s, C) {
   OT = 0; OA = 0; OL = 0; OBG = 0; OHZ = 0;
   const Xi = Math.floor(X), Yi = Math.floor(Y), Xc = Math.floor(X / s), Yc = Math.floor(Y / s), h = C.h, b = C.b, R = C.R;
@@ -3713,18 +3728,7 @@ function cellAt(X, Y, s, C) {
       else if (s >= 1.5) fleckAt(X, Y, s, C);
       return;
     }
-    for (const t of C.trees) {
-      if (t.base > C.shadeY) continue; // in an island's shadow
-      const dx = X - t.x - 1;
-      if (Y < t.base && Y >= t.base - t.th && near(dx, 1, s)) { OT = PLANT; OA = SP_TREE; if (s < 0.5) bark(X, Y, dx); return; }
-      if (t.conifer) {
-        const top = t.base - t.th - 3;
-        if (Y >= top && Y < t.base - 4 && Math.abs(dx) < (Y - top) * 0.42 + 1) { if (s > 0.05 || !leafMosaic(X, Y, 2.4)) { OT = LEAF; OA = 1; } return; }
-      } else {
-        const dy = Y - (t.base - t.th), q = dx * dx / (t.rx * t.rx) + dy * dy / (t.ry * t.ry);
-        if (q <= 1 && !(q > 0.7 && (h3(Xc, Yc, 405) & 3) === 0)) { if (s > 0.05 || !leafMosaic(X, Y, 1)) { OT = LEAF; OA = 1; } return; }
-      }
-    }
+    for (const t of C.trees) if (t.base <= C.shadeY && treeCell(t, X, Y, s, Xc, Yc)) return; // (not in an island's shadow)
     if (C.isls.length) {
       // (springs first, so grass does not take their cell; grass and hanging vines only where the light reaches)
       for (const f of R.falls) if (near(X - f.x, 0.5, s) && Y >= f.y && Y < f.y + Math.max(1, s) && gdev(X, Y, f.x, f.y + 0.5, s)) { OT = GEN; OA = WATER; OL = 6; OSH = 0; return; }
@@ -4272,22 +4276,53 @@ function getChunk(L, cx, cy) {
   if (!c) { c = genChunk(L, cx, cy); m.set(k, c); }
   c.seen = ++useClock;
   // with nothing coarser changed, the levels above are pure generation and already agree
-  if (L < LV_MAX && ancestorStored(L, cx, cy)) reconcile(c);
+  if (L < LV_MAX && !c.busy && ancestorStored(L, cx, cy)) reconcile(c);
   return c;
 }
 // bring a chunk in step with the coarser cells above it
+// (busy: a wood or a town being drawn may look at, or reach into, the chunks next door, which in
+// turn look back; depth: what was worked out about them is kept until the outermost one is done)
+let recDepth = 0;
 function reconcile(c) {
+  c.busy = true;
+  if (!recDepth++) { WGEO.clear(); DRAWN.clear(); NATST.clear(); AC = null; CANDK = ''; }
+  try { reconcile1(c); } finally { c.busy = false; recDepth--; }
+}
+function reconcile1(c) {
   ensureSig(c);
   const p = getChunk(c.L + 1, Math.floor(c.cx / 5), Math.floor(c.cy / 5));
   const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S, cross = tierOf(c.L) !== tierOf(p.L);
+  let later = null;
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
-    const k = v * CB + u, pj = (oy + v) * S + ox + u, pt = under(p.type[pj], c.L), now = pt | (p.edit[pj] << 8), old = c.sig[k];
+    const k = v * CB + u, pj = (oy + v) * S + ox + u, pt = under(p.type[pj], c.L), pe = p.edit[pj], now = pt | (pe << 8);
+    let old = c.sig[k];
     if (now === old) continue;
+    const ot = old & 255, fell = c.L <= 0 && c.L >= -2 && pe > 240 && pe !== old >> 8;
+    // (a wood or a town is gone from over this block: its trees or buildings here go with it)
+    if (fell) fellBlock(c, u, v, pe);
+    // Woods and towns lie on the land (see below): they are drawn once the ground is in place,
+    // and so is the block of a closer level that a tree or a building of theirs stands in.
+    if (c.L >= 1 ? pt === FOREST || pt === TOWN : c.L >= -2 && pe !== old >> 8 && picOwns(c.L + 1, p.cx * S + ox + u, p.cy * S + oy + v, pt, ot)) {
+      (later || (later = [])).push(k, old); c.sig[k] = now;
+      continue;
+    }
+    // One that is gone (erased, burnt, withered) takes what it was with it, and nothing else: where
+    // nothing took its place the land it lay on is not redrawn as a square of air.
+    // (rubbed out by hand it says so itself, to a chunk that never saw it or has been made again)
+    const tomb = c.L >= 1 && pe > 240 && pe < FELL_M && pe !== old >> 8 && (pt === 0 || CAT[pt] === C_GAS) && ot !== FOREST && ot !== TOWN;
+    if (c.L >= 1 && (ot === FOREST || ot === TOWN || tomb)) {
+      (later || (later = [])).push(k, tomb ? (pe >= FELL_T ? TOWN : FOREST) | (old & 0xff00) : old);
+      if (pt === 0 || CAT[pt] === C_GAS) { c.sig[k] = now; continue; }
+    }
+    if (fell) { // (the mark is no hand's: what else changed, if anything, comes down as it would have)
+      old = ot | (pe << 8);
+      if (now === old) { c.sig[k] = now; blockMaj(c, u, v, !cross); c.bmaj[k] = MAJ; c.enc = null; continue; }
+    }
     const own = pt === p.type[pj], pa = own ? p.aux[pj] : p.aux[pj] & 1, pl = own ? p.life[pj] : 0;
     // hard: painted by hand, or something solid came or went. Otherwise (water finding its level,
     // sand sliding, snow settling) what is solid here stays, in its own detail: this level's rock
     // is not redrawn as a square of water because a cave above it flooded.
-    const hard = p.edit[pj] !== old >> 8 || CAT[pt] === C_STATIC || CAT[old & 255] === C_STATIC;
+    const hard = pe !== old >> 8 || CAT[pt] === C_STATIC || CAT[ot] === C_STATIC;
     // (going microscopic everything is redrawn: there the solid cells are what the stuff is made of)
     if (cross) refineBlock(c, u, v, pt, pa, p.temp[pj], !p.bg[pj], c.L === 1 && !hard);
     else if (p.edit[pj] === old >> 8 && plantsOwn(old & 255, pt)) { c.sig[k] = now; c.enc = null; continue; }
@@ -4309,6 +4344,465 @@ function reconcile(c) {
     blockMaj(c, u, v, !cross); c.bmaj[k] = MAJ;
     c.enc = null;
   }
+  if (later) for (let q = 0; q < later.length; q += 2) lieBlock(c, p, later[q], later[q + 1], ox, oy, cross);
+}
+/* ---------- woods and towns: one thing lying on the land, at every scale ----------
+   From 1/25x out a wood is a cell on the land and a town is its buildings' height in cells.
+   Neither is ever a slab of itself. Coming down a level within the wide scales they are laid
+   along that level's own surface; from 1/5x in they are trees and buildings standing on the real
+   ground, each worked out once from its 1/25x cell and drawn at every closer scale as fine as
+   that scale is (the world's own trees: bark, twigs and single leaves). Where the ground lies
+   under each is found once, at 1/5x, and kept in the 1/25x cell (its aux), so every scale stands
+   it in the same place. */
+// A cell of any level by its own coordinates, wherever it is kept: its chunk, or the window while
+// the chunk is live there (AW). False past the top or the bottom of the world.
+let AC = null, AI = 0, AW = false;
+function lvAt(L, gx, gy) {
+  if (gy < rowMin(L) || gy >= rowMax(L)) return false;
+  const cx = Math.floor(gx / S), cy = Math.floor(gy / S);
+  if (!(AC && AC.L === L && AC.cx === cx && AC.cy === cy)) AC = getChunk(L, cx, cy);
+  AW = AC.win;
+  AI = AW ? (gy - woy) * W + gx - wox : (gy - cy * S) * S + gx - cx * S;
+  return true;
+}
+const lvT = () => AW ? type[AI] : AC.type[AI];
+// (own: the chunk being brought into step, which can be worked out again; any other chunk drawn
+// into has to be kept, or what reached into it would be lost with it)
+function lvPut(t, a, sh, own) {
+  if (AW) { type[AI] = t; aux[AI] = a; life[AI] = 0; shade[AI] = sh; vel[AI] = 0; stamp[AI] = tk; wake(AI); return; }
+  AC.type[AI] = t; AC.aux[AI] = a; AC.life[AI] = 0; AC.shade[AI] = sh; AC.enc = null;
+  if (AC !== own) AC.stored = true;
+}
+function lvEdit(e, own) {
+  if (AW) { edit[AI] = e; return; }
+  if (AC.edit[AI] === e) return;
+  AC.edit[AI] = e; AC.enc = null;
+  if (AC !== own) AC.stored = true;
+}
+const wide2 = (X2, Y2) => lvAt(2, X2, Y2) ? lvT() : 0;
+// the blocks under something drawn straight into a level keep their majority as it now stands,
+// so what was drawn is not folded up as if the land had changed
+const SCR = { L: 0, type: new Uint8Array(S * S), temp: new Float32Array(S * S), bg: new Uint8Array(S * S) };
+function majFix(L, gx0, gy0, gx1, gy1) {
+  if (L >= LV_MAX) return;
+  const dev = tierOf(L) === tierOf(L + 1);
+  for (let by = Math.floor(gy0 / 5); by <= Math.floor(gy1 / 5); by++) for (let bx = Math.floor(gx0 / 5); bx <= Math.floor(gx1 / 5); bx++) {
+    if (by * 5 < rowMin(L) || by * 5 >= rowMax(L)) continue;
+    const c = getChunk(L, Math.floor(bx / CB), Math.floor(by / CB)), u = bx - c.cx * CB, v = by - c.cy * CB;
+    if (c.win) {
+      SCR.L = L;
+      const i0 = (by * 5 - woy) * W + bx * 5 - wox;
+      for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) SCR.type[(v * 5 + b) * S + u * 5 + a] = type[i0 + b * W + a];
+      blockMaj(SCR, u, v, dev);
+    } else blockMaj(c, u, v, dev);
+    c.bmaj[v * CB + u] = MAJ;
+  }
+}
+// Within the wide scales: under a wood's or a town's cell, the level below gets one cell of wood
+// on its own surface in each column, or a building's height of town (a town seen from 1/125x is a
+// skyline at 1/25x, huts to towers; further out a cell is as tall as any building). What is
+// already there is left alone: the land keeps its shape.
+function layWide(L, PX, PY, pt, own) {
+  if (pt === TOWN && lvAt(L + 1, PX, PY + 1) && lvT() === TOWN) return; // (an upper floor: the foot lays the building)
+  let up = 1;
+  if (pt === TOWN) while (up < 3 && lvAt(L + 1, PX, PY - up) && lvT() === TOWN) up++;
+  for (let a = 0; a < 5; a++) {
+    const gx = PX * 5 + a;
+    let r = -1e9;
+    for (let gy = PY * 5 - 1; gy <= PY * 5 + 8; gy++) {
+      if (!lvAt(L, gx, gy)) break;
+      const t = lvT();
+      if (CAT[t] === C_LIQUID || t === PEND) break;
+      if (HOLDS[t] && t !== TOWN) { r = gy - 1; break; }
+    }
+    if (r < PY * 5 - 1 || !lvAt(L, gx, r) || lvT() === pt) continue;
+    let n = 1;
+    if (pt === TOWN) {
+      if (h3(gx, PY, 973) % 9 === 0) continue; // a street
+      if (L === 2) n = Math.min(12, 1 + (h3(gx, PY, 971) % 100 < 55 ? 0 : h3(gx, PY, 972) % (5 * up)));
+    }
+    for (let k = 0; k < n; k++) {
+      if (!lvAt(L, gx, r - k)) break;
+      const t = lvT();
+      if (!(t === 0 || CAT[t] === C_GAS || t === FOREST)) break;
+      lvPut(pt, 0, h3(gx, r - k, 6) & 255, own);
+    }
+  }
+  majFix(L, PX * 5, PY * 5 - 13, PX * 5 + 4, PY * 5 + 8);
+}
+
+// Up close. A wood's 1/25x cell (X2, Y2) is one big tree or two smaller ones in the 25 cells of
+// land under it, the trees the world grows for itself (conifers in the cold); a town's column
+// of n cells is one building on its lot, a wooden house for one cell, stone for two or three,
+// a glass tower from four up. g: what was worked out, for the scales that draw it.
+const WGEO = new Map(), DRAWN = new Set();
+const HUT_ROWS = ['    D    ', '   DDD   ', '  DDDDD  ', ' DDDDDDD ', '  D   D  ', '  D G D  ', '  D   D  ', '  DDDDD  '];
+const HUT5 = [['DGD', ' D '], ['DGD', 'DDD', ' D ']]; // the two houses at 1/5x, bottom row first
+// The ground under a tree or a building: the first 1/5x row of it in a column, from three rows
+// up inside the 1/25x cell to four under it (1..8, row Y2 * 5 + 1 + code); 15: none, or water.
+function groundCode(gx, Y2) {
+  for (let r = Y2 * 5 + 2; r <= Y2 * 5 + 9; r++) {
+    if (!lvAt(1, gx, r)) break;
+    const t = lvT();
+    if (CAT[t] === C_LIQUID) break;
+    if (HOLDS[t] && t !== PEND) return r - Y2 * 5 - 1;
+  }
+  return 15;
+}
+const geoCode = (X2, Y2, sh) => lvAt(2, X2, Y2) ? ((AW ? aux[AI] : AC.aux[AI]) >> sh) & 15 : 0;
+function geoKeep(X2, Y2, v) {
+  if (!v || !lvAt(2, X2, Y2)) return;
+  if (AW) aux[AI] |= v; else { AC.aux[AI] |= v; AC.enc = null; }
+}
+function woodGeo(X2, Y2) {
+  const key = X2 + ',' + Y2;
+  let g = WGEO.get(key);
+  if (g) return g;
+  const big = h3(X2, Y2, 941) % 10 < 3, X0 = X2 * 25, trees = [];
+  blendAt(X0 + 12.5);
+  const conifer = biomeOf(bW < 0.5 ? bRA : bRB) === B_GLACIER;
+  let keep = 0;
+  for (let k = 0; k < (big ? 1 : 2); k++) {
+    const r1 = hf(X2 * 2 + k, Y2, 942), r2 = hf(X2 * 2 + k, Y2, 943), r3 = hf(X2 * 2 + k, Y2, 944);
+    // (each keeps inside its own 25 cells, crown and all, and off the cell edges: a trunk is in one 1/5x column)
+    const rx = big ? 6.2 + r1 * 2 : 4.2 + r1 * 1.8, lo = k ? 13.4 : rx + 0.8, hi = big || k ? 24.2 - rx : 11.6;
+    const cx = X0 + Math.floor(lo + r2 * (hi - lo)) + 0.3;
+    let th = big ? 13 + r3 * 5 : 9 + r3 * 7, o = geoCode(X2, Y2, 4 * k);
+    if (conifer) th = Math.min(th, (rx - 1) / 0.42 + 1);
+    if (!o) { o = groundCode(Math.floor(cx / 5), Y2); keep |= o << (4 * k); }
+    if (o < 15) trees.push({ x: cx - 1, base: (Y2 + 1) * 25 + (o - 4) * 5, th, rx, ry: rx * 0.72, conifer });
+  }
+  geoKeep(X2, Y2, keep);
+  g = { k: 1, X2, trees, r0: Y2 * 5 - 3, r1: Y2 * 5 + 11 };
+  WGEO.set(key, g);
+  return g;
+}
+// the lowest cell of the town column (X2, Y2) is in
+function townFoot(X2, Y2) { let b = Y2; while (b - Y2 < 16 && wide2(X2, b + 1) === TOWN) b++; return b; }
+// (was: the column is being redrawn where a building already stood and its ground is not known,
+// which is a town erased and put back unseen: the old building goes first, as erasing it would
+// have had it, or the ground would be looked for on its roof)
+function townGeo(X2, Yb, was, own) {
+  const key = 't' + X2 + ',' + Yb;
+  let g = WGEO.get(key);
+  if (g) return g;
+  let n = 1;
+  while (n < 16 && wide2(X2, Yb - n) === TOWN) n++;
+  // the lot is 15 or 20 cells of the 25, on a 1/5x column; a house stands inside the lot a taller
+  // building would take, so building up covers what stood there
+  const h = h3(X2, Yb, 951), w = h & 2 ? 20 : 15, x0 = X2 * 25 + ((h >>> 4) % (w > 15 ? 2 : 3)) * 5;
+  const rows = n > 1 ? null : h & 1 && w - 13 > 1 ? HOUSE_ROWS : HUT_ROWS, hx = rows ? x0 + 1 + (h >>> 12) % Math.min(4, w - rows[0].length - 1) : x0;
+  let o = geoCode(X2, Yb, 0);
+  if (!o) {
+    if (was) for (let gy = (Yb - n + 1) * 5 - 2; gy <= Yb * 5 + 16; gy++) for (let gx = X2 * 5; gx < X2 * 5 + 5; gx++) { if (lvAt(1, gx, gy) && BLDG[lvT()]) lvPut(0, 0, 0, own); }
+    o = 15;
+    for (let gx = Math.floor(x0 / 5); gx <= Math.floor((x0 + w - 1) / 5); gx++) o = Math.min(o, groundCode(gx, Yb));
+    if (o === 15) o = 4; // nothing under it: it stays where its cell is
+    geoKeep(X2, Yb, o);
+  }
+  const base = (Yb + 1) * 25 + (o - 4) * 5, top = (Yb - n + 1) * 25, trim = n > 1 ? ((h >>> 8) % 3) * 5 : 0;
+  g = { k: 2, X2, n, rows, w, x0, hx, base, top, h: base - top - trim, sp: n >= 6 ? Math.min(trim, 10) : 0, r0: (Yb - n + 1) * 5 - 1, r1: Yb * 5 + 12 };
+  WGEO.set(key, g);
+  return g;
+}
+// A building at (X, Y), a cell s across: 0 nothing, 1 a cell of it (OT), 2 its footing (only
+// where there is room for one), 3 its lot, kept clear (4: indoors). Walls and frames are as thick as
+// a cell at the scale asked, so it reads at 1/5x and is fine at 1x.
+function bldgCell(g, X, Y, s) {
+  const u = X - g.x0, v = g.base - Y;
+  if (u < 0 || u >= g.w) return 0;
+  if (v < 0) {
+    if (v <= -12 || s > 2 && g.rows) return 0;
+    if (g.rows) { const b = g.rows[g.rows.length - 1], col = Math.floor(X - g.hx); if (col < b.indexOf('D') || col > b.lastIndexOf('D')) return 0; }
+    OT = WALL;
+    return 2;
+  }
+  if (Y < g.top - (g.rows ? 5 : 0)) return 0; // (a house on high ground may stand a little over its cell)
+  if (g.rows) {
+    if (s > 2) {
+      const col = Math.floor(X / 5) - Math.floor(g.hx / 5), q = HUT5[g.rows === HOUSE_ROWS ? 1 : 0], r = Math.floor(v / 5);
+      if (col < 0 || col > 2 || r >= q.length || q[r][col] === ' ') return 3;
+      OT = q[r][col] === 'G' ? GLASS : WOOD;
+      return 1;
+    }
+    const col = Math.floor(X - g.hx), row = g.rows.length - 1 - Math.floor(v);
+    if (col < 0 || col >= g.rows[0].length || row < 0) return 3;
+    const ln = g.rows[row], ch = ln[col];
+    if (ch === ' ') return col > ln.indexOf('D') && col < ln.lastIndexOf('D') ? 4 : 3; // (indoors: no grass either)
+    OT = ch === 'G' ? GLASS : WOOD;
+    return 1;
+  }
+  const e = Math.max(1, s);
+  if (v > g.h) { // over the roof: a mast on the tallest
+    if (v <= g.h + g.sp && Math.abs(u - g.w / 2 + 0.01) <= Math.max(1, s / 2)) { OT = WALL; return 1; }
+    return 3;
+  }
+  if (g.n < 4) { // stone, a window to each bay, a wooden roof
+    if (v > g.h - Math.max(2, s)) { OT = WOOD; return 1; }
+    const win = s > 2 ? u % 10 >= 5 && v % 10 >= 5 && u < g.w - 5 : u % 5 >= 2 && u % 5 < 4 && v % 7 >= 2 && v % 7 < 5 && v < g.h - 4;
+    OT = win ? GLASS : WALL;
+    return 1;
+  }
+  // a tower: glass in a frame, floor by floor, stepped in near the top of the tallest
+  const inset = g.n >= 6 && v > g.h * 0.8 ? 5 : 0, uu = u - inset, ww = g.w - 2 * inset;
+  if (uu < 0 || uu >= ww) return 3;
+  // (at 1/5x a frame a cell thick round every pane would be a brick tower: there it is glass with a line every third floor)
+  if (s > 2) OT = v % 15 < 5 || v > g.h - e ? WALL : GLASS;
+  else OT = uu < e || ww - uu <= e || uu % 4 < e || v % 5 < e || v > g.h - e ? WALL : GLASS;
+  return 1;
+}
+// What the woods and towns in G put in a cell of level L (its own coordinates). PK: 0 nothing,
+// 1 a cell of a tree or a building (PT, PA, PS), 2 a root or a footing (only where there is room
+// for it), 3 kept clear. PZ: closer levels have something of their own to draw here. PHI: of a
+// building, more than its levelled lot (five cells) over its base, where the land is left alone.
+let PT = 0, PA = 0, PS = 0, PK = 0, PZ = false, PHI = false;
+function picAt(L, gx, gy, G) {
+  const s = scaleOf(L), X = (gx + 0.5) * s, Y = (gy + 0.5) * s;
+  PT = 0; PA = 0; PS = 0; PK = 0; PZ = L === 1; PHI = false;
+  for (const g of G) {
+    if (g.k === 2) {
+      const k = bldgCell(g, X, Y, s);
+      if (k) { PK = k; PT = k >= 3 ? 0 : OT; PA = 0; PS = h3(gx, gy, 6) & 255; PHI = g.base - Y > 5; return; }
+      continue;
+    }
+    for (const t of g.trees) {
+      const dx = X - t.x - 1, h = 1 + 1.5 * s;
+      if (dx > t.rx + h || dx < -t.rx - h || Y < t.base - t.th - Math.max(3, t.ry) - h || Y > t.base + 8 + h) continue;
+      PZ = true;
+      OT = 0; OA = 0; OSH = h3(gx, gy, 5 + level0(s)) & 255;
+      // (under it, down to the ground this scale shows: the root of the trunk)
+      if (Y >= t.base) { if (Y < t.base + 8 && near(dx, 1, s)) { if (s < 0.5) bark(X, Y, dx); PT = PLANT; PA = SP_TREE; PS = OSH; PK = 2; return; } continue; }
+      // (at 1/5x a small crown can miss every cell's middle: the cell over the trunk is leaf)
+      if (s > 2 && near(dx, 1, s) && gy === Math.ceil((t.base - t.th) / s - 0.5) - 1) { PT = LEAF; PA = 1; PS = OSH; PK = 1; return; }
+      if (treeCell(t, X, Y, s, gx, gy) && OT) { PT = OT; PA = OA; PS = OSH; PK = 1; return; }
+    }
+  }
+}
+// May the picture's cell take the place of what is there? A building levels its lot and no more:
+// a cliff or a spur of rock standing in its plot stays, in front of it (or pulling the building
+// down again would leave its shape cut into the hill).
+const picRoom = t => t === 0 || CAT[t] === C_GAS || VEG[t] === 1;
+function picOK(t) {
+  if (PHI && HOLDS[t] === 1 && !BLDG[t] && !VEG[t]) return false;
+  if (PK >= 3) return t !== 0 && (PK === 4 || !VEG[t]);
+  if (VEG[PT]) return picRoom(t);
+  return PK === 2 ? picRoom(t) || CAT[t] === C_LIQUID : t !== PT;
+}
+// the woods and towns whose trees and buildings can reach a cell of level L (1/5x to 5x)
+let CANDK = '', CANDS = [];
+function picCands(L, gx, gy) {
+  const f = L === 1 ? 1 : L === 0 ? 5 : 25, x1 = Math.floor(gx / f), y1 = Math.floor(gy / f), key = x1 + ',' + y1;
+  if (key === CANDK) return CANDS;
+  const X2 = Math.floor(x1 / 5), G = [];
+  for (let Y = Math.ceil((y1 - 11) / 5); Y <= Math.floor((y1 + 3) / 5); Y++) if (wide2(X2, Y) === FOREST) G.push(woodGeo(X2, Y));
+  for (let Y = Math.ceil((y1 - 12) / 5); Y <= Math.floor((y1 + 1) / 5); Y++) {
+    if (wide2(X2, Y) !== TOWN) continue;
+    const Yb = townFoot(X2, Y), g = townGeo(X2, Yb, false, null);
+    if (y1 >= g.r0 && y1 <= g.r1) G.push(g);
+    Y = Yb;
+  }
+  CANDK = key; CANDS = G;
+  return G;
+}
+// Is a cell of level L, changed since the level below last looked, a wood's or a town's own
+// doing? Then the level below draws its own finer part of the same tree or building there,
+// rather than taking the coarse cell as 25 of itself. (A cell changed to anything else was
+// changed by hand, and comes down as it is.)
+function picOwns(L, gx, gy, pt, ot) {
+  const G = picCands(L, gx, gy);
+  if (!G.length) return false;
+  picAt(L, gx, gy, G);
+  return PZ && (pt === ot || (PK >= 3 ? pt === 0 : PK > 0 && pt === PT));
+}
+// Draw a wood's or a town's zone at 1/5x: its five columns, from over the tallest thing in it to
+// under the deepest root. Every cell of the zone is marked (E, a number that changes only when
+// the wood or the town does), so the 1x level looks at each again and draws its own.
+const ZONE = [null];
+const zoneE = (X2, Y2, e) => 1 + ((e * 7 + (h3(X2, Y2, 961) & 63)) % 240);
+function drawZone(g, E, own) {
+  ZONE[0] = g;
+  const x0 = g.X2 * 5;
+  for (let gy = g.r0; gy <= g.r1; gy++) for (let gx = x0; gx < x0 + 5; gx++) {
+    picAt(1, gx, gy, ZONE);
+    if (!lvAt(1, gx, gy)) continue;
+    const t = lvT();
+    if (PK && picOK(t)) lvPut(PK >= 3 ? 0 : PT, PA, PS, own);
+    lvEdit(E, own);
+  }
+  majFix(1, x0, g.r0, x0 + 4, g.r1);
+}
+// do any of a laid wood's trees, or any of a town's building, still stand at 1/5x?
+function stands(lt, X2, Y2) {
+  const r0 = Y2 * 5 - (lt === FOREST ? 3 : 0), r1 = Y2 * 5 + (lt === TOWN && wide2(X2, Y2 + 1) === TOWN ? 4 : 9);
+  for (let gy = r0; gy <= r1; gy++) for (let gx = X2 * 5; gx < X2 * 5 + 5; gx++) {
+    if (!lvAt(1, gx, gy)) continue;
+    const t = lvT();
+    if (lt === FOREST ? t === LEAF || (t === PLANT && ((AW ? aux[AI] : AC.aux[AI]) & 7) === SP_TREE) : t === WOOD || t === GLASS || t === WALL) return true;
+  }
+  return false;
+}
+/* A wood or a town that is gone. Its cell at 1/25x says so to 1/5x, where its trees or its
+   buildings are taken out of its zone by what they are made of (so the ground they stood on, and
+   anything else there, stays as it is); every cell of the zone is then marked (edit marks no hand
+   makes: FELL_W.. a wood's zone, FELL_T.. a town's), and each closer scale takes its own finer
+   trees or walls out of the blocks under a marked cell. The world's own trees are whole things
+   too: one that stood in the zone goes with it, crown and all, where the crown reached out of
+   the zone as well (those cells are marked FELL_M..); one that stands outside it keeps the part
+   of its crown that hung over the zone. Within the wide scales the level below loses the cells
+   laid for it. */
+const FELL_W = 241, FELL_T = 246, FELL_M = 251;
+const fellE = (cur, base) => cur >= base && cur < base + 4 ? cur + 1 : base;
+const BLDG = new Uint8Array(NT); [WOOD, GLASS, WALL].forEach(t => BLDG[t] = 1);
+const treePart = (t, a) => t === LEAF ? !(a & 2) : t === PLANT && (a & 7) === SP_TREE;
+// the world's own trees that can reach the 1x columns XA..XB, and whether each still stands (by its
+// trunk at 1/5x, which every closer scale can see). A tree is kept in the generator's heights: a
+// column's rows lie that column's relief higher (row r of a level is the height (r + 0.5) * s + macroE).
+const NATST = new Map(), NATE = new Float64Array(5);
+function natNear(XA, XB) {
+  const o = [];
+  for (let k = Math.floor((XA - 12) / TS); k <= Math.floor((XB + 12) / TS); k++) { const t = treeAt(k); if (t) o.push(k, t); }
+  return o;
+}
+function natStands(k, t) {
+  let v = NATST.get(k);
+  if (v === undefined) {
+    v = false;
+    const gx = Math.floor((t.x + 1) / 5), r = Math.ceil((t.base - macroE((gx + 0.5) * 5)) / 5 - 0.5) - 1;
+    for (let q = 0; q < 3 && !v; q++) if (lvAt(1, gx, r - q)) v = lvT() === PLANT && ((AW ? aux[AI] : AC.aux[AI]) & 7) === SP_TREE;
+    NATST.set(k, v);
+  }
+  return v;
+}
+// a cell (of size sc, in a column of relief E) against those trees: 0 none of them, 1 part of one
+// that stands (OT, OA, OSH: the cell as that tree grew it), 2 of fallen ones only
+function natOf(nat, sc, gx, gy, E) {
+  // (the generator numbers its rows by height, not by this level's rows: its ragged edge and its shades go by that)
+  const X = (gx + 0.5) * sc, Y = (gy + 0.5) * sc + E, Yc = Math.floor(Y / sc), sh = h3(gx, Yc, 5 + level0(sc)) & 255;
+  let r = 0;
+  for (let q = 0; q < nat.length; q += 2) {
+    OT = 0; OA = 0; OSH = sh;
+    if (treeCell(nat[q + 1], X, Y, sc, gx, Yc)) { if (natStands(nat[q], nat[q + 1])) return 1; r = 2; }
+  }
+  return r;
+}
+// is a cell at 1/5x in the zone of a wood that stands?
+function inWood(gx, gy) {
+  const X2 = Math.floor(gx / 5);
+  for (let Y = Math.ceil((gy - 11) / 5); Y <= Math.floor((gy + 3) / 5); Y++) if (wide2(X2, Y) === FOREST) return true;
+  return false;
+}
+function fellBlock(c, u, v, pe) {
+  const town = pe >= FELL_T && pe < FELL_M, margin = pe >= FELL_M, gx0 = c.cx * S + u * 5, gy0 = c.cy * S + v * 5, sc = scaleOf(c.L);
+  let nat = null;
+  for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
+    const j = (v * 5 + b) * S + u * 5 + a, t = c.type[j];
+    if (town ? BLDG[t] : treePart(t, c.aux[j])) {
+      let go = true;
+      if (!town) { // (one of the world's own trees goes or stays here as it has at 1/5x)
+        if (!nat) { nat = natNear(gx0 * sc, (gx0 + 5) * sc); if (nat.length) for (let q = 0; q < 5; q++) NATE[q] = macroE((gx0 + q + 0.5) * sc); }
+        const q = nat.length ? natOf(nat, sc, gx0 + a, gy0 + b, NATE[a]) : 0;
+        go = margin ? q === 2 : q !== 1;
+        // (where it stands under a wood that is gone, its cell is its own again: trunk, leaf or a gap)
+        if (q === 1 && !margin) { c.type[j] = OT; c.aux[j] = OA; c.shade[j] = OSH; if (!OT) c.life[j] = 0; }
+      }
+      if (go) { c.type[j] = 0; c.aux[j] = 0; c.life[j] = 0; }
+    }
+    if (c.L > -2) c.edit[j] = pe;
+  }
+  c.enc = null;
+}
+// at 1/5x: rows r0..r1 of the five columns under the 1/25x column X2
+function fellZone(X2, r0, r1, town, own) {
+  const x0 = X2 * 5, X0 = X2 * 25, gone = [], kept = [];
+  if (!town) for (let k = Math.floor((X0 - 12) / TS); k <= Math.floor((X0 + 37) / TS); k++) {
+    const t = treeAt(k);
+    if (!t) continue;
+    const b = t.base - macroE((Math.floor((t.x + 1) / 5) + 0.5) * 5); // (where its foot is in this level's rows)
+    // (one that fell with another wood before is not kept: what is left of it here goes too)
+    if (t.x + 1 >= X0 && t.x + 1 < X0 + 25 && b >= r0 * 5 && b <= (r1 + 1) * 5) gone.push(k, t); else if (natStands(k, t)) kept.push(k, t);
+  }
+  // (OT, OA, OSH: the cell as the tree grew it)
+  const of = (list, gx, gy) => {
+    const X = (gx + 0.5) * 5, Y = (gy + 0.5) * 5 + macroE(X), Yc = Math.floor(Y / 5);
+    for (let q = 0; q < list.length; q += 2) { OT = 0; OA = 0; OSH = h3(gx, Yc, 5 + level0(5)) & 255; if (treeCell(list[q + 1], X, Y, 5, gx, Yc)) return true; }
+    return false;
+  };
+  for (let gy = r0; gy <= r1; gy++) for (let gx = x0; gx < x0 + 5; gx++) {
+    if (!lvAt(1, gx, gy)) continue;
+    const t = lvT(), a = AW ? aux[AI] : AC.aux[AI];
+    if (town ? BLDG[t] : treePart(t, a)) {
+      // (a standing tree of the world's own keeps its cell, as it grew: a laid tree may have stood over it)
+      if (!town && kept.length && of(kept, gx, gy)) { if (t !== OT || a !== OA) lvPut(OT, OA, OSH, own); }
+      else lvPut(0, 0, 0, own);
+    }
+    lvEdit(fellE(AW ? edit[AI] : AC.edit[AI], town ? FELL_T : FELL_W), own);
+  }
+  // the part of each fallen tree of the world's own that reached out of the zone
+  let mx0 = x0, mx1 = x0 + 4, my0 = r0;
+  for (let q = 0; q < gone.length; q += 2) {
+    const t = gone[q + 1], a = Math.floor((t.x - t.rx - 1) / 5), b = Math.floor((t.x + t.rx + 3) / 5), one = [0, t];
+    const top = Math.floor((t.base - Math.max(macroE((a + 0.5) * 5), macroE((b + 0.5) * 5)) - t.th - Math.max(3, t.ry) - 2) / 5);
+    for (let gy = top; gy <= r1; gy++) for (let gx = a; gx <= b; gx++) {
+      if (gx >= x0 && gx < x0 + 5 && gy >= r0) continue;
+      if (inWood(gx, gy)) continue; // (in a wood that still stands, what is left of its crown is that wood's)
+      const mine = of(one, gx, gy);
+      if (!lvAt(1, gx, gy)) continue;
+      if (mine && treePart(lvT(), AW ? aux[AI] : AC.aux[AI])) lvPut(0, 0, 0, own);
+      const e = AW ? edit[AI] : AC.edit[AI];
+      lvEdit(e >= FELL_W && e < FELL_T ? fellE(e, FELL_W) : fellE(e, FELL_M), own); // (a zone's mark says more: it stays one)
+    }
+    mx0 = Math.min(mx0, a); mx1 = Math.max(mx1, b); my0 = Math.min(my0, top);
+  }
+  NATST.clear();
+  majFix(1, mx0, my0, mx1, r1);
+}
+// within the wide scales: what was laid at level L for the cell (PX, PY) of the level above
+function unlayWide(L, PX, PY, ot, own) {
+  for (let gx = PX * 5; gx < PX * 5 + 5; gx++) for (let gy = PY * 5 - 13; gy <= PY * 5 + 7; gy++) if (lvAt(L, gx, gy) && lvT() === ot) lvPut(0, 0, h3(gx, gy, 6) & 255, own);
+  majFix(L, PX * 5, PY * 5 - 13, PX * 5 + 4, PY * 5 + 7);
+}
+// a block set aside by reconcile: the wood or town (or the part of one) that it stands for, or stood for
+function lieBlock(c, p, k, old, ox, oy, cross) {
+  const u = k % CB, v = (k / CB) | 0, pj = (oy + v) * S + ox + u, pt = under(p.type[pj], c.L), PX = p.cx * S + ox + u, PY = p.cy * S + oy + v, ot = old & 255;
+  const gone = (ot === FOREST || ot === TOWN) && ot !== pt && c.L >= 1;
+  if (c.L >= 2) {
+    if (gone) unlayWide(c.L, PX, PY, ot, c);
+    if (pt === FOREST || pt === TOWN) layWide(c.L, PX, PY, pt, c);
+    // (others of its kind near it in the column lay theirs again, where the same cells were theirs too)
+    if (gone) for (let Y = PY - 3; Y <= PY + 3; Y++) if (Y !== PY && lvAt(c.L + 1, PX, Y) && lvT() === ot) layWide(c.L, PX, Y, ot, c);
+  } else if (c.L === 1) {
+    if (gone && ot === FOREST) fellZone(PX, PY * 5 - 3, PY * 5 + 11, false, c);
+    // (a town's cell: with the mast over it and the footing under it, unless the building goes on there)
+    if (gone && ot === TOWN) fellZone(PX, wide2(PX, PY - 1) === TOWN ? PY * 5 : PY * 5 - 2, wide2(PX, PY + 1) === TOWN ? PY * 5 + 4 : PY * 5 + 16, true, c);
+    if (pt === FOREST) drawZone(woodGeo(PX, PY), zoneE(PX, PY, p.edit[pj]), c);
+    // a town's cell, or where one was: the building it is, or was, part of, whole (once)
+    else for (const Y of pt === TOWN ? [PY] : [PY - 1, PY + 1]) {
+      if (wide2(PX, Y) !== TOWN) continue;
+      const Yb = townFoot(PX, Y), key = PX + ',' + Yb;
+      if (DRAWN.has(key)) continue;
+      DRAWN.add(key);
+      const g = townGeo(PX, Yb, pt === TOWN && ot === TOWN, c);
+      fellZone(PX, g.r0, g.r1, false, c); // (no tree stands in a town's plot)
+      drawZone(g, zoneE(PX, Yb, (lvAt(2, PX, Yb) ? AW ? edit[AI] : AC.edit[AI] : 0) + g.n * 3), c);
+    }
+    // (a wood over or under the one that went, close enough to have had a tree in the same rows)
+    if (gone && ot === FOREST) for (let Y = PY - 3; Y <= PY + 3; Y++) if (Y !== PY && wide2(PX, Y) === FOREST) { const E = zoneE(PX, Y, AW ? edit[AI] : AC.edit[AI]); drawZone(woodGeo(PX, Y), E, c); }
+  } else {
+    const G = picCands(c.L + 1, PX, PY), e = p.edit[pj];
+    // (in a town's plot no tree stands: the closer scales take theirs out as 1/5x did)
+    if (c.L === 0) for (const g of G) if (g.k === 2 && PY >= g.r0 && PY <= g.r1) { fellBlock(c, u, v, fellE(c.edit[(v * 5) * S + u * 5], FELL_W)); break; }
+    for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
+      const j = (v * 5 + b) * S + u * 5 + a;
+      picAt(c.L, c.cx * S + u * 5 + a, c.cy * S + v * 5 + b, G);
+      if (PK && picOK(c.type[j])) { c.type[j] = PK >= 3 ? 0 : PT; c.aux[j] = PA; c.life[j] = 0; c.shade[j] = PS; }
+      if (PZ && c.L > -2) c.edit[j] = e; // (and the level under this one draws its own)
+    }
+  }
+  blockMaj(c, u, v, !cross); c.bmaj[k] = MAJ;
+  c.enc = null;
+  // (kept from here on: that a wood or a town stood over this block is known only to this chunk,
+  // by the cells it last agreed with, and it is what tells the closer scales when one has gone)
+  if (c.L >= 1) c.stored = true;
 }
 // The three tiers of scale: microscopic (-5..-3), ground (-2..+1) and wide (+2..+5). Within a
 // tier a coarse cell comes down as a 5x5 block of itself; across a boundary it comes down as
@@ -4325,25 +4819,19 @@ const under = (t, L) => t === FISH && L < FISH_L ? WATER : t;
 const VEG = new Uint8Array(NT); [PLANT, LEAF, FLOWER, MOSS, LITTER].forEach(t => VEG[t] = 1);
 const VEG_ROOM = new Uint8Array(NT); [EMPTY, WATER, SOIL, MUD, SEED].forEach(t => VEG_ROOM[t] = 1);
 const plantsOwn = (a, b) => (VEG[a] || VEG[b]) && (VEG[a] || VEG_ROOM[a]) && (VEG[b] || VEG_ROOM[b]);
-const FOREST5 = [' LLL ', 'LLLLL', 'LLLLL', '  T  ', '  T  '], TOWN5 = ['  D  ', ' DDD ', 'DDDDD', 'D G D', 'DDDDD'];
 function refineBlock(c, u, v, pt, pa, T, sky, soft) {
   const s = scaleOf(c.L), one = ONE[pt];
   for (let b = 0; b < 5; b++) for (let a = 0; a < 5; a++) {
     const j = (v * 5 + b) * S + u * 5 + a, gx = c.cx * S + u * 5 + a, gy = c.cy * S + v * 5 + b;
     if (soft && CAT[c.type[j]] === C_STATIC) continue;
     let t = pt, ax = pa, l = 0, sh = h3(gx, gy, 6) & 255;
-    if (c.L === 1) { // coming in from the wide scales: woods are trees, a town is houses
-      if (pt === FOREST) { const q = FOREST5[b][a]; t = q === 'L' ? LEAF : q === 'T' ? PLANT : 0; ax = t === LEAF ? 1 : t === PLANT ? SP_TREE : 0; }
-      else if (pt === TOWN) { const q = TOWN5[b][a]; t = q === 'D' ? WOOD : q === 'G' ? GLASS : 0; ax = 0; }
-      else if (one && !(a === 2 && b === 2)) { t = ONE_IN[pt]; ax = 0; }
+    if (c.L === 1) { // coming in from the wide scales (woods and towns come in as trees and buildings: see lieBlock)
+      if (one && !(a === 2 && b === 2)) { t = ONE_IN[pt]; ax = 0; }
     } else { // going microscopic: what that stuff is made of
       microRefine(one && !(a === 2 && b === 2) ? ONE_IN[pt] : pt, (gx + 0.5) * s, (gy + 0.5) * s, s, pt === MUD);
       t = OT; ax = OA; l = OL; sh = OSH;
     }
-    // (trees that a wood from afar turns out to be are marked as made by hand, which a wood that
-    // was stamped, painted or spread at the wide scales is to this level: so they come down to 1x
-    // too, like any plant painted here, and are not left out as this level's own growth)
-    c.type[j] = t; c.aux[j] = ax; c.life[j] = l; c.temp[j] = T; c.edit[j] = pt === FOREST && t && c.L === 1 ? 1 : 0; c.shade[j] = t === GEN ? 0 : sh;
+    c.type[j] = t; c.aux[j] = ax; c.life[j] = l; c.temp[j] = T; c.edit[j] = 0; c.shade[j] = t === GEN ? 0 : sh;
     if (sky) c.bg[j] = 0;
   }
 }
@@ -4366,7 +4854,7 @@ function foldAcross(L, t, a) {
 // wins outright within a tier. Leaves MAJ, a cell of it (REP), the temperature sum and how
 // many cells have sky behind them.
 const CNT = new Uint8Array(NT), FILMY = new Uint8Array(NT); [MOSS, PLANT, LEAF, LITTER].forEach(t => FILMY[t] = 1);
-let MAJ = 0, REP = -1, TSUM = 0, SKYN = 0;
+let MAJ = 0, REP = -1, TSUM = 0, SKYN = 0, LIEB = 0;
 function blockMaj(c, u, v, dev) {
   CNT.fill(0);
   let best = 0, bestN = 0, d = 0; TSUM = 0; SKYN = 0;
@@ -4379,6 +4867,17 @@ function blockMaj(c, u, v, dev) {
     if (t && n > bestN) { bestN = n; best = t; }
   }
   MAJ = d || (CNT[0] >= 13 ? 0 : best);
+  // At the wide scales woods and towns are what stands on the land in a block, not a share of it:
+  // three columns of either (LIEB) make an open block one of them, and they never tip a block
+  // that is mostly air into counting as land.
+  LIEB = 0;
+  if (c.L >= 2 && (CNT[FOREST] || CNT[TOWN])) {
+    LIEB = CNT[TOWN] >= 3 ? TOWN : CNT[FOREST] >= 3 ? FOREST : 0;
+    if (!d) {
+      if (CNT[0] + CNT[FOREST] + CNT[TOWN] >= 13) MAJ = LIEB;
+      else { let bn = 0; MAJ = 0; for (let t = 1; t < NT; t++) if (t !== FOREST && t !== TOWN && CNT[t] > bn) { bn = CNT[t]; MAJ = t; } }
+    }
+  }
   REP = -1;
   for (let b = 0; b < 5 && REP < 0; b++) for (let a = 0; a < 5; a++) { const j = (v * 5 + b) * S + u * 5 + a; if (c.type[j] === MAJ) { REP = j; break; } }
 }
@@ -4390,9 +4889,20 @@ function pushUp(c) {
   const p = getChunk(c.L + 1, Math.floor(c.cx / 5), Math.floor(c.cy / 5));
   const ox = c.cx * CB - p.cx * S, oy = c.cy * CB - p.cy * S, cross = tierOf(c.L) !== tierOf(p.L);
   let changed = false;
+  AC = null;
   for (let v = 0; v < CB; v++) for (let u = 0; u < CB; u++) {
-    const k = v * CB + u, pj = (oy + v) * S + ox + u;
+    const k = v * CB + u, pj = (oy + v) * S + ox + u, PX = p.cx * S + ox + u, PY = p.cy * S + oy + v;
+    // A wood or a town laid from afar is the trees or the building standing on that land up close,
+    // however little of the cell they fill: while any of them stands the cell stays what it is,
+    // and when none is left (burnt, cut down, pulled down) it is open land again.
+    // (worked out first: looking at the cells next door can redo the block counts)
+    let held = false, gone = false;
+    if (c.L === 1 && (p.type[pj] === FOREST || p.type[pj] === TOWN)) {
+      const lt = p.type[pj];
+      if (lt === FOREST ? p.aux[pj] : lvAt(2, PX, townFoot(PX, PY)) && (AW ? aux[AI] : AC.aux[AI])) { if (stands(lt, PX, PY)) held = true; else gone = true; }
+    }
     blockMaj(c, u, v, !cross);
+    const lieb = LIEB, land = c.L >= 2 && MAJ !== TOWN && HOLDS[MAJ] === 1;
     // Underground, a block of cave is open space with rock round it: its air, the water standing
     // in it, and what grows on it (moss over its walls, a mushroom on its floor: a film). Seen
     // from the wide scales it stays a cave while most of it is open space, flooded if water is
@@ -4406,9 +4916,11 @@ function pushUp(c) {
       for (let q = 0; q < 25 && REP < 0; q++) { const j = (v * 5 + ((q / 5) | 0)) * S + u * 5 + q % 5; if (c.type[j] === MAJ) REP = j; }
     }
     if (MAJ !== c.bmaj[k] && !cross && plantsOwn(c.bmaj[k], MAJ)) c.bmaj[k] = MAJ; // this level's own plants stay here
-    if (MAJ !== c.bmaj[k]) {
-      let mt = MAJ, pa = REP >= 0 ? c.aux[REP] : 0, pl = REP >= 0 ? c.life[REP] : 0, ps = REP >= 0 ? c.shade[REP] : 0;
-      if (cross) { foldAcross(c.L, MAJ, pa); mt = FOLDT; pa = FOLDA; pl = mt === MOSS ? 40 : 0; ps = h3(p.cx * S + ox + u, p.cy * S + oy + v, 6) & 255; }
+    if (held) c.bmaj[k] = MAJ;
+    if (MAJ !== c.bmaj[k] || gone) {
+      let mt = gone ? 0 : MAJ, pa = REP >= 0 && !gone ? c.aux[REP] : 0, pl = REP >= 0 && !gone ? c.life[REP] : 0, ps = REP >= 0 ? c.shade[REP] : 0;
+      if (cross && !gone) { foldAcross(c.L, MAJ, pa); mt = FOLDT; pa = FOLDA; pl = mt === MOSS ? 40 : 0; ps = h3(p.cx * S + ox + u, p.cy * S + oy + v, 6) & 255; }
+      if (mt === FOREST || mt === TOWN) pa = 0; // (at 1/25x that is where its trees or its building stand: see woodGeo)
       // (a fish just put back into that cell stays, unless its water has gone)
       if (mt !== p.type[pj] && !(p.type[pj] === FISH && SWIM_OK[mt])) {
         p.type[pj] = mt; p.edit[pj] = 0; p.temp[pj] = TSUM / 25; p.aux[pj] = pa; p.life[pj] = pl; p.shade[pj] = ps;
@@ -4432,6 +4944,12 @@ function pushUp(c) {
       } else if (!CNT[EGG] && p.type[pj] === EGG) { p.type[pj] = WATER; p.life[pj] = 0; p.aux[pj] = 0; changed = true; }
     }
     c.sig[k] = under(p.type[pj], c.L) | (p.edit[pj] << 8);
+    // Woods or a town standing in a block that is mostly land show, from further out, in the
+    // cell over that land (marked 0x80: put there by the land under it, and gone when they are).
+    if (land && lvAt(c.L + 1, PX, PY - 1)) {
+      const t = lvT(), a = AW ? aux[AI] : AC.aux[AI];
+      if (lieb ? t === 0 || CAT[t] === C_GAS : (t === FOREST || t === TOWN) && (a & 0x80)) { lvPut(lieb, lieb ? 0x80 : 0, h3(PX, PY - 1, 6) & 255, null); if (!AW) AC.dirty = true; }
+    }
   }
   if (changed) { p.stored = true; p.dirty = true; p.enc = null; }
   c.sigOK = true; c.enc = null;
@@ -5238,13 +5756,101 @@ function forDisk(fx0, fy0, sz, fn) {
     if (dx * dx + dy * dy <= r2) fn(x, y, y * W + x);
   }
 }
+/* ---------- woods and towns are laid on the land ----------
+   At the wide scales neither is painted into the air or piled up. The brush and the VILLAGE
+   stamp lay them along the surface nearest the pointer, a column at a time: one cell of wood,
+   or a building as tall as the size allows. An island is set down at the waterline. */
+const OPENISH = t => t === 0 || CAT[t] === C_GAS || t === FOREST;
+// is the open cell (x, y) under the sky, not in a cave? The top of its run of open cells tells:
+// the sky has nothing behind it, a cave has its rock.
+function underSky(x, y) { while (y > 0 && OPENISH(type[(y - 1) * W + x])) y--; return bg[y * W + x] === 0; }
+// The open cell resting on the surface in column x nearest row y: down through the air to the
+// ground or the water, or up out of them, and up out of any cave on the way (a hand following
+// the land dips into the pockets under it). Only where no sky is in what is loaded is it the
+// nearest opening instead; any: that will do in any case. (-1: none)
+function restAt(x, y, any) {
+  if (x < 0 || x >= W) return -1;
+  y = clamp(Math.floor(y), 0, H - 1);
+  let i = y * W + x, first = -1;
+  if (OPENISH(type[i])) {
+    while (y + 1 < H && OPENISH(type[i + W])) { y++; i += W; }
+    if (any || underSky(x, y)) return y;
+  }
+  for (;;) {
+    while (y > 0 && !OPENISH(type[i])) { if (type[i] === PEND) return first; y--; i -= W; }
+    if (!OPENISH(type[i])) return first;
+    if (first < 0) first = y;
+    if (any || underSky(x, y)) return y;
+    while (y > 0 && OPENISH(type[i])) { y--; i -= W; } // (a cave: on up through its roof)
+    if (OPENISH(type[i])) return first;
+  }
+}
+// (land: ground that holds things up. Not water, and not the edge of what is loaded)
+const isLand = (x, r) => { const g = r + 1 < H ? type[(r + 1) * W + x] : PEND; return HOLDS[g] === 1 && g !== PEND; };
+function landAt(x, y) { const r = restAt(x, y); return r >= 0 && isLand(x, r) ? r : -1; }
+// the row of the surface, water or land, in column x nearest row y (H: none under the pointer)
+function surfaceAt(x, y) { const r = restAt(clamp(x, 0, W - 1), y); return r < 0 ? H : r + 1; }
+// How tall a town may be for the size: a hut is one cell at 1/25x, a tower a dozen. (Further out
+// one cell is as tall as any building.)
+const townMax = () => level > 2 || size <= 6 ? 1 : size <= 12 ? 2 + (((size - 7) / 3) | 0) : 4 + (((size - 13) * 2 / 3) | 0);
+// Lay a wood or a town on the land under columns x0..x1: fn(i) for each cell it takes. The land
+// is walked out from the pointer's column (xp), each column looking for its ground from where the
+// one before found it, so what is laid keeps to one stretch of land (not a column in every cave
+// over or under the pointer) and stops at a cliff. A town's height is its column's own (so a
+// stroke leaves a skyline, and going over it again changes nothing), tallest in the middle of a
+// village (hw: its half width); one that stands is built up, never down.
+function layCells(x0, x1, xp, y, e, hw, fn) {
+  const max = e === TOWN ? townMax() : 1, wide = x1 - x0 >= 4;
+  x0 = Math.max(0, x0); x1 = Math.min(W - 1, x1);
+  if (x0 > x1) return;
+  xp = clamp(xp, x0, x1);
+  const r0 = restAt(xp, y);
+  if (r0 < 0) return;
+  const sky = underSky(xp, r0); // (in a cave only where there was no surface to find: then it keeps to the cave)
+  for (let d = -1; d <= 1; d += 2) {
+    let yy = r0;
+    for (let x = d < 0 ? xp : xp + 1; x >= x0 && x <= x1; x += d) {
+      const r = restAt(x, yy, !sky);
+      if (r < 0 || underSky(x, r) !== sky) break;
+      let gr = r; // (the ground a town already there stands on)
+      while (gr + 1 < H && type[(gr + 1) * W + x] === TOWN) gr++;
+      if (Math.abs(gr - yy) > 8) break;
+      yy = gr;
+      if (!isLand(x, r)) continue;
+      let n = 1;
+      if (e === FOREST) { if (gr > r || type[r * W + x] === FOREST) continue; }
+      else {
+        const h = h3(wox + x, level, 931);
+        if (wide && h % 9 === 0 && gr === r) continue; // a yard, a street
+        if (max > 1) n = Math.max(1, Math.round(max * (hw ? 1 - 0.6 * Math.abs(x - xp) / hw : 1) * (0.3 + 0.7 * ((h >>> 8) & 255) / 255)));
+        n -= gr - r;
+      }
+      for (let k = 0; k < n && r - k >= 0; k++) { const i = (r - k) * W + x; if (!OPENISH(type[i])) break; fn(i); }
+    }
+  }
+}
+const laysDown = e => (e === FOREST || e === TOWN) && tierOf(level) === 2;
+// where the stamp tool sets its stamp down: an island at the waterline (SHIFT: where the pointer is)
+function stampRow(name, x, y) {
+  if (name !== 'ISLAND' || pt.shift) return y;
+  const s = surfaceAt(x, y);
+  return s < H ? s + 3 * stampScale() - 1 : y;
+}
 // edit[] marks cells changed by hand, so finer levels below them take the change whole
 function paintCell(i, e, p) {
   const t = type[i];
   if (t === PEND) return; // ground still to load, past the edge of the view
+  // (a line or a box of wood or town: only its cells that lie on the land, or on a building)
+  if (laysDown(e)) { const g = i + W < N ? type[i + W] : PEND; if (OPENISH(t) && t !== e && HOLDS[g] && g !== PEND && !(e === FOREST && g === TOWN)) { spawn(i, e); touch(i); } return; }
   // closer than 1x a fish is a body, put into the water if there is room for it
   if (e === FISH && mfOn) { if (rnd() < p * 0.5) { const y = (i / W) | 0; mfAdd(i - y * W, y, 0.85, FISH_ADULT * 1024, 1); } return; }
-  if (e === 0) { if (t) spawn(i, 0); touch(i); return; }
+  if (e === 0) {
+    if (t) spawn(i, 0);
+    // (a wood or a town rubbed out at the wide scales leaves its mark, so the closer scales take
+    // their trees or buildings away, and nothing else: see FELL_W)
+    if ((t === FOREST || t === TOWN) && tierOf(level) === 2) edit[i] = fellE(edit[i], t === TOWN ? FELL_T : FELL_W); else touch(i);
+    return;
+  }
   if (p < 1 && rnd() > p) return;
   if (e === FIRE && FLAM[t]) { ignite(i); return; }
   if (CAT[e] === C_STATIC) { if (t !== e && (t === 0 || CAT[t] !== C_STATIC)) { spawn(i, e); touch(i); } }
@@ -5252,11 +5858,13 @@ function paintCell(i, e, p) {
 }
 // fish, bacteria and algae can be painted straight into water
 const SWIMS = new Uint8Array(NT); [FISH, MICROBE, ALGA, EGG].forEach(t => SWIMS[t] = 1);
-function touch(i) { edit[i] = edit[i] === 255 ? 1 : edit[i] + 1; }
+// (a hand's count stops at 240: the marks over it are a wood's or a town's, see FELL_W)
+function touch(i) { edit[i] = edit[i] >= 240 ? 1 : edit[i] + 1; }
 function effTool() { return pt.btn === 2 ? 'erase' : pt.btn === 1 ? 'pan' : tool; }
 function brushAt(fx0, fy0) {
   const erase = effTool() === 'erase', e = erase ? 0 : el, p = erase ? 1 : PAINT_P[el];
   if (erase && MF.length) mfHit(fx0, fy0, size / 2, false);
+  if (laysDown(e)) { const a = Math.round(fx0 - size / 2); layCells(a, a + size - 1, Math.floor(fx0), fy0, e, 0, i => { spawn(i, e); touch(i); }); return; }
   forDisk(fx0, fy0, size, (x, y, i) => paintCell(i, e, p));
 }
 function strokeSeg(x0, y0, x1, y1, fn) {
@@ -5340,7 +5948,7 @@ function startTool() {
   if (t !== 'pan') world.edits = (world.edits | 0) + 1;
   if (t === 'paint' || t === 'erase') brushAt(x, y);
   else if (t === 'gen') placeGen(x, y);
-  else if (t === 'stamp') { stampAt(STAMP_LIST[stampIdx], Math.floor(x), Math.floor(y), stampScale(), false); Sfx.blip(520); }
+  else if (t === 'stamp') { const nm = STAMP_LIST[stampIdx]; stampAt(nm, Math.floor(x), stampRow(nm, Math.floor(x), Math.floor(y)), stampScale(), false); Sfx.blip(520); }
   else if (t === 'bomb') explode(Math.floor(x), Math.floor(y), 3 + Math.round(size * 0.45));
   dirty = true;
 }
@@ -5431,7 +6039,11 @@ function drawUI() {
     const gy = (i / W) | 0, vx = i - gy * W - offX, vy = gy - offY;
     if (vx >= 0 && vy >= 0 && vx < VW && vy < VH) ui32[vy * VW + vx] = c;
   };
-  if (t === 'paint' || t === 'erase' || t === 'push' || t === 'bomb') {
+  if (t === 'paint' && laysDown(el)) { // what would be laid, where it would lie
+    const a = Math.round(pt.x - size / 2), px = Math.floor(pt.x), py = Math.floor(pt.y);
+    if (inb(px, py)) mark(py * W + px, ring);
+    layCells(a, a + size - 1, px, pt.y, el, 0, i => mark(i, ghost));
+  } else if (t === 'paint' || t === 'erase' || t === 'push' || t === 'bomb') {
     const sz = t === 'bomb' ? (3 + Math.round(size * 0.45)) * 2 + 1 : size;
     const cells = new Set();
     forDisk(pt.x, pt.y, sz, (x, y, i) => cells.add(i));
@@ -5450,7 +6062,8 @@ function drawUI() {
   } else if (t === 'gen') {
     genCells(pt.x, pt.y, (x, y, i) => mark(i, (x + y) & 1 ? pkA(245, 207, 91, 230) : ghost));
   } else if (t === 'stamp') {
-    stampCells(STAMP_LIST[stampIdx], Math.floor(pt.x), Math.floor(pt.y), stampScale(), (x, y, i, ch, a) => {
+    const nm = STAMP_LIST[stampIdx];
+    stampCells(nm, Math.floor(pt.x), stampRow(nm, Math.floor(pt.x), Math.floor(pt.y)), stampScale(), (x, y, i, ch, a) => {
       const tt = stampType(ch, a); if (tt === undefined) return; const c = BASE[tt][0];
       mark(i, pkA(c[0], c[1], c[2], 170));
     });
@@ -5504,7 +6117,7 @@ function syncUI() {
   elsEl.querySelectorAll('.el').forEach(b => b.classList.toggle('on', +b.dataset.el === el));
   let html = '';
   if (tool === 'box') html = '<button class="btn' + (fillBox ? ' on' : '') + '" id="fillBtn" aria-pressed="' + fillBox + '">FILL</button>';
-  else if (tool === 'stamp') html = STAMP_LIST.map((s, k) => '<button class="btn' + (k === stampIdx ? ' on' : '') + '" data-stamp="' + k + '">' + s + '</button>').join('');
+  else if (tool === 'stamp') html = STAMP_LIST.map((s, k) => '<button class="btn' + (k === stampIdx ? ' on' : '') + '" data-stamp="' + k + '">' + s + '</button>').join('') + (paletteTier === 2 ? '<div class="note">A VILLAGE FOLLOWS THE LAND: SIZE TAKES IT FROM HUTS TO TOWERS. AN ISLAND SITS AT THE WATERLINE (SHIFT: ANYWHERE).</div>' : '');
   else if (tool === 'gen') html = '<div class="note">EMITS ' + LABEL[el] + '. PICK AN ELEMENT, THEN CLICK.</div>';
   else if (tool === 'bomb') html = '<div class="note">SIZE SETS THE BLAST RADIUS.</div>';
   else if (tool === 'push') html = '<div class="note">DRAG FAST THROUGH SAND OR WATER.</div>';
@@ -5859,6 +6472,7 @@ window.__mote = {
   gpu: n => { if (!GLON) return null; const t0 = performance.now(); for (let k = 0; k < n; k++) render(); const t1 = performance.now(); for (let k = 0; k < n; k++) { render(); gl.finish(); } return { cpu: (t1 - t0) / n, all: (performance.now() - t1) / n, px: [glCv.width, glCv.height], scale: glScale, cap: CAPS[capIdx], tuned: glMs }; },
   get glon() { return GLON; }, quality: (sc, cap) => { if (sc) { glScale = sc; fit(); } if (cap !== undefined) { capIdx = cap; remeasure(true); } dirty = true; },
   heatPass, openSky, paint: (x, y, e) => { if (inb(x, y)) { paintCell(y * W + x, e, 1); dirty = true; } },
+  brush: (x, y) => { brushAt(x, y); dirty = true; }, landAt, surfaceAt, stampRow,
 };
 })();
 </script>

@@ -276,3 +276,27 @@ the scale it is stamped at.
   runs showed it. Repeat a real run before believing one outcome either way.
 - When the picture after a fix is still odd (four tiers of trees standing on trees), look at
   what made it: here the stamp's own shape, mine to fix, not a law of the engine.
+
+## Moteworld: what I list as "left as is" is the next report (2026-12-08)
+Jason's correction: trees blocky up close, the VILLAGE stamp and TOWN brush a "stacked
+monstrosity", islands and villages hard to place, size should mean huts to skyscrapers.
+- Two of those were in my own "Left as is" list the round before (blocky trees, trees standing
+  on trees). A limit anyone sees in the first minute of use is not a limit. Fix it, or put it
+  to Jason as a decision at the end of the report; never file it under notes.
+- A thing that only makes sense on the ground finds the ground itself. A tool that paints it
+  into the air, or wherever the pointer happens to be, is the bug. Test a placement the way a
+  hand does it: from the sky over the land, from inside the ground, from the sea bed, never at
+  the one right row the test worked out.
+- One stamp shape scaled up is not a bigger village. Ask what "size" means for each thing
+  (here: taller and newer, a little wider) before scaling its picture.
+- Taking a thing away is half of putting it down. Each placed thing is erased again in the
+  test, after it has been seen at every closer scale and also without having been seen, and
+  the ground is compared with a world never touched.
+- A chunk that can be thrown away and made again cannot be the only memory of something. What
+  the closer scales must learn ("a wood stood here and is gone") has to be written where it is
+  kept: in the coarser cell itself.
+- A check that cannot fail proves nothing. The "world's own tree beside an erased wood" logic
+  passed every test while doing nothing: it compared the generator's heights with a level's
+  rows (a column's rows are its relief higher, `macroE`, and the generator numbers its ragged
+  edges by height). Make the test show its precondition (how many laid cells overlapped the
+  tree) and fail on zero.

@@ -908,3 +908,89 @@ went wrong, from the shots and then reproduced:
   makes them.
 - Up close the trees are the 1/5x trees five times larger (blocks), like anything painted at
   1/5x and looked at from 1x. They are not the generator's own trees.
+
+## Woods and towns: natural up close, laid on the land (2026-12-08)
+
+Jason: "make the trees natural up close, not blocky. also the village and town stamp creates
+this bizarro stacked monstrosity. both islands and villages and towns are difficult to place so
+those should snap to the surface. when the size is larger for villages, the building height
+should be larger.. like small village you're putting down wood huts, large one you're placing
+skyscrapers. the horizontal width should scale up less than the vertical/tech in those cases.
+also when zoomed out and you're placing forest or town they should act the same way in terms of
+snapping to the surface and not placing massive weird stacks of crap."
+
+What was wrong: a FOREST or TOWN cell at 1/25x came down to 1/5x as a fixed 5x5 picture (a
+little tree, a little hut), and each closer scale took that picture five times larger. Two
+cells on top of each other were two pictures on top of each other. The VILLAGE stamp was one
+fixed shape three rows deep, scaled up with the size, put wherever the pointer was; the brush
+filled a disc of cells in the air.
+
+### Done
+- [x] **One thing at every scale.** A wood's 1/25x cell is one big tree or two smaller ones on
+      the 25 cells of land under it, the world's own tree shape (conifers in the cold); a town's
+      column of n cells is one building on its lot: a wooden hut or house for 1, stone with a
+      wooden roof for 2..3, a glass tower from 4, stepped in and with a mast from 6. Each is
+      worked out once from its 1/25x cell (where its ground lies is kept in that cell) and drawn
+      at 1/5x, 1x, 5x and 25x as fine as that scale is: bark from 5x, single leaves at 25x.
+- [x] **Laid on the land.** At the wide scales the brush and the VILLAGE stamp lay along the
+      surface under (or over) the pointer, a column at a time: one cell of wood, or a building
+      as tall as the size allows. From the sky it drops; from inside the ground, or a cave
+      pocket under it, it comes up to the open surface. Over the same place again adds nothing.
+      LINE and BOX keep only the cells that lie on land or on a building.
+- [x] **Size is height.** Town height by size: 1 cell to size 6, 2..3 to 12, 4..11 to 24. The
+      VILLAGE stamp is 9 columns at size 1 and 17 at size 24, tallest in the middle.
+- [x] **ISLAND sets down at the waterline** from any pointer height (Shift: where the pointer
+      is). The ghost shows where each of these will land before the click.
+- [x] **Taking them away.** Erased at 1/25x, the trees or buildings go from every closer scale
+      and nothing else does (no square of air cut into the ground). The eraser leaves a mark in
+      the 1/25x cell that no hand makes (edit 241..255), so a closer chunk that never saw the
+      wood, or was thrown away and made again, still learns it. The world's own trees are whole
+      things in this: one whose trunk stood in the erased column goes, crown and all; one
+      beside it keeps the part of its crown that hung over, cell for cell.
+- [x] A building levels its lot (five cells) and no more: a cliff or spur in its plot stays in
+      front of it. (Found by the new fuzz: a tower drawn through a cliff left its shape cut
+      into the rock when pulled down.)
+- [x] At 1/5x a tower is glass with a line every third floor (a frame a cell thick round every
+      pane read as a brick tower).
+- [x] Tests: `nh-laywoods.mjs` (27 checks, sections A..K), `nh-layfuzz.mjs` (random laying,
+      erasing and looking against an untouched copy of the world), both in the Node list;
+      `layshot.mjs`: the flow in real Chrome with a real mouse, with shots in
+      `tmp/moteworld/out/layshot/`.
+
+### Review
+- `nh-laywoods`: 27 of 27. Brushed from the sky, from 4 and 9 cells under the ground, and from
+  inside a cave pocket: one wood cell per column on the surface, none stacked, none floating.
+  Towns 1 / 4 / 10 cells tall at sizes 6 / 14 / 24. VILLAGE 9 / 13 / 17 columns wide and
+  1 / 3 / 10 tall at sizes 1 / 12 / 24. At 1x: trunks 2 cells wide, 870 leaf cells over 33
+  trunks, every one on the ground; the small town 15 low wooden houses (tallest 17 cells), the
+  big town glass towers up to 249 cells. Nothing lost in 600 ticks (trees) and 300 (buildings).
+  Back at 1/25x: 0 of 297 cells different. Saved and reopened: 0 cells different at 1/25x,
+  1/5x and 1x.
+- Erase: a tower cut by 3 cells at 1/25x is 75 cells shorter at 1x and whole. A wood erased
+  after being looked at: no tree of it at 1/5x, 1x or 5x, and 0 ground cells different from a
+  world never touched (of 17,793 at 1x). A natural tree beside it: 0 of 156 cells lost at 1x,
+  0 of 4,042 at 5x (64 laid cells had overlapped it). One in the erased column: gone, 0 left.
+- `nh-layfuzz`: 12 seeds, 45 actions each: nothing hangs or stacks, looks closer and back
+  change nothing at 1/25x, and with everything erased no building, no extra tree, and no more
+  ground gone than a levelled lot.
+- Real Chrome, real mouse (`layshot.mjs`, world `meadow-0abc12`): all checks pass, no page
+  errors. VILLAGE clicked 22 rows over the land at sizes 1 / 12 / 24; FOREST and TOWN strokes
+  dragged through the sky and five rows under the ground; ISLAND clicked high in the sky and
+  deep in the water: both feet 5 rows under the waterline.
+- All 19 Node suites and all 19 browser suites pass on the final code. Engine fuzz seeds 1, 2,
+  3, 5, 11 and real-input fuzz seeds 3, 7 are clean (300 actions each).
+- Cost: zooming in over laid woods and towns takes 60..75 ms for the step against 30..50 on
+  untouched land (Node, one core); the ghost is 0.01 ms a move.
+
+### Left as is
+- Woods and towns already in a saved world keep the shape they had; anything stacked there
+  comes down as the buildings and trees those cells now mean (a tall town column is a tower).
+- The DAM stamp is still put where the pointer is.
+- The brush and the VILLAGE stamp cannot build in a cave from the wide scales unless no open
+  surface is in sight; LINE and BOX can (a cell on a cave floor is on land).
+- A town clears the trees in its plot, and a pulled-down building leaves its lot level (up to
+  five cells of ground over its base stay gone).
+- A natural tree on a sky island is not treated as a whole thing by the eraser (its crown can
+  be cut at the column edge).
+- 1/5x chunks under laid woods and towns are now saved with the world (13 chunks in the save
+  test), since they are what tells the closer scales that one is gone.
