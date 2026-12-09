@@ -994,3 +994,108 @@ filled a disc of cells in the air.
   be cut at the column edge).
 - 1/5x chunks under laid woods and towns are now saved with the world (13 chunks in the save
   test), since they are what tells the closer scales that one is gone.
+
+## Fluids that find their level; ice that falls and floats; the dam on the bed (2026-12-09)
+
+Jason: "snap the dam stamp to the surface too". And, with a screenshot of a lake standing on a
+slope at 5x in Frostbound, a stream running in at one end, squares of ice hanging in the air
+and one hanging in the water: "the rate at which water levels is very slow. introduce better
+fluid dynamics for all fluid types and take into account viscosity and permeability. i'd like
+to see better handling of fluid interactions with other fluids and materials. also when you
+drop solid objects on fluids, make sure they plunge or float appropriately according to the
+type. ensure ice and snow properly melt".
+
+What was wrong: a cell of liquid knew only its neighbours. A lake evened out a cell at a time
+along its top layer (a tilted lake 240 cells wide: 16 seconds; fed at one end: 23 cells out of
+level and getting worse; two pools joined under a wall: never), and five times as many cells
+at 5x made it 25 times worse there. Each liquid had its own magic numbers and nothing seeped
+through anything but plants. Ice was scenery: a piece with nothing under it hung in the air
+for good. Buried ash, litter and snow stayed buried under water.
+
+### Done
+- [x] **A liquid finds its level as a whole body.** Once a tick, where something has moved
+      lately, every body of liquid is found whole (runs along each row, joined to the row
+      above), with the highest cells on its surface that are going nowhere and the lowest open
+      places it reaches, beside it or over a lower part of its surface, round any corner and up
+      the far arm of a U. Cells go from the first to the second, three deep a column a tick at
+      most. Falling water gives nothing, so a stream still falls as a stream.
+- [x] **Viscosity.** One table: water 1, acid 0.9, oil 0.4, lava 0.3 when fresh down to 0.03 as
+      it cools. It sets how fast a body levels, how fast two liquids sort, how fast it seeps.
+- [x] **Permeability.** One table of what lets a liquid through and how readily: cinder and sand
+      like a sieve, snow, ash and litter nearly as well, soil slowly, mud hardly; rock, walls,
+      wood, glass, ice and basalt hold. Downwards to the first opening under the bed, sideways
+      through a bank. Scaled with the zoom, so a bed lets the same share through at 5x.
+- [x] **Liquids with each other.** A heavier one sinks under a lighter from either side, by
+      both their runninesses; under oil, water levels too, changing places with it.
+- [x] **At rest.** A drop on flat rock stays; a puddle and a lake's top layer stop. A lone cell
+      riding on its own kind slides until it joins the rest. (Lakes used to simmer for ever.)
+- [x] **Dropped in.** Sand, soil, mud, cinder plunge on the speed they arrive with, throw up
+      spray and go to the bed (slower through oil; they lie on lava, which is the heavier).
+      Ash, litter and snow float, and come up through water that is poured over them.
+- [x] **Ice that nothing holds falls.** A piece of ice is held by what is solid beside it, by
+      whatever is under it, by water it floats on. With none of that (a block put in the air, a
+      drop that froze, a shelf cut off, a floe whose water drained) the whole piece is let go:
+      it falls as it is, plunges, comes back up and floats nine tenths under; on land it is
+      ground again. A mass too big to take in at once (a glacier, with its caves) stays.
+      Ice under water comes up in under a second (it took six).
+- [x] **Melting.** Ice in open air takes the air's warmth and the sun's, as snow already did;
+      up close both warm faster by the zoom, so a block melts back at the same pace at 5x.
+- [x] **DAM stamp** stands on the bed under the pointer's column from any height (the lowest
+      bed under its own columns, so nothing runs under it). Shift: where the pointer is. The
+      ghost shows it.
+- [x] Found on the way: spray falling back into deep water was lost for want of a free cell
+      (7 cells of 144 from one dropped block); a tree cut from its roots hung in the air when a
+      crumb of ice touched its trunk (ice over or beside a plant no longer holds it up, and a
+      plant holds no ice).
+- [x] A spring put down with the GEN tool goes on feeding its pool once the pool has covered
+      it (what it makes comes up at the surface over it).
+- [x] The element descriptions and the help text say what now happens.
+- [x] Tests: `nh-fluids.mjs` (64 checks, in the Node list), `fluidshot.mjs` (real Chrome, real
+      mouse: the reported world's Frostbound at 5x, a hollow, water poured with the brush held
+      still, things dropped in; ice and snow melting; the DAM stamp from the sky), with shots
+      in `tmp/moteworld/out/fluidshot/` and the old build beside the new.
+
+### Review
+Old build beside new, same scripts (ticks; 60 a second):
+
+| | before | after |
+|---|---|---|
+| tilted lake, 240 wide, level within a cell (1x / 5x) | 940 / not in 6,000 | 20 / 30 |
+| the same of oil / of fresh lava | 1,180 / never | 60 / 100 |
+| lake fed at one end: most it is out of level | 23 cells and rising | 2 |
+| two pools joined under a wall | never | 20 |
+| real mouse at 5x, Frostbound: out of level while pouring / 4 s after | 15..25 / 20 | 1..2 / 1 |
+| oil under water sorted / oil beside water level | 140 / never | 50 / 50 |
+| water through 4 cells of sand in 600 ticks (cinder, soil, mud, rock) | 0 | 36% (66%, 0, 0, 0); at 5x 46% |
+| block of ice 6x6 put in the air | hangs for good | on the ground in 40; on water, floats 9/10 under |
+| ice let go under 14 cells of water: at the surface | 370 | 50 |
+| block of ice 6x6 gone, air 20 / 5 degrees | 3,340 / not in 6,000 | 1,320 / 2,880 |
+| snowdrift 6 deep gone, air 20 degrees | 820 | 480 |
+
+- Nothing lost or made: 4,792 cells before and 4,789..4,792 after in every levelling test
+  (the odd cell is spray in flight). A lake that has levelled does not change one cell in the
+  next 300 ticks.
+- Untouched worlds do not start rearranging themselves: seven biomes at four scales for 1,200
+  ticks, cells changed within a few per cent of the old build's count, the levelling pass
+  moved 0..338 cells at 1x. Rain over a meadow leaves as many lone drops as before (416
+  against 354 of 14,000, gone by the next noon in both).
+- Cost: the levelling pass is 0.1..0.35 ms of a 2.4..3.3 ms tick (it skips dry ground and
+  deep water).
+- Volcano: left to itself it puts as much over its rim at 1x as before (328 cells of set rock
+  outside the crater after 12,000 ticks, against 361), and nothing at 5x in that time in
+  either build. A forced, unbroken eruption at 5x sends more than twice as much out and
+  further down the flanks (7,004 cells against 3,086 in 6,000 ticks): the crater lake stands
+  level at its brim instead of heaped over the vent.
+- A spring set with the GEN tool at the bottom of a cup: 25 cells deep after 900 ticks and
+  still rising, at 1x and seen at 5x. (Found by the old suite: with water at rest a covered
+  spring stopped, where it used to run at a third of its rate through the gaps restless water
+  left. The world's own pumps and springs, which have a rate of their own, do stop once
+  covered: the Tar Flats tank fills and no more.)
+- All suites: see the commit. `cloudtest`'s "clouds keep to their rows" fails about one run
+  in three in the old build and the new alike (3 cells off a row against a limit of 2).
+
+### Left as is, for Jason to say
+- Rock, basalt, wood, glass and wall still stay where they are put, in air or in water: they
+  are what things are built from (the BUCKET and FUNNEL stamps hang in the air on purpose).
+  Only ice falls when nothing holds it. Making hand-placed rock fall too is possible.
+- A long thin sheet of ice still spans a hollow if both its ends are held (a lake's old lid).

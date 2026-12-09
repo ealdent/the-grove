@@ -300,3 +300,35 @@ monstrosity", islands and villages hard to place, size should mean huts to skysc
   rows (a column's rows are its relief higher, `macroE`, and the generator numbers its ragged
   edges by height). Make the test show its precondition (how many laid cells overlapped the
   tree) and fail on zero.
+
+## Moteworld: "a liquid levels" needs a stopwatch, and the real brush (2026-12-09)
+Jason's corrections: "snap the dam stamp to the surface too"; and, with a screenshot of a lake
+standing on a slope at 5x, "the rate at which water levels is very slow".
+- The dam is the third thing in a row that I had filed under "left as is" one round and was
+  asked for the next. When a behaviour is asked for a kind of thing ("islands, villages and
+  towns should snap"), do it for every member of the list the tool shows (the wide stamp list
+  had three stamps and I did two), or ask about the odd one in the report's last line. Never
+  both leave it and file it.
+- "Water finds its level" had been in the help text since the first version and I had never
+  timed it. A tilted lake 240 cells wide took 16 seconds; a lake being poured into stayed 23
+  cells out of level; two pools joined under a wall never agreed at all. A claim about how
+  something behaves gets a number in a test the day it is made, and the number is taken again
+  at 5x: the same lake is five times as many cells there, and anything that moves a cell at a
+  time gets twenty-five times slower.
+- A rule each cell applies to its neighbours cannot do what the whole body does. When the
+  thing asked for is a property of the whole (a level, a pressure, "is this piece held by
+  anything"), find the whole once a tick (runs joined into bodies, a bounded flood) instead of
+  tuning the neighbour rule harder.
+- The engine tests passed while the real page was still wrong twice. The brush pours 25 cells
+  a tick, my test's generator one in two, so only the real brush showed water piling into a
+  cone; and a block of ice drawn with the brush is ragged and wider at the waterline than a
+  test's rectangle, which stopped it settling. Try the thing with the tool a hand would use,
+  at its real rate and with its real shapes, before believing a clean rectangle.
+- An outcome that flips between two runs of the same script is a finding, not noise to
+  average away: a cut tree hung in the air in one run and fell in the next because one stray
+  crumb of ice was holding it (and my new rule let the tree hold the crumb). Two things that
+  each count the other as support hold nothing.
+- A measure that reads the scene has to survive the scene: the lake I measured had its own
+  sand bed (my "sunk sand" count), an old ice lid (my "ice in the air" count), steam over it
+  and fish at its surface (my "tilt"). Look at one frame of the real scene before writing the
+  number that judges it.
