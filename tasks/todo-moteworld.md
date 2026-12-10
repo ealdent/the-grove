@@ -1325,3 +1325,85 @@ interacting with anything".
   Engine 26 of 26, browser 21 of 21 (`newfeat`'s vine check failed once in the run and passed
   3 of 3 on rerun in both builds: its wooden beam in mid-air came down by chance of timing;
   the beam is rock now).
+
+### A wider scale: ORBIT 1/15625x, the whole planet in the view, with its core
+- [x] **One more level** (`LV_MAX` 6). A ring needs a whole number of chunks round it at every
+  scale and a whole number of regions, so the planet's girth had to change: 6,875,000 cells
+  (11 chunks at 1/15625x, 55 at 1/3125x, 6,250 regions; it was 5,500,000, which is 8.8 chunks
+  out there). Radius 1,094,190. The world's rows are multiples of that scale's chunk too: top
+  -1,250,000, floor 625,000, so the core is the inner 43% (it was 57%). Land near home is cell
+  for cell what it was at every scale but 1/3125x (see the skin, below). `GEN_V` 12.
+- [x] **The window is the whole ring there** (`ringAll`, `ringFull`): 440 by 120 cells, all of
+  the world. Nothing is past its sides: the view's first column is counted round (`ringView`,
+  `winCol`, `viewCol`), what leaves by one side comes in at the other (`stash`), a body of
+  liquid over the join is levelled as one (`levelLiquids`), a brush over the join is whole
+  (`forDisk`), and panning sideways never moves the window. The camera may put the planet
+  anywhere on the screen, its middle no further than half its radius past the top or bottom
+  edge (`clampCam`); the zoom buttons arrive with it in the middle.
+- [x] **The picture**: the shader takes the columns round (`uRing`, textures repeat sideways)
+  and the whole window is the picture's rectangle. Under the world's floor it draws the core
+  (`coreAt`: cells of the screen, white-hot to orange, turning over slowly) and its glow on the
+  mantle's last rows. The canvas fallback shows the core as the rows under the floor. The
+  pointer over it reads THE CORE and puts nothing down. The sun and moon are not drawn out
+  there (they are 400 and 4 planet radii away: off the screen); the day side is lit.
+- [x] **The land's skin at the two coarsest scales.** A cell at 1/3125x is 3,125 cells deep and
+  its middle is in the deep rock even where the surface runs through it, so most land there
+  was drawn as bare rock. The cell the surface runs through is now the land's cover (soil,
+  sand, snow, ice, a sandy bed under shallow sea). At 1/15625x the sea is a tenth of a cell
+  deep and no middle is ever in it: the cell the bed runs through is sea wherever 1/3125x
+  draws sea, and the cloud deck is the cell over the skin. Columns there are worked out as
+  1/3125x works out its own, so it is the same planet: same seas, same woods, same towns.
+- [x] **Heat at the two coarsest scales** (`COARSE`). By their middles the skin and the cell
+  under it are warm rock, and a cell's depth of crust at 1/15625x is 115 degrees: snow melted
+  off every mountain and the sea boiled dry in 3,000 ticks. Now the air a cell at, under or
+  just over the surface answers to is the surface's (`airY`), rock is warmed by a depth two
+  cells shallower than its middle (`crustYl`; at 1/15625x also a fifth as deep near the top),
+  and no heat passes from one cell of land or sea to the next (`geoK`, `SKINT`): lava, fire and
+  steam still warm what they touch.
+- [x] **The skin keeps still there** (`skinStill`): the day's sun melts no snow or ice, water
+  soaks no soil into mud, woods and towns do not spread. What such a cell does by itself is
+  pasted five cells square into the scale before, and on down.
+- [x] Found on the way: stars past the top of the world were drawn out into streaks (the
+  picture's screen offset was taken before a clamp); the clock's day was one out on the far
+  side of the ring; loose ground at the new scale leaned on a neighbour a fifth of a cell away.
+
+| | before | after |
+|---|---|---|
+| widest scale | 1/3125x: the planet 560 cells across in a view of about 400 | 1/15625x: 140 cells across, whole, in the middle of the screen (it fits a phone-width view of 187 too) |
+| the core | never on the screen | a ball 60 cells across at 1/15625x; the pointer reads THE CORE; takes no paint |
+| the seas at 1/15625x against 1/3125x, column for column (3 worlds, 440 columns each) | - | sea in the same columns, none extra, none missing; woods where that scale has woods |
+| land at 1/3125x | mostly bare rock | its cover: 81 to 110 skin cells differ from before in the sampled chunks, every one a rock cell with nothing solid over it |
+| a day left running at 1/15625x (7 worlds) | - | 0 cells change by themselves |
+| a day left running at 1/3125x, then back to 1/625x (3 worlds) | 50, 78, 245 cells of the view changed (melt water and mud pasted into rock) | 0 |
+| out from 1/125x, 1/625x or 1/3125x to 1/15625x, a day there, back in (4 worlds) | - | the view cell for cell what it was |
+| water poured into a tray built over the ring's join | - | runs over the join, level both sides (15 and 13 cells), none lost |
+| rock at 1/15625x, six cells: at 1/3125x / back | - | 150 cells in rows -60 to -51 / six again |
+| frame work, median ms: 1/125x, 1/625x, 1/3125x with the view on the floor | 5.1 / 6.3 / 4.9 | 6.6 / 7.3 / 5.8 (the floor is deeper: the picture reads 2.3 times the view's width) |
+| frame work at 1/15625x | - | 2.1 |
+
+- Suites on the final build: engine 27 of 27 (`nh-orbit` 23 checks, `nh-clouds` 34), browser 22
+  of 22 with `orbitshot` (also at 2200x800 and 390x780), `roundfit` at five window sizes,
+  `builtshot`, `layshot`, `fluidshot`, fuzz seeds 1 2 3 4 5 9 11 13 and live-input fuzz 3 7.
+- The fuzzer found one real fault (seed 9): arriving at 1/15625x, the view's column was counted
+  round against the window's old frame, so it could lie outside the window (a zoom in and
+  straight back out then compared the wrong columns). `ringView` runs after the frame is set.
+  Its other findings there were its own: it compared a camera column that is now a ring apart
+  from itself, and read the view without going round.
+- `zoomui` had the widest scale written in as 1/3125x; `nh-landring` compared 1/3125x cell for
+  cell with the build before the ring (now: but for the skin).
+
+### Not done
+- **No scale past 1/15625x.** The next one out (1/78125x) cannot be a ring of chunks without
+  a planet five times the size (its girth would have to be a multiple of 3,125,000 and of
+  1,100). Further out the planet has to become a body, with its moon, 4 radii off, in the view.
+- The sun and moon are not drawn at 1/15625x (off the screen by their distances); nothing
+  shows where the sun is but the lit side.
+- Old saves: chunks kept at 1/3125x by the build before keep their rock skin beside new land's
+  cover, and land more than 2,750,000 cells from home (the old far side) was made for a
+  smaller ring.
+- At the two coarsest scales woods and towns no longer spread by themselves, snow does not
+  melt with the day, and heat does not pass through the ground (fire, lava and a hand still act).
+- Heat and light do not cross the window's join at 1/15625x. The canvas fallback is flat there
+  too (the ring as a strip, the core as the rows under it).
+- Not tried on phones, Safari or Firefox (the phone-width run above is desktop Chrome at
+  390x780).

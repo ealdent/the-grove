@@ -393,3 +393,37 @@ Three corrections from Jason in one round, each a thing an earlier round of mine
   removed the pinch, the hard day/night line and the wedge together, and the filter code went
   out again. When a fix needs a second and a third patch for the same place, question the
   thing being patched.
+
+## Moteworld: a new scale is judged by a day's stay and the way back in (2026-12-09, evening)
+
+Jason: "add wider scales so the whole planet fits and draw the core", and "clouds shouldn't be
+interacting with anything" (ice dropped through a cloud stopped in it).
+
+- **A thing that must touch nothing should not be in the grid.** I had made clouds pass
+  "behind" things by special cases, round a cell type that every falling rule still met as a
+  fluid. The fix was not another case (treat cloud as air in the fall rule) but taking clouds
+  out of the grid: there are hundreds of "is this cell empty" tests and each one was a place
+  for a cloud to be in the way. When the rule is "X interacts with nothing", check how X is
+  stored before writing exceptions for it.
+- **Film the report before believing the fix.** Filming ice poured over a cloud with the real
+  mouse showed two more ways ice hung in the air that no engine test of mine had (a stale
+  per-cell stamp, and ice "landing" on a falling snowflake). The old build beside the new, same
+  script, is the proof and the bug finder at once.
+- **A coarser scale is not the same rules with a bigger number.** At 1/15625x every rule that
+  goes by a cell's middle broke: no sea (a tenth of a cell deep), land drawn as rock, snow
+  melted by rock "under" it, the sea boiled by a mantle eight cells down. I first patched what
+  I could see (row remapping, then reference temperatures) and each patch moved the fault.
+  What worked was asking what the cell stands for (the land's skin, a sea) and making it keep
+  still. Measure first: counts of water, snow, ice and lava before and after a day, in several
+  worlds, should be the first thing run on a new scale, before any picture.
+- **The test that matters for a scale is the trip**: out from a closer scale, a day left
+  running, back in, and the view compared cell for cell. It found loose soil sliding at
+  generation, woods spreading, a forest dying into a block of soil. It also showed the older
+  scale had the same fault all along (a day at 1/3125x changed 50 to 245 cells of the 1/625x
+  view); the same rule fixed both.
+- **A ring's size is set by its widest scale.** The planet had to grow from 5.5M to 6.875M
+  cells so that 1/15625x has a whole number of chunks. Next time a scale is added outward,
+  check the divisibility first; it decides whether the scale can exist at all.
+- **My fixtures again**: a test's wooden beam hung in mid-air (flaky since buildings fall), a
+  test tray built inside the mantle, water "poured" by re-spawning the same two cells. Look at
+  the scene a test builds (print it) before trusting its numbers.
