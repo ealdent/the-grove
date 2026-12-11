@@ -1,3 +1,13 @@
+# Moonshoal — camera movement and airborne motes
+
+- [x] Measure how motes and scenery move during the same horizontal and vertical mouse drag.
+- [x] Project sparks and falling leaves with the grove camera, preserving drift and bounded SVG reuse.
+- [x] Check dragging, a full turn, walking and desktop frame timing before publication.
+
+## Review
+
+With drift paused in Chrome, the same mouse drag moved the gate 213 pixels horizontally and 74 vertically. Median spark movement went from 97 and 0 to 216 and 74. The projected positions stayed within 0.02 pixels of the expected positions through a full turn and a 49-unit walk. With animation enabled, the sparks moved 222 and 75 pixels. Scene elements were reused while idle, and the desktop samples held about 60 game updates per second.
+
 # Moonshoal — GPT-6.3 Astra Max
 
 The night the sea rose above the maples, the old ferry ran aground among the branches. Now the koi hatch in pools at our feet and spend their lives looking up. Ferry keepers send them home by walking the drowned road, releasing paper lanterns. Five lights make a ladder to the sky. The road has no last stone.

@@ -98,7 +98,6 @@ body.touch #hints, [hidden] { display:none !important }
     <g id="mirrors"></g><g id="surface"></g><g id="stones"></g>
     <g id="grove"></g><g id="lights"></g>
   </g>
-  <g id="air" pointer-events="none"></g>
   <rect width="100%" height="100%" fill="url(#edges)"/>
   <rect width="100%" height="100%" fill="url(#rim)"/>
 </svg>
@@ -585,7 +584,7 @@ function refresh(){
   const cx=floor(player.x/pitchX+.5), cz=floor(player.z/pitchZ);
   if(cx===cellX && cz===cellZ)return;
   cellX=cx; cellZ=cz;
-  scenery=[];tiles=[];lanterns=[];
+  scenery=[...motes];tiles=[];lanterns=[];
   for(let [id,cell] of cells) if(abs(cx-cell.col)>2||abs(cz-cell.row)>2) cells.delete(id);
   for(let a=cx-2;a<=cx+2;a++) for(let b=cz-2;b<=cz+2;b++){
     const id=a+','+b;
@@ -685,14 +684,14 @@ function layer(id) {
       n=(tag==='use'&&spare.pop())||node(tag);
       live.set(key,n);
     }
-    n.seen=true;
+    // Animated sprites also update between depth sorts.
+    if(dirty){ n.seen=true; order.push(n) }
     if(art==='arch')gateway(key,n);
     else {
       if(n.art!==art){set(n,'href','#'+art);n.art=art}
       place(n,transform);
     }
     if(n.alpha!==alpha){set(n,'opacity',alpha);n.alpha=alpha}
-    order.push(n);
   }
   function finish(){
     for(const [key,n] of live) {
@@ -716,9 +715,22 @@ const visible=[];
 function gather(){
   visible.length=0;
   for (const o of scenery){
-    const a=o.x-player.x,b=o.z-player.z;
+    let a=o.x-player.x,b=o.z-player.z;
+    if(o.air){
+      // Use the nearest copy of each mote. It fades out before the tile repeats.
+      a-=airSpan*Math.round(a/airSpan);
+      b-=airSpan*Math.round(b/airSpan);
+      const distance=hypot(a,b);
+      if(distance>=airSpan/2)continue;
+      o.fade=clamp((airSpan/2-distance)/4,0,1);
+    }
     const v=a*dx+b*dz,u=a*dz-b*dx;
     if(v<.48||v>65||abs(u)>v*half/F+o.w || (o.id && collected.has(o.id)))continue;
+    if(o.air){
+      o.depth=v; o.side=u;
+      visible.push(o);
+      continue;
+    }
     const small=['pads','sedge','reeds','rock','islet'].includes(o.type);
     if((small && v>28) || (o.type==='pads' && (eye-.4)*F/v>H-horizon+50))continue;
     const p=F/v;
@@ -730,6 +742,7 @@ function gather(){
 }
 function forest(t){
   for(const o of visible){
+    if(o.air){drift(o,t);continue}
     if(!dirty && !o.id)continue;
     let {type,depth,sx,sy,p,flip,s,fade}=o;
     const k=p*.01*s, y=sy-p*((o.y||0)+(o.id ? .062*sin(2*t+o.seed) : 0));
@@ -774,20 +787,23 @@ function heavens(t){
 // Only recent sites are remembered, keeping even a very long voyage bounded.
 let route, bearing=0, lastLight=-20, time=0, nextNote=0, complete=-20;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const motes=[], sprinkles=random(437);
+const motes=[], sprinkles=random(437), airSpan=40;
 define('spark',glow(0,0,14,'aureole')+oval(0,0,1.75,1.75,'#fff2a1'));
-for(let i=0;i<70;i++){
-  motes.push({el:node('use',$('air'),{href:i<15?'#fallen':'#spark'}),phase:sprinkles()*TAU,
-    x:sprinkles()*2-1,y:sprinkles(),s:.25+sprinkles()*.78});
+for(let i=0;i<560;i++){
+  motes.push({air:true,type:i%5?'spark':'fallen',phase:sprinkles()*TAU,
+    x:sprinkles()*airSpan,z:sprinkles()*airSpan,y:sprinkles(),s:.5+sprinkles()*.84,w:.75});
 }
-function drift(t){
-  motes.forEach(({el,x,y,s,phase},i)=>{
-    const leaf=i<15, speed=leaf?.13:.5;
-    const u=(x+1+.053*sin(t*speed+phase)-player.yaw/PI*(i%2+1)+2)%2-1;
-    const v=leaf?((y+.057*t*s)%1)*1.1-.06:.29+y*.63+sin(t*speed+phase)*.028;
-    place(el,move(half+u*(half+35),v*H)+(leaf?'rotate('+floor(phase*60+t*46)+')':'')+size(s,leaf?s*.6:s));
-    set(el,'opacity',round(leaf?.8:.53+.42*sin(t*1.56+phase)));
-  });
+function drift(o,t){
+  const {type,phase,s,y}=o, leaf=type==='fallen';
+  // Sway in the world, then project through the same camera as the trees.
+  const wind=reduced ? 0 : .26*sin(phase+t*.8);
+  const depth=o.depth+wind*dx, p=F/depth;
+  const h=leaf ? 7*(1-(y+t*.055*s)%1) : .32+y*3.8+.18*sin(t*.65+phase);
+  const k=min(1.7,s*p*.009);
+  const transform=move((o.side+wind*dz)*p,(eye-h)*p)
+    +(leaf?'rotate('+floor(phase*60+t*46)+')':'')+size(k,leaf?k*.6:k);
+  const alpha=leaf ? .8*clamp(min(h,7-h)*2,0,1) : .53+.42*sin(t*1.56+phase);
+  objects.show(o,type,transform,round(alpha*o.fade*clamp((depth-1.2)/2,0,1)));
 }
 let audio, gain, enabled=false;
 function tone(freq,volume=.045,duration=2,wait=0) {
@@ -1079,7 +1095,7 @@ function paint(){
     gather();ground();water();
   }
   const motion=reduced?0:time;
-  heavens(motion);forest(motion);drift(motion);flying();
+  heavens(motion);forest(motion);flying();
   dirty=false;
 }
 function tick(now){
