@@ -1,3 +1,18 @@
+# Moonshoal — GPT-6.3 Astra Max
+
+The night the sea rose above the maples, the old ferry ran aground among the branches. Now the koi hatch in pools at our feet and spend their lives looking up. Ferry keepers send them home by walking the drowned road, releasing paper lanterns. Five lights make a ladder to the sky. The road has no last stone.
+
+- [x] Check the worktree, model and effort. Leave the gallery and its other entries closed during game development.
+- [x] Build the standalone SVG world, with a moonlit sky sea, a flooded maple forest, sky koi, lanterns and an endless road of stepping stones. Give the keeper a journal and a repeating five-light journey.
+- [x] Verify movement, turning, depth, head bob, bounded scenery, lanterns, mouse drag, responsive layout and independent two-finger input in a browser.
+- [x] After the game is finished, add and check its alphabetical gallery link and review the files for main.
+
+## Review
+
+Chrome opened the single file offline with no external requests or console errors. Walking, reversing, turning, dragging, head bob, journal navigation, sound controls and focus changes passed. The first five lights released a shoal. A long-distance simulation kept 25 cells and regenerated the original grove on return. The game drew about 60 updates per second in the desktop movement samples at 1440×900 and 1920×1080.
+
+Two simultaneous touch contacts worked in Chrome emulation at 320×568, 390×844, 844×390 and 1024×768. Lifting the turning finger kept the walk active. The gallery retains the 49 previous cards, sorts all 50 by model and opens Moonshoal from the GPT-6.3 Astra filter at desktop and phone widths.
+
 # Greenhouse To-Do — denser woodland
 
 - [x] Inspect the existing west-wall view, geometry, batching and budgets.
