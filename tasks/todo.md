@@ -1438,3 +1438,23 @@ GitHub Pages deployed `e29d5b4`. Chrome opened the game from its gallery tile an
 - [x] Open the lesson from its tile and check the timeline, checkpoint, SQL and return link.
 
 Chrome opened the tile at 1440 px and 390 px, crossed a checkpoint, displayed its SQL and returned to Learn. The walkthrough checks also passed for delayed votes, benchmark comparisons and all 14 SQL entries.
+
+# Tidepost — standalone tower defense
+
+- [x] Define the original setting, story and play loop before implementation.
+- [x] Build a self-contained pixel-art reef, randomized route, five crew members with four upgrades each, and twenty distinct waves. Leave unlimited time between waves.
+- [x] Check the gallery's naming and card conventions and insert the GPT-6.3 Astra Max entry in model order.
+- [x] Exercise local file play on desktop and phone, variations in routes, upgrades, balance, endings and restart. Check for browser errors and external requests.
+- [x] Review the game, gallery card, and intended files for main.
+
+## Creative brief
+
+Twenty years after Bellwick put to sea on houseboats, its brass postmaster still tends a lamp underwater. Unclaimed mail has grown fins and shells. Free the letters before the shoals smother the light. Each tide returns a note from Jun, the child who wound the postmaster's key. Her letters grow up with her. At last the crew learns what she has spent all those years building and where to send the first reply.
+
+The postal crew sorts the shoals with a crab's stamp, a puffer's parcels, squid ink, a jelly's telegraph and a needlefish's quill. The lit current, build sites and defenders should read clearly against an animated reef. Show the playable board immediately and keep the letters in an optional log.
+
+## Review
+
+All 300 sampled routes were distinct and kept build sites clear of the current and map label. In a 32-map simulation a focused mixed defense won all 32 runs. Placing the same kinds of towers without upgrades lost every run by wave 11.
+
+Chromium opened the gallery tile by model filter and played the HTML from disk offline. A live first wave and an accelerated 20-wave run covered building, all 20 upgrades, combat, letters, and victory. Separate checks covered defeat, retry, reroll, pause, sales, touch input, and 15 viewport sizes. The game made no external requests and logged no browser errors. Phone input was emulated.
