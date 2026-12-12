@@ -1,3 +1,20 @@
+# Moteworld — one world through the zoom range
+
+- [x] Correct Moteworld’s Arcade card and check its visible label and metadata.
+- [x] Reproduce the jumps in a seeded world. Compare terrain, supports and hand edits before and after scale changes and a stay at another scale.
+- [x] Separate camera magnification from simulation resolution. Keep the pointer anchored, preserve detail across resolution changes and keep moving areas alive beyond the view within a frame budget.
+- [x] Make the material and stamp choices fit the view, with sensible surface and underwater placement. Keep weather separate from solid matter and make the mantle identifiable and replaceable.
+- [x] Verify in Chrome with real input, saved worlds, a narrow viewport and frame measurements. Add repeatable regression checks and record results.
+
+## Review
+
+The Arcade card reads Multiple. The camera pans in fractional cells and zooms around a point while the simulation switches grids. Recently viewed areas keep running within a bounded window. The palette, stamps and placement previews follow the scale. Pick copies a material from the world. The mantle is hot solid rock, with lava in the molten pockets.
+
+- All 13 checks in `tests/moteworld.test.mjs` passed. The one-cell pier kept all 275 wall cells through a zoom and a stay away. Cutting its footing still brought the roof down. All 900 grains of a settled slope kept their positions. After panning 1.1 view widths away for 90 ticks, 72 of 72 grains landed in the test tray, up from zero.
+- Local Chrome at 1440 × 920, `arcade/moteworld.html#meadow-5ea5ea`. Stamped a house, travelled to orbit and back, then to 3125× and back. The camera returned to the same point with all 153 visible wood cells present. Reload preserved the view at 1.495×. The desktop sample held 60 FPS at rest and panning. The four slider sweeps averaged 58–59 FPS with a longest frame of 33 ms. No console errors or failed requests.
+- In Chrome touch emulation, pinching from 1× to 4.5× and back kept the point beneath the fingers without painting. Switching tools kept the stage size at widths from 360 to 760 pixels. No physical phone or hosted deployment was tested.
+- Storage pressure now sheds older weather before terrain. A constrained save retained the hand-built wall on reload even when the simulation had to shed distant chunks. Distant regions still pause outside the simulation window.
+
 # Moonshoal — camera movement and airborne motes
 
 - [x] Measure how motes and scenery move during the same horizontal and vertical mouse drag.

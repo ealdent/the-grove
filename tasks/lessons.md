@@ -433,3 +433,9 @@ interacting with anything" (ice dropped through a cloud stopped in it).
 
 - Test custom cursors against the latest pointer coordinates during fast movement. A steady 60 fps can still conceal a lagging reticle. Keep the aim point native and reserve easing for decorative effects.
 - Sort dropdown choices independently of card insertion order. Check numeric versions in both the full and provider-filtered lists.
+
+## Moteworld zoom and panning (2026-12-11)
+
+- Follow the same sloping bank and thin support through a running zoom and back. Compare world coordinates, then cut the support and verify that gravity still works. A majority vote can erase a pier even when the roof survives.
+- Review the moving camera frame by frame. An unchanged wood count missed an overhanging floor, and matching endpoints missed a shrinking copy of the sky during a fast zoom. Give clouds separate storage and test how their shape changes as well as how much water remains.
+- Test activity outside the view by panning away from falling material and returning after a known number of ticks. A loaded region can still be asleep.
