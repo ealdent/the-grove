@@ -1483,3 +1483,16 @@ The postal crew sorts the shoals with a crab's stamp, a puffer's parcels, squid 
 All 300 sampled routes were distinct and kept build sites clear of the current and map label. In a 32-map simulation a focused mixed defense won all 32 runs. Placing the same kinds of towers without upgrades lost every run by wave 11.
 
 Chromium opened the gallery tile by model filter and played the HTML from disk offline. A live first wave and an accelerated 20-wave run covered building, all 20 upgrades, combat, letters, and victory. Separate checks covered defeat, retry, reroll, pause, sales, touch input, and 15 viewport sizes. The game made no external requests and logged no browser errors. Phone input was emulated.
+
+## Dead Letter — original single-file rail shooter
+
+- [x] Build the standalone flight, illustrated title and river, enemies, three crossings, Postmaster fight, score flow and synthesized score offline.
+- [x] Add the rail-shooter gallery tile after the game exists.
+- [x] Check file launch, visual composition, play, sound, pause, restart, outcomes and frame pacing in a real browser.
+- [x] Review the game and gallery changes against the current main branch.
+
+### Review
+
+Chrome opened the game offline from the filtered gallery tile. A timed input replay on the standalone HTML cleared all three crossings and both Postmaster phases, finishing at 107,025 points. A separate run covered defeat, retry, restart, pause, and persistence of the score and mute setting after reload.
+
+The title and two combat samples ran at 60 fps in headless Chrome at 1440 × 810. Web Audio output fell to zero on mute and resumed afterward. The game made no external requests and produced no console errors.
