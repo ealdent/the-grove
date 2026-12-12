@@ -51,6 +51,8 @@
         #warp {
             position: fixed;
             inset: 0;
+            width: 100%;
+            height: 100%;
             z-index: 0;
             pointer-events: none;
         }
@@ -66,13 +68,21 @@
             pointer-events: none;
             transform: perspective(58vh) rotateX(63deg);
             transform-origin: 50% 100%;
+            overflow: hidden;
             background:
                 repeating-linear-gradient(90deg, rgba(255, 45, 63, 0.16) 0 2px, transparent 2px 140px),
-                repeating-linear-gradient(0deg, rgba(255, 45, 63, 0.22) 0 2px, transparent 2px 64px),
                 linear-gradient(to top, rgba(255, 45, 63, 0.08), transparent 70%);
-            animation: rail-run 0.9s linear infinite;
             -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,0.85) 30%, transparent 92%);
             mask-image: linear-gradient(to top, rgba(0,0,0,0.85) 30%, transparent 92%);
+        }
+
+        /* Move a prepainted strip by one grid cell, keeping the perspective and mask fixed. */
+        .rail-floor::before {
+            content: '';
+            position: absolute;
+            inset: -64px 0 0;
+            background: repeating-linear-gradient(0deg, rgba(255, 45, 63, 0.22) 0 2px, transparent 2px 64px);
+            animation: rail-run 0.9s linear infinite;
         }
 
         /* Two bright center rails converging on the vanishing point */
@@ -92,7 +102,7 @@
         }
 
         @keyframes rail-run {
-            to { background-position: 0 0, 0 64px, 0 0; }
+            to { transform: translateY(64px); }
         }
 
         .scanlines {
@@ -165,10 +175,10 @@
             left: 0;
             z-index: 200;
             pointer-events: none;
-            opacity: 0;
-            transition: opacity 0.25s ease;
+            will-change: transform;
+            visibility: hidden;
         }
-        body.custom-cursor .crosshair { opacity: 1; }
+        .crosshair.tracking { visibility: visible; }
 
         .ch-ring {
             position: absolute;
@@ -178,16 +188,6 @@
             border: 1px solid rgba(61, 245, 255, 0.85);
             transition: width 0.18s ease, height 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
             mix-blend-mode: difference;
-        }
-
-        .ch-dot {
-            position: absolute;
-            width: 4px;
-            height: 4px;
-            transform: translate(-50%, -50%);
-            background: var(--red);
-            border-radius: 50%;
-            box-shadow: 0 0 8px rgba(255, 45, 63, 0.9);
         }
 
         .ch-label {
@@ -213,9 +213,10 @@
         .crosshair.lock .ch-label { opacity: 1; }
 
         @media (hover: hover) and (pointer: fine) {
+            /* The OS tracks the glowing aim point independently of page rendering. */
             body.custom-cursor,
             body.custom-cursor * {
-                cursor: none !important;
+                cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3CradialGradient id='glow'%3E%3Cstop stop-color='%23ff2d3f' stop-opacity='.35'/%3E%3Cstop offset='1' stop-color='%23ff2d3f' stop-opacity='0'/%3E%3C/radialGradient%3E%3Ccircle cx='16' cy='16' r='10' fill='url(%23glow)'/%3E%3Ccircle cx='16' cy='16' r='2' fill='%23ff2d3f'/%3E%3C/svg%3E") 16 16, crosshair !important;
             }
         }
 
@@ -762,7 +763,7 @@
         /* ---------- Reduced motion ---------- */
 
         @media (prefers-reduced-motion: reduce) {
-            .rail-floor,
+            .rail-floor::before,
             .game-card:hover::before,
             h1,
             h1::before,
@@ -869,7 +870,6 @@
 
     <div class="crosshair" id="crosshair" aria-hidden="true">
         <span class="ch-ring"></span>
-        <span class="ch-dot"></span>
         <span class="ch-label">Target Lock</span>
     </div>
 
@@ -1178,13 +1178,13 @@
     /* ---------- Warp tunnel background ---------- */
     (function () {
         const canvas = document.getElementById('warp');
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { alpha: false });
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         let w = 0, h = 0, dpr = 1, cx = 0, cy = 0;
         let vx = 0, vy = 0, tvx = 0, tvy = 0;
         const COUNT = 240;
         const FOV = 340;
-        const COLORS = ['234,242,255', '234,242,255', '234,242,255', '255,45,63', '255,176,0', '61,245,255'];
+        const COLORS = ['#eaf2ff', '#eaf2ff', '#eaf2ff', '#ff2d3f', '#ffb000', '#3df5ff'];
         const stars = [];
 
         function resize() {
@@ -1196,33 +1196,27 @@
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             cx = w / 2;
             cy = h * 0.42;
+            ctx.fillStyle = '#04050a';
+            ctx.fillRect(0, 0, w, h);
+            if (reduced) paintStatic();
         }
 
-        function spawn(deep) {
-            return {
-                x: Math.random() * 2 - 1,
-                y: Math.random() * 2 - 1,
-                z: deep ? 0.08 + Math.random() * 0.92 : 1,
-                c: COLORS[(Math.random() * COLORS.length) | 0],
-                s: 0.5 + Math.random() * 1.2
-            };
-        }
-
-        function project(st) {
-            return [
-                cx + vx + (st.x / st.z) * FOV * 0.35,
-                cy + vy + (st.y / st.z) * FOV * 0.35
-            ];
+        function spawn(st, deep = false) {
+            st.x = (Math.random() * 2 - 1) * FOV * 0.35;
+            st.y = (Math.random() * 2 - 1) * FOV * 0.35;
+            st.z = deep ? 0.08 + Math.random() * 0.92 : 1;
+            st.c = COLORS[(Math.random() * COLORS.length) | 0];
+            st.s = 0.5 + Math.random() * 1.2;
+            return st;
         }
 
         function paintStatic() {
-            ctx.fillStyle = '#04050a';
-            ctx.fillRect(0, 0, w, h);
+            ctx.globalAlpha = 0.75;
             for (const st of stars) {
-                const p = project(st);
-                ctx.fillStyle = 'rgba(' + st.c + ',0.75)';
-                ctx.fillRect(p[0], p[1], 1.5, 1.5);
+                ctx.fillStyle = st.c;
+                ctx.fillRect(cx + st.x / st.z, cy + st.y / st.z, 1.5, 1.5);
             }
+            ctx.globalAlpha = 1;
         }
 
         function tick() {
@@ -1230,26 +1224,28 @@
             ctx.fillRect(0, 0, w, h);
             vx += (tvx - vx) * 0.05;
             vy += (tvy - vy) * 0.05;
+            const ox = cx + vx, oy = cy + vy;
             for (const st of stars) {
-                const from = project(st);
+                const prevZ = st.z;
                 st.z -= 0.011;
                 if (st.z <= 0.03) {
-                    Object.assign(st, spawn(false));
+                    spawn(st);
                     continue;
                 }
-                const to = project(st);
-                if (to[0] < -80 || to[0] > w + 80 || to[1] < -80 || to[1] > h + 80) {
-                    Object.assign(st, spawn(false));
+                const x = ox + st.x / st.z, y = oy + st.y / st.z;
+                if (x < -80 || x > w + 80 || y < -80 || y > h + 80) {
+                    spawn(st);
                     continue;
                 }
-                const alpha = Math.min(1, (1 - st.z) * 1.5 + 0.1);
-                ctx.strokeStyle = 'rgba(' + st.c + ',' + alpha.toFixed(3) + ')';
+                ctx.globalAlpha = Math.min(1, (1 - st.z) * 1.5 + 0.1);
+                ctx.strokeStyle = st.c;
                 ctx.lineWidth = st.s * (1.25 - st.z);
                 ctx.beginPath();
-                ctx.moveTo(from[0], from[1]);
-                ctx.lineTo(to[0], to[1]);
+                ctx.moveTo(ox + st.x / prevZ, oy + st.y / prevZ);
+                ctx.lineTo(x, y);
                 ctx.stroke();
             }
+            ctx.globalAlpha = 1;
             requestAnimationFrame(tick);
         }
 
@@ -1259,15 +1255,9 @@
             tvy = (e.clientY / h - 0.5) * -50;
         }, { passive: true });
 
+        for (let i = 0; i < COUNT; i++) stars.push(spawn({}, true));
         resize();
-        for (let i = 0; i < COUNT; i++) stars.push(spawn(true));
-        if (reduced) {
-            paintStatic();
-        } else {
-            ctx.fillStyle = '#04050a';
-            ctx.fillRect(0, 0, w, h);
-            requestAnimationFrame(tick);
-        }
+        if (!reduced) requestAnimationFrame(tick);
     })();
 
     /* ---------- Crosshair cursor + HUD coordinates ---------- */
@@ -1280,31 +1270,25 @@
         document.body.classList.add('custom-cursor');
         const ch = document.getElementById('crosshair');
         const label = ch.querySelector('.ch-label');
-        let tx = window.innerWidth / 2, ty = window.innerHeight / 2, x = tx, y = ty;
+        let locked = null;
+        window.addEventListener('pointerover', function (e) {
+            const target = e.target.closest('a, button, summary, .dropdown-menu li');
+            if (target === locked) return;
+            locked = target;
+            ch.classList.toggle('lock', !!target);
+            const card = target && target.closest('.game-card');
+            if (target) label.textContent = card ? 'LOCK // ' + card.querySelector('h2').textContent : 'TARGET LOCK';
+        });
 
         window.addEventListener('pointermove', function (e) {
-            tx = e.clientX;
-            ty = e.clientY;
-            const t = e.target.closest('a, button, summary, .dropdown-menu li');
-            ch.classList.toggle('lock', !!t);
-            if (t) {
-                const card = t.closest('.game-card');
-                const name = card ? card.querySelector('h2').textContent : null;
-                label.textContent = name ? 'LOCK // ' + name : 'TARGET LOCK';
-            }
+            ch.style.transform = 'translate3d(' + e.clientX + 'px,' + e.clientY + 'px,0)';
+            ch.classList.add('tracking');
+            const value = 'X:' + String(Math.round(e.clientX)).padStart(4, '0') +
+                ' Y:' + String(Math.round(e.clientY)).padStart(4, '0');
+            if (coords.textContent !== value) coords.firstChild.data = value;
         }, { passive: true });
 
-        (function follow() {
-            x += (tx - x) * 0.22;
-            y += (ty - y) * 0.22;
-            ch.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px)';
-            if (coords) {
-                coords.textContent =
-                    'X:' + String(Math.round(tx)).padStart(4, '0') +
-                    ' Y:' + String(Math.round(ty)).padStart(4, '0');
-            }
-            requestAnimationFrame(follow);
-        })();
+        document.documentElement.addEventListener('pointerleave', () => ch.classList.remove('tracking'));
     })();
 
     /* ---------- Card tilt + staggered reveal ---------- */
@@ -1336,19 +1320,29 @@
         if (!fine) return;
 
         cards.forEach(function (card) {
+            let frame = 0, x, y;
             card.addEventListener('pointerenter', function () {
                 card.classList.add('tilting');
             });
-            card.addEventListener('pointermove', function (e) {
+            function tilt() {
+                frame = 0;
                 const r = card.getBoundingClientRect();
-                const px = (e.clientX - r.left) / r.width;
-                const py = (e.clientY - r.top) / r.height;
+                if (!r.width || !r.height) return;
+                const px = (x - r.left) / r.width;
+                const py = (y - r.top) / r.height;
                 card.style.setProperty('--ry', ((px - 0.5) * 13).toFixed(2) + 'deg');
                 card.style.setProperty('--rx', ((0.5 - py) * 10).toFixed(2) + 'deg');
                 card.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
                 card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
-            });
+            }
+            card.addEventListener('pointermove', function (e) {
+                x = e.clientX;
+                y = e.clientY;
+                if (!frame) frame = requestAnimationFrame(tilt);
+            }, { passive: true });
             card.addEventListener('pointerleave', function () {
+                cancelAnimationFrame(frame);
+                frame = 0;
                 card.classList.remove('tilting');
                 card.style.setProperty('--rx', '0deg');
                 card.style.setProperty('--ry', '0deg');
@@ -1407,13 +1401,11 @@
             return c ? c.provider : 'all';
         };
 
+        const modelOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
         const modelsFor = provider => {
-            const seen = [];
-            cards.forEach(c => {
-                if (provider !== 'all' && c.provider !== provider) return;
-                if (!seen.includes(c.model)) seen.push(c.model);
-            });
-            return seen;
+            const models = cards.filter(c => provider === 'all' || c.provider === provider)
+                .map(c => c.model);
+            return [...new Set(models)].sort(modelOrder.compare);
         };
 
         const countProvider = p => cards.filter(c => c.provider === p).length;

@@ -1496,3 +1496,16 @@ Chromium opened the gallery tile by model filter and played the HTML from disk o
 Chrome opened the game offline from the filtered gallery tile. A timed input replay on the standalone HTML cleared all three crossings and both Postmaster phases, finishing at 107,025 points. A separate run covered defeat, retry, restart, pause, and persistence of the score and mute setting after reload.
 
 The title and two combat samples ran at 60 fps in headless Chrome at 1440 × 810. Web Audio output fell to zero on mute and resumed afterward. The game made no external requests and produced no console errors.
+
+## Rail Shooter Arcade responsiveness
+
+- [x] Measure cursor lag and frame timing on the current gallery at desktop and Retina sizes.
+- [x] Keep the full warp tunnel, animated floor, glow and hover effects while reducing per-frame work and matching the aim point to the pointer.
+- [x] Sort model options naturally, then exercise both filters, scrolling and launch in Chrome.
+- [x] Compare the result to the original and review the scoped changes.
+
+### Review
+
+At 1440 × 900 in headless Chrome, paired pointer sweeps measured 48 to 58 fps at 1× and 60 fps in both runs at 2×. The 95th percentile distance from the latest pointer event to the ring dropped from 213 and 97 CSS pixels respectively to zero. With identical random inputs, all 24,884 star segments matched in position and width across 105 frames at both original buffer sizes.
+
+Checked all 18 model names, Anthropic and OpenAI filtering, reset, scrolling to the last model, Dead Letter launch, and reduced-motion resize.

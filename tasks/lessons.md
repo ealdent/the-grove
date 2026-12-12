@@ -428,3 +428,8 @@ interacting with anything" (ice dropped through a cloud stopped in it).
 - **My fixtures again**: a test's wooden beam hung in mid-air (flaky since buildings fall), a
   test tray built inside the mantle, water "poured" by re-spawning the same two cells. Look at
   the scene a test builds (print it) before trusting its numbers.
+
+## Rail Shooter Arcade
+
+- Test custom cursors against the latest pointer coordinates during fast movement. A steady 60 fps can still conceal a lagging reticle. Keep the aim point native and reserve easing for decorative effects.
+- Sort dropdown choices independently of card insertion order. Check numeric versions in both the full and provider-filtered lists.
