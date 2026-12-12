@@ -4,10 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>SVG Forest — Endless Walks</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%233c9874' d='M8 0 3 7h2l-4 6h6v3h2v-3h6l-4-6h2Z'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%23ffd37a'/%3E%3C/svg%3E">
     <meta name="description" content="Endless first-person walks through invented worlds, each one built in pure SVG by a different AI model.">
     <meta name="theme-color" content="#05070e">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <script defer src="../scripts/model-filters.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=EB+Garamond:ital,wght@0,400;0,500;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -494,7 +496,8 @@
             margin: 0;
             padding: 5px;
             list-style: none;
-            max-height: 340px;
+            max-height: min(340px, 70vh);
+            scroll-margin-bottom: 12px;
             overflow-y: auto;
             border: 1px solid rgba(237, 229, 211, 0.18);
             border-radius: 10px;
@@ -503,11 +506,13 @@
             opacity: 0;
             visibility: hidden;
             transform: translateY(-4px);
+            pointer-events: none;
             /* hide only after fading out; show at once so an option can take focus */
             transition: opacity 0.16s ease, transform 0.16s ease, visibility 0s linear 0.16s;
         }
 
         .dropdown.open .dropdown-menu {
+            pointer-events: auto;
             opacity: 1;
             visibility: visible;
             transform: none;
@@ -1310,14 +1315,14 @@
                     <span class="badge-model"><svg class="model-logo" aria-hidden="true"><use href="#logo-anthropic"></use></svg><span class="model-name">Haiku 5.5</span><span class="effort">Max</span></span>
                 </div>
             </a>
-            <a href="kimi-k3-svg-forest.html" class="badge badge--gild" data-provider="other" data-model="Kimi K3" data-effort="">
+            <a href="kimi-k3-svg-forest.html" class="badge badge--gild" data-provider="moonshot" data-model="Kimi K3" data-effort="">
                 <span class="badge-ribbon">Gilded Trek</span>
                 <div class="badge-icon" aria-hidden="true">🏺</div>
                 <h3 class="badge-title">Kintsugi Dunes</h3>
                 <p class="badge-desc">Wander an endless twilight desert of porcelain dunes veined with molten gold, jade lantern trees, broken ring gates, and drifting paper cranes.</p>
                 <div class="badge-foot">
                     <span class="badge-cta">Walk in</span>
-                    <span class="badge-model"><svg class="model-logo" aria-hidden="true"><use href="#logo-other"></use></svg><span class="model-name">Kimi K3</span></span>
+                    <span class="badge-model"><svg class="model-logo" aria-hidden="true"><use href="#logo-moonshot"></use></svg><span class="model-name">Kimi K3</span></span>
                 </div>
             </a>
             <a href="kimi-k3.1-pro-max-svg-forest.html" class="badge badge--prism" data-provider="moonshot" data-model="Kimi K3.1 Pro" data-effort="Max">
@@ -2364,6 +2369,7 @@ void main() {
             const keys = {};
             const heldKey = () => keys.KeyW || keys.KeyS || keys.KeyA || keys.KeyD;
             let scrollY = window.scrollY;
+            const scrollDim = () => clamp((scrollY - heroH * 0.3) / (heroH * 0.55), 0, 1);
             let simTime = 40; // animation clock in seconds; stands still while paused
             let drag = null;
 
@@ -2392,7 +2398,7 @@ void main() {
                 }
                 const g = 0.5 * (terrain(pathX(S.z), S.z) + terrain(pathX(S.z + 1.5), S.z + 1.5));
                 S.ground = S.ground === null ? g : S.ground + (g - S.ground) * (1 - Math.exp(-dt * 3));
-                S.dim = clamp((scrollY - heroH * 0.3) / (heroH * 0.55), 0, 1);
+                S.dim = scrollDim();
                 S.tilt += ((motion ? 0.15 * S.dim : 0) - S.tilt) * (1 - Math.exp(-dt * 6));
                 stepPalette(dt);
             }
@@ -2569,10 +2575,12 @@ void main() {
             addEventListener('blur', () => { Object.keys(keys).forEach(k => { keys[k] = false; }); });
             addEventListener('scroll', () => {
                 scrollY = window.scrollY;
-                poke();
+                if (motion || S.dim !== scrollDim()) poke();
             }, { passive: true });
-            addEventListener('pointermove', poke, { passive: true });
-            addEventListener('focusin', poke);
+            // A paused forest only needs a draw for actual changes such as a drag or a new tint.
+            const wakeWalker = () => { if (motion) poke(); };
+            addEventListener('pointermove', wakeWalker, { passive: true });
+            addEventListener('focusin', wakeWalker);
             addEventListener('resize', () => { heroH = hero.offsetHeight || innerHeight; });
 
             hero.addEventListener('pointerdown', e => {
@@ -2703,16 +2711,8 @@ void main() {
         };
 
         const grid = document.querySelector('.badge-grid');
-        const cards = Array.from(grid.querySelectorAll('.badge')).map(el => ({
-            el,
-            provider: PROVIDERS[el.dataset.provider] ? el.dataset.provider : 'other',
-            model: el.dataset.model || 'Unknown',
-        }));
-        const noResults = grid.querySelector('.no-results');
+        const cards = grid.querySelectorAll('.badge');
         const countEl = document.getElementById('worldCount');
-        const providerDD = document.getElementById('providerDropdown');
-        const modelDD = document.getElementById('modelDropdown');
-        const state = { provider: 'all', model: 'all' };
 
         const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
             'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
@@ -2721,149 +2721,11 @@ void main() {
         const words = inWords(cards.length);
         document.getElementById('worldWords').textContent = words.charAt(0).toUpperCase() + words.slice(1);
 
-        const logo = id => '<svg aria-hidden="true"><use href="#' + id + '"></use></svg>';
-        const presentProviders = Object.keys(PROVIDERS).filter(p => cards.some(c => c.provider === p));
-        const providerOf = model => {
-            const c = cards.find(c => c.model === model);
-            return c ? c.provider : 'all';
-        };
-        const modelsFor = provider => {
-            const seen = [];
-            cards.forEach(c => {
-                if (provider !== 'all' && c.provider !== provider) return;
-                if (!seen.includes(c.model)) seen.push(c.model);
+        document.addEventListener('DOMContentLoaded', () => {
+            initModelFilters(grid, PROVIDERS, (shown, total) => {
+                countEl.textContent = shown === total ? total + ' worlds' : shown + ' of ' + total + ' worlds';
             });
-            return seen;
-        };
-        const countProvider = p => cards.filter(c => c.provider === p).length;
-        const countModel = m => cards.filter(c => c.model === m).length;
-        const option = (value, active, inner) =>
-            '<li role="option" tabindex="-1" data-value="' + value + '" aria-selected="' + active + '"' +
-            (active ? ' class="active"' : '') + '>' + inner + '</li>';
-        const setToggle = (dd, html) => { dd.querySelector('.dd-current').innerHTML = html; };
-
-        function renderProviderMenu() {
-            let html = option('all', state.provider === 'all', '<span>All Providers</span><span class="count">' + cards.length + '</span>');
-            presentProviders.forEach(p => {
-                html += option(p, state.provider === p, logo(PROVIDERS[p].logo) + '<span>' + PROVIDERS[p].name + '</span><span class="count">' + countProvider(p) + '</span>');
-            });
-            providerDD.querySelector('.dropdown-menu').innerHTML = html;
-            setToggle(providerDD, state.provider === 'all'
-                ? '<span>All Providers</span>'
-                : logo(PROVIDERS[state.provider].logo) + '<span>' + PROVIDERS[state.provider].name + '</span>');
-        }
-
-        function renderModelMenu() {
-            const allLabel = state.provider === 'all' ? 'All Models' : 'All ' + PROVIDERS[state.provider].name + ' Models';
-            let html = option('all', state.model === 'all', '<span>' + allLabel + '</span>');
-            modelsFor(state.provider).forEach(m => {
-                const p = providerOf(m);
-                const lg = PROVIDERS[p] ? PROVIDERS[p].logo : 'logo-other';
-                html += option(m, state.model === m, logo(lg) + '<span>' + m + '</span><span class="count">' + countModel(m) + '</span>');
-            });
-            modelDD.querySelector('.dropdown-menu').innerHTML = html;
-            if (state.model === 'all') {
-                setToggle(modelDD, '<span>' + allLabel + '</span>');
-            } else {
-                const p = providerOf(state.model);
-                const lg = PROVIDERS[p] ? PROVIDERS[p].logo : 'logo-other';
-                setToggle(modelDD, logo(lg) + '<span>' + state.model + '</span>');
-            }
-        }
-
-        function applyFilter() {
-            let shown = 0;
-            cards.forEach(c => {
-                const ok = (state.provider === 'all' || c.provider === state.provider) &&
-                           (state.model === 'all' || c.model === state.model);
-                c.el.style.display = ok ? '' : 'none';
-                if (ok) shown++;
-            });
-            noResults.style.display = shown ? 'none' : 'block';
-            countEl.textContent = shown === cards.length
-                ? cards.length + ' worlds'
-                : shown + ' of ' + cards.length + ' worlds';
-        }
-
-        function render() {
-            renderProviderMenu();
-            renderModelMenu();
-            applyFilter();
-        }
-
-        function closeAll() {
-            document.querySelectorAll('.dropdown.open').forEach(d => {
-                d.classList.remove('open');
-                d.querySelector('.dropdown-toggle').setAttribute('aria-expanded', 'false');
-            });
-        }
-
-        function wire(dd, onSelect) {
-            const toggle = dd.querySelector('.dropdown-toggle');
-            const menu = dd.querySelector('.dropdown-menu');
-            const open = () => {
-                closeAll();
-                dd.classList.add('open');
-                toggle.setAttribute('aria-expanded', 'true');
-                const item = menu.querySelector('li.active') || menu.querySelector('li');
-                if (item) item.focus({ preventScroll: true });
-            };
-            const choose = li => {
-                onSelect(li.dataset.value);
-                closeAll();
-                toggle.focus({ preventScroll: true });
-            };
-            toggle.addEventListener('click', e => {
-                e.stopPropagation();
-                if (dd.classList.contains('open')) closeAll();
-                else open();
-            });
-            toggle.addEventListener('keydown', e => {
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    open();
-                }
-            });
-            menu.addEventListener('click', e => {
-                const li = e.target.closest('li[data-value]');
-                if (!li) return;
-                e.stopPropagation();
-                choose(li);
-            });
-            menu.addEventListener('keydown', e => {
-                const li = e.target.closest('li[data-value]');
-                if (!li) return;
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    choose(li);
-                } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    const items = Array.from(menu.querySelectorAll('li'));
-                    const i = items.indexOf(li) + (e.key === 'ArrowDown' ? 1 : items.length - 1);
-                    items[i % items.length].focus();
-                } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    closeAll();
-                    toggle.focus();
-                } else if (e.key === 'Tab') {
-                    closeAll();
-                }
-            });
-        }
-
-        wire(providerDD, val => {
-            state.provider = val;
-            state.model = 'all';
-            render();
         });
-        wire(modelDD, val => {
-            if (val !== 'all') state.provider = providerOf(val);
-            state.model = val;
-            render();
-        });
-        document.addEventListener('click', closeAll);
-        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
-        render();
 
         /* ------------------------------------------------------------
            Each world relights the forest: on hover/focus with a mouse,
@@ -2919,7 +2781,7 @@ void main() {
                 });
                 if (best) forest.tint(best);
             }, { rootMargin: '-46% 0px -46% 0px' });
-            cards.forEach(c => band.observe(c.el));
+            cards.forEach(c => band.observe(c));
             new IntersectionObserver(([en]) => { if (en.isIntersecting) forest.tint(null); }, { threshold: 0.6 })
                 .observe(document.querySelector('.hero'));
         }

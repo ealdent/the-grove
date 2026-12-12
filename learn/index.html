@@ -4,9 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Learn — Fun with AI</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%233c9874' d='M8 0 3 7h2l-4 6h6v3h2v-3h6l-4-6h2Z'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%23ffd37a'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Special+Elite&family=Courier+Prime:wght@400;700&display=swap">
+  <link rel="stylesheet" href="../styles/card-search.css">
+  <script defer src="../scripts/card-search.js"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Special+Elite&family=Courier+Prime:wght@400;700&display=swap');
-
     :root {
       --paper: #f4edda;
       --paper-deep: #e9dec2;
@@ -112,7 +116,7 @@
       display: flex;
       align-items: center;
       gap: 14px;
-      margin: clamp(1.6rem, 3.5vw, 2.4rem) auto;
+      margin: 1.15rem auto 0;
       max-width: 420px;
       color: var(--muted);
       font-family: Georgia, 'Times New Roman', serif;
@@ -126,9 +130,16 @@
     }
     .divider::after { background: linear-gradient(90deg, var(--line), transparent); }
 
+    .card-search {
+      --search-color: var(--ink-soft);
+      --search-line: var(--line);
+      --search-bg: var(--card);
+      margin: 1rem auto;
+    }
+
     .tile-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
       gap: clamp(1.2rem, 2.4vw, 1.8rem);
     }
 
@@ -205,6 +216,7 @@
 
     .tile-foot {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: baseline;
       gap: 10px;
@@ -267,7 +279,12 @@
 
     <div class="divider" aria-hidden="true">&#10038;</div>
 
-    <div class="tile-grid">
+    <div class="card-search" role="search" hidden>
+      <input type="search" aria-label="Filter lessons" aria-controls="cards" placeholder="Search lessons">
+      <output></output>
+    </div>
+
+    <div class="tile-grid" id="cards">
       <div class="tile-shell">
         <canvas class="tile-shader" aria-hidden="true"></canvas>
         <a class="tile" href="apollo-trajectories.html">
@@ -520,7 +537,7 @@
 
     const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz&%$§¶.,;:'!?";
     const COLS = 16, ROWS = 4, CELL = 128;
-    const MAX_GLYPHS = 170, BASE_GLYPHS = 118;
+    const BASE_GLYPHS = 118;
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     function waitForTypeFont() {
@@ -740,9 +757,9 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
 
-      const glyphVertices = new Float32Array(MAX_GLYPHS * 6 * 3);
+      const glyphVertices = new Float32Array(BASE_GLYPHS * 6 * 3);
       const corners = [-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1];
-      for (let g = 0, i = 0; g < MAX_GLYPHS; g++) {
+      for (let g = 0, i = 0; g < BASE_GLYPHS; g++) {
         for (let v = 0; v < 6; v++) {
           glyphVertices[i++] = corners[v * 2];
           glyphVertices[i++] = corners[v * 2 + 1];
@@ -795,8 +812,7 @@
       if (!context) { shell.classList.add("shader-off"); return null; }
       return {
         shell, card: shell.querySelector(".tile"), canvas, context,
-        seed: Math.random() * 1000,
-        visible: false
+        seed: Math.random() * 1000
       };
     }
 
@@ -804,18 +820,20 @@
       const { gl, canvas } = renderer;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const shellRect = inst.shell.getBoundingClientRect();
+      if (!shellRect.width || !shellRect.height) return;
+      const cardRect = inst.card.getBoundingClientRect();
       const width = Math.max(1, Math.round(shellRect.width * dpr));
       const height = Math.max(1, Math.round(shellRect.height * dpr));
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-        gl.viewport(0, 0, width, height);
-      }
 
-      const cardRect = inst.card.getBoundingClientRect();
-      const scaleX = canvas.width / shellRect.width, scaleY = canvas.height / shellRect.height;
+      // Rows vary in height. Reuse the largest buffer, drawing into its lower
+      // left corner so the shader's gl_FragCoord stays local to this tile.
+      if (canvas.width < width) canvas.width = width;
+      if (canvas.height < height) canvas.height = height;
+      gl.viewport(0, 0, width, height);
+
+      const scaleX = width / shellRect.width, scaleY = height / shellRect.height;
       const centerX = (cardRect.left - shellRect.left + cardRect.width * .5) * scaleX;
-      const centerY = canvas.height - (cardRect.top - shellRect.top + cardRect.height * .5) * scaleY;
+      const centerY = height - (cardRect.top - shellRect.top + cardRect.height * .5) * scaleY;
       const halfX = cardRect.width * .5 * scaleX, halfY = cardRect.height * .5 * scaleY;
 
       gl.clearColor(0, 0, 0, 0);
@@ -839,7 +857,7 @@
       gl.vertexAttribPointer(renderer.glyph.corner, 2, gl.FLOAT, false, 12, 0);
       gl.enableVertexAttribArray(renderer.glyph.seed);
       gl.vertexAttribPointer(renderer.glyph.seed, 1, gl.FLOAT, false, 12, 8);
-      gl.uniform2f(renderer.glyph.resolution, canvas.width, canvas.height);
+      gl.uniform2f(renderer.glyph.resolution, width, height);
       gl.uniform2f(renderer.glyph.center, centerX, centerY);
       gl.uniform2f(renderer.glyph.half, halfX, halfY);
       gl.uniform1f(renderer.glyph.time, elapsed);
@@ -852,9 +870,9 @@
         inst.canvas.width = width;
         inst.canvas.height = height;
       }
-      // Copy before WebGL clears its drawing buffer, replacing the previous frame.
-      inst.context.clearRect(0, 0, width, height);
-      inst.context.drawImage(canvas, 0, 0);
+      // Canvas 2D measures from the top. Copy at 1:1, including transparent ink.
+      inst.context.globalCompositeOperation = "copy";
+      inst.context.drawImage(canvas, 0, canvas.height - height, width, height, 0, 0, width, height);
     }
 
     waitForTypeFont().then(() => {
@@ -871,56 +889,49 @@
         console.warn("Letter drift unavailable:", error);
       }
       if (!renderer) { disableDecoration(); return; }
-      const instances = [];
+      const visible = new Set();
       const byShell = new Map();
       shells.forEach(shell => {
         const inst = createInstance(shell);
-        if (inst) {
-          instances.push(inst);
-          byShell.set(shell, inst);
-        }
+        if (inst) byShell.set(shell, inst);
       });
-      if (!instances.length) return;
+      if (!byShell.size) return;
 
       const STATIC_TIME = 47;
-      const observer = new IntersectionObserver(entries => {
-        if (failed) return;
-        for (const entry of entries) {
-          const inst = byShell.get(entry.target);
-          if (!inst) continue;
-          inst.visible = entry.isIntersecting;
-          if (inst.visible && reducedMotion) renderInstance(renderer, inst, STATIC_TIME);
-        }
-      }, { rootMargin: "120px" });
-      instances.forEach(inst => observer.observe(inst.shell));
-
-      if (reducedMotion) {
-        let resizeQueued = false;
-        addEventListener("resize", () => {
-          if (failed || resizeQueued) return;
-          resizeQueued = true;
-          requestAnimationFrame(() => {
-            resizeQueued = false;
-            if (failed) return;
-            for (const inst of instances) if (inst.visible) renderInstance(renderer, inst, STATIC_TIME);
-          });
-        }, { passive: true });
-        return;
-      }
-
+      let pending = false;
       let last = performance.now();
       let elapsed = 20; // start mid-drift so the first paint already feels settled
-      function frame(now) {
-        if (failed) return;
-        const delta = Math.min(.05, Math.max(0, (now - last) / 1000));
-        last = now;
-        if (!document.hidden) {
-          elapsed += delta;
-          for (const inst of instances) if (inst.visible) renderInstance(renderer, inst, elapsed);
-        }
+      function schedule() {
+        if (pending || failed || document.hidden || !visible.size) return;
+        pending = true;
         requestAnimationFrame(frame);
       }
-      requestAnimationFrame(frame);
+      function frame(now) {
+        pending = false;
+        if (failed || document.hidden || !visible.size) return;
+        const delta = Math.min(.05, Math.max(0, (now - last) / 1000));
+        last = now;
+        elapsed += delta;
+        for (const inst of visible) renderInstance(renderer, inst, reducedMotion ? STATIC_TIME : elapsed);
+        if (!reducedMotion) schedule();
+      }
+
+      const observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          const inst = byShell.get(entry.target);
+          if (entry.isIntersecting) visible.add(inst);
+          else visible.delete(inst);
+        }
+        schedule();
+      }, { rootMargin: "120px" });
+      // Filtering can change row heights without a window resize.
+      const resize = reducedMotion ? new ResizeObserver(schedule) : null;
+      for (const shell of byShell.keys()) {
+        observer.observe(shell);
+        resize?.observe(shell);
+      }
+      document.addEventListener("visibilitychange", schedule);
+      if (reducedMotion) addEventListener("resize", schedule);
     });
   })();
   </script>

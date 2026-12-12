@@ -1,3 +1,18 @@
+# Home tile destinations — gallery performance and browsing
+
+- [x] Trace the twelve home tiles on current main. Eleven lead to collections and Greenhouse opens the task app directly.
+- [x] Inspect each collection's rendering, links, ordering and filter choices. Preserve intentional groupings, featured work, art, animation and attribution.
+- [x] Avoid redundant rendering and loading, and fix browsing issues within each page's design. Leave individual works and the task app alone.
+- [x] Check all collections in Chrome at desktop and phone sizes, exercise filters and scrolling, compare performance and content against main, and inspect the scoped diff before publishing.
+
+## Review
+
+All 214 entries retained their links, copy and model labels from `3427538`. Arcade, Utils and Learn support multiword searches. The four model menus now share version-aware ordering, counts and keyboard controls. Silva keeps its maker filters. Shaders and Videos keep their experiment and channel numbers, and both entries in The Depths remain directly visible.
+
+Chrome passed all eleven collections at 1440×900 and 390×844 with touch emulation, including 315 model and provider combinations, search resets, scrolling and channel changes. No console errors or failed requests appeared on the final local pass. Fixed a Rail Shooter icon intercepting taps on the model selector after scrolling. The seven new gallery tests and 42 related lesson and shader tests passed.
+
+With the same rows in view for 45 frames, Learn resized its shared canvas 180 times before the change and zero times afterward. All 23 card effects matched pixel for pixel at 1× and 2× with fixed seeds and time. Shaders defers a 2.68 MB mesh upload until the last experiment approaches the viewport. Videos loads just the current and next still during playback. Matched desktop samples of the shader and video canvases retained their pixels. Measurements are local Chrome samples, with no physical phone test.
+
 # Moteworld — one world through the zoom range
 
 - [x] Correct Moteworld’s Arcade card and check its visible label and metadata.

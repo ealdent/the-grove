@@ -468,8 +468,6 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), lerp = (a, b, k) => a + (b - a) * k;
   const hero = document.getElementById('top');
-  let heroVisible = true;
-  new IntersectionObserver(es => { heroVisible = es[0].isIntersecting; }).observe(hero);
 
   // ---------------------------------------------------------------- the sky: one fragment shader
   const sky = document.getElementById('sky');
@@ -583,31 +581,33 @@ void main(){
   // ---------------------------------------------------------------- a cassette, drifting through space like a ship
   const ship = document.getElementById('ship'), g = ship.getContext('2d');
   const CW = 100, CH = 63, CD = 12;          // cassette size in its own units
-  function rotate(p, yaw, pitch, roll) {
-    let [x, y, z] = p;
-    let c = Math.cos(roll), s = Math.sin(roll); [x, y] = [x * c - y * s, x * s + y * c];
-    c = Math.cos(pitch); s = Math.sin(pitch); [y, z] = [y * c - z * s, y * s + z * c];
-    c = Math.cos(yaw); s = Math.sin(yaw); [x, z] = [x * c + z * s, -x * s + z * c];
-    return [x, y, z];
-  }
   function drawShip(t) {
     const W = ship.clientWidth, H = ship.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
-    if (ship.width !== Math.round(W * dpr)) { ship.width = Math.round(W * dpr); ship.height = Math.round(H * dpr); }
+    if (ship.width !== Math.round(W * dpr)) ship.width = Math.round(W * dpr);
+    if (ship.height !== Math.round(H * dpr)) ship.height = Math.round(H * dpr);
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     const narrow = W < 760;
     const S = (narrow ? Math.min(W * 0.0042, 2.6) : Math.min(W * 0.0034, H * 0.0062, 5.2));
     const cx = narrow ? W * 0.62 : W * 0.72, cy = narrow ? H * 0.72 : H * 0.44 + Math.sin(t * 0.5) * H * 0.02;
     const yaw = -0.55 + Math.sin(t * 0.33) * 0.32, pitch = -0.32 + Math.sin(t * 0.27) * 0.08, roll = 0.12 + Math.sin(t * 0.21) * 0.07;
     const F = 520;
-    const P = ([x, y, z]) => { const r = rotate([x, y, z], yaw, pitch, roll), k = F / (F + r[2] * S + 160); return [cx + r[0] * S * k, cy + r[1] * S * k, r[2]]; };
+    // All points on the cassette and ribbon share one rotation per frame.
+    const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sinPitch = Math.sin(pitch);
+    const cyaw = Math.cos(yaw), syaw = Math.sin(yaw);
+    const P = ([x, y, z]) => {
+      const xr = x * cr - y * sr, yr = x * sr + y * cr;
+      const yp = yr * cp - z * sinPitch, zp = yr * sinPitch + z * cp;
+      const rx = xr * cyaw + zp * syaw, rz = -xr * syaw + zp * cyaw;
+      const k = F / (F + rz * S + 160);
+      return [cx + rx * S * k, cy + yp * S * k, rz];
+    };
     // the tape: a ribbon streaming out of the cassette's mouth and away behind it, twisting as it goes
     const mouth = [0, CH / 2 - 2, 0];
-    const tail = [];
+    const proj = [];
     for (let i = 0; i <= 70; i++) {
       const u = i / 70, wave = Math.sin(u * 7 - t * 2.2) * 9 * u, lift = Math.cos(u * 4.5 - t * 1.4) * 6 * u;
-      tail.push([mouth[0] - u * 190 + lift * 0.4, mouth[1] + u * 40 + wave, mouth[2] + u * 260 + lift * 3]);
+      proj.push(P([mouth[0] - u * 190 + lift * 0.4, mouth[1] + u * 40 + wave, mouth[2] + u * 260 + lift * 3]));
     }
-    const proj = tail.map(P);
     for (let i = 0; i < proj.length - 1; i++) {
       const a = proj[i], b = proj[i + 1], u = i / 70, tw = Math.cos(u * 11 - t * 3);
       const nx = -(b[1] - a[1]), ny = b[0] - a[0], nl = Math.hypot(nx, ny) || 1, w = (5.5 * S * 0.3) * (1 - u * 0.55) * (0.25 + 0.75 * Math.abs(tw));
@@ -679,7 +679,7 @@ void main(){
     heroTc.textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(Math.floor(s) % 60)}`;
     ttxClock.textContent = `${DAYS[d.getDay()]} ${pad(d.getDate())} ${MON[d.getMonth()]} ${pad(d.getHours())}:${pad(d.getMinutes())}/${pad(d.getSeconds())}`;
   }
-  clocks(); setInterval(clocks, 1000);
+  clocks();
   // the teletext banner's mosaic: a little sunset, in sixels
   const mosaic = document.getElementById('mosaic');
   const mcol = ['#ff3f3f', '#ffff3f', '#ff3fff', '#3fffff', '#0000c8'];
@@ -700,7 +700,16 @@ void main(){
     { name: 'BOOTS', ch: '04', c: '#e5271c', frames: ['boots/media/frames/2.2.jpg', 'boots/media/frames/9.0.jpg', 'boots/media/frames/17.5.jpg', 'boots/media/frames/21.2.jpg', 'boots/media/frames/38.5.jpg', 'boots/media/frames/51.0.jpg', 'boots/media/frames/69.2.jpg', 'boots/media/frames/119.9.jpg', 'boots/media/frames/133.3.jpg', 'boots/media/frames/147.6.jpg', 'boots/media/frames/153.5.jpg'] }
   ];
   const imgCache = new Map();
-  const img = src => { if (!imgCache.has(src)) { const im = new Image(); im.decoding = 'async'; im.src = src; imgCache.set(src, im); } return imgCache.get(src); };
+  const img = src => {
+    if (!imgCache.has(src)) {
+      const im = new Image();
+      im.decoding = 'async';
+      if (reduce) im.onload = requestTube;
+      im.src = src;
+      imgCache.set(src, im);
+    }
+    return imgCache.get(src);
+  };
   let tuned = -1, tunedAt = -9;            // -1: test card, -2: static (the radio)
   const noise = document.createElement('canvas'); noise.width = 160; noise.height = 100; const ng = noise.getContext('2d'); const nd = ng.createImageData(160, 100);
   function staticFrame(k = 1) {
@@ -730,29 +739,38 @@ void main(){
     const s = (t - tunedAt); tg.fillText(`${pad(Math.floor(s / 60))}:${pad(Math.floor(s % 60))}:${pad(Math.floor((s % 1) * 24))}`, W * 0.86, H * 0.8);
     tg.shadowBlur = 0;
   }
+  const scanlines = new Path2D();
+  for (let y = 0; y < tube.height; y += 3) scanlines.rect(0, y, tube.width, 1);
   function drawTube(t) {
     const W = tube.width, H = tube.height, since = t - tunedAt;
-    tg.globalAlpha = 1; tg.fillStyle = '#000'; tg.fillRect(0, 0, W, H);
-    if (since < 0.32 && !reduce) { staticFrame(0.9); }
-    else if (tuned === -1) testCard(t);
+    tg.globalAlpha = 1;
+    if (since < 0.32 && !reduce) {
+      // Fetch the opening still during the channel change. Playback below
+      // reads one frame ahead, so a quick hover never needs the whole tape.
+      if (tuned >= 0) img(CHANNELS[tuned].frames[0]);
+      staticFrame(0.9);
+    } else if (tuned === -1) testCard(t);
     else if (tuned === -2) { staticFrame(0.55); tg.fillStyle = 'rgba(0,0,0,0.55)'; tg.fillRect(0, H * 0.42, W, H * 0.16); tg.fillStyle = '#fff'; tg.font = `${Math.round(H * 0.07)}px "Phosphor Wake", monospace`; tg.textAlign = 'center'; tg.textBaseline = 'middle'; tg.fillText('NO SIGNAL · RADIO', W / 2, H / 2); }
     else {
       const chn = CHANNELS[tuned], per = 1.9, n = chn.frames.length, k = since / per, i = Math.floor(k) % n, f = k - Math.floor(k);
       const a = img(chn.frames[i]), b = img(chn.frames[(i + 1) % n]);
+      if (!a.complete || !a.naturalWidth) return; // hold the last picture on a slow connection
+      tg.fillStyle = '#000'; tg.fillRect(0, 0, W, H);
       const zoom = 1.04 + f * 0.06;
       const put = (im, alpha) => { if (!im.complete || !im.naturalWidth) return; tg.globalAlpha = alpha; const w = W * zoom, h = w * 9 / 16; tg.drawImage(im, (W - w) / 2, (H - h) / 2, w, h); };
       put(a, 1); if (f > 0.82) put(b, (f - 0.82) / 0.18); tg.globalAlpha = 1;
       osd(`CH ${chn.ch}  ${chn.name}`, chn.c, t);
     }
     // scanlines over everything
-    tg.fillStyle = 'rgba(0,0,0,0.22)'; for (let y = 0; y < H; y += 3) tg.fillRect(0, y, W, 1);
+    tg.fillStyle = 'rgba(0,0,0,0.22)'; tg.fill(scanlines);
   }
   function tune(ch) {
     if (ch === tuned) return;
     tuned = ch; tunedAt = performance.now() / 1000;
-    if (typeof ch === 'number' && ch >= 0) { CHANNELS[ch].frames.forEach(img); cap.textContent = `CH ${CHANNELS[ch].ch} · ${CHANNELS[ch].name}`; }
+    if (ch >= 0) cap.textContent = `CH ${CHANNELS[ch].ch} · ${CHANNELS[ch].name}`;
     else cap.textContent = ch === -2 ? 'NO SIGNAL · RADIO' : 'CH -- · TEST CARD';
     document.querySelectorAll('.tape').forEach(tp => tp.classList.toggle('tuned', String(tp.dataset.ch) === String(ch)));
+    requestTube();
   }
   document.querySelectorAll('.tape').forEach(tp => {
     const ch = +tp.dataset.ch;
@@ -766,33 +784,62 @@ void main(){
   chDial.addEventListener('click', () => { dialA += 45; chDial.style.transform = `rotate(${dialA}deg)`; tune(typeof tuned === 'number' && tuned >= 0 ? (tuned + 1) % CHANNELS.length : 0); });
   offDial.addEventListener('click', () => { offDial.style.transform = `rotate(${(offDial._a = (offDial._a || 0) - 60)}deg)`; tune(-1); });
   // on a phone there's no pointing: the set flips channels by itself while it's on screen
-  let consoleVisible = false, autoAt = 0;
-  new IntersectionObserver(es => { consoleVisible = es[0].isIntersecting; }, { threshold: 0.25 }).observe(document.getElementById('shelf'));
+  let tubeVisible = false, autoAt = 0, tubeFrame = 0;
   const coarse = matchMedia('(hover: none)').matches;
+  function requestTube() {
+    if (!tubeFrame && tubeVisible && !document.hidden) tubeFrame = requestAnimationFrame(tickTube);
+  }
+  function tickTube(now) {
+    tubeFrame = 0;
+    if (!tubeVisible || document.hidden) return;
+    const t = now / 1000;
+    if (coarse && !reduce && t - autoAt > 9) {
+      autoAt = t;
+      tune(tuned >= 0 ? (tuned + 1) % CHANNELS.length : 0);
+    }
+    drawTube(Math.max(t, tunedAt));
+    // Only static, transitions and playing tapes need continuous frames.
+    if (!reduce && (tuned !== -1 || t - tunedAt < 0.32)) requestTube();
+  }
+  new IntersectionObserver(([entry]) => {
+    tubeVisible = entry.isIntersecting;
+    requestTube();
+  }).observe(tube);
+  setInterval(() => {
+    clocks();
+    if (reduce || tuned === -1) requestTube();
+  }, 1000);
 
-  // ---------------------------------------------------------------- one loop for all of it
-  let last = 0, frames = 0, probeT = 0, ema = 16;
-  function loop(now) {
+  // ---------------------------------------------------------------- the broadcast
+  let heroVisible = false, heroFrame = 0, last = 0, frames = 0, probeT = 0, ema = 16;
+  function requestHero() {
+    if (!heroFrame && heroVisible && !document.hidden) heroFrame = requestAnimationFrame(tickHero);
+  }
+  function tickHero(now) {
+    heroFrame = 0;
+    if (!heroVisible || document.hidden) return;
     const t = now / 1000;
     if (last) ema = lerp(ema, Math.min(100, now - last), 0.05);
     last = now;
-    if (!document.hidden) {
-      if (heroVisible) {
-        if (skyDraw) skyDraw(reduce ? 12 : t);
-        drawShip(reduce ? 4 : t);
-        if (++frames > 60 && t - probeT > 2 && skyDraw) { skyDraw.probe(ema); probeT = t; }
-      } else frames = 0;
-      if (consoleVisible) {
-        if (coarse && !reduce && t - autoAt > 9) { autoAt = t; tune(typeof tuned === 'number' && tuned >= 0 ? (tuned + 1) % CHANNELS.length : 0); }
-        drawTube(t);
-      }
-    }
-    if (!reduce) requestAnimationFrame(loop);
+    if (skyDraw) skyDraw(reduce ? 12 : t);
+    drawShip(reduce ? 4 : t);
+    if (++frames > 60 && t - probeT > 2 && skyDraw) { skyDraw.probe(ema); probeT = t; }
+    if (!reduce) requestHero();
   }
-  requestAnimationFrame(loop);
-  if (reduce) { setInterval(() => { if (consoleVisible) drawTube(performance.now() / 1000); }, 1000); }
-  addEventListener('resize', () => { if (reduce) requestAnimationFrame(loop); });
-  document.fonts && document.fonts.ready.then(() => drawShip(reduce ? 4 : performance.now() / 1000));
+  new IntersectionObserver(([entry]) => {
+    heroVisible = entry.isIntersecting;
+    last = frames = 0;
+    requestHero();
+  }).observe(hero);
+  document.addEventListener('visibilitychange', () => {
+    last = frames = 0;
+    requestHero();
+    requestTube();
+  });
+  if (reduce) {
+    addEventListener('resize', requestHero);
+    document.fonts.ready.then(() => { requestHero(); requestTube(); });
+  }
 })();
 </script>
 </body>

@@ -4,9 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Time Loop</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%233c9874' d='M8 0 3 7h2l-4 6h6v3h2v-3h6l-4-6h2Z'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%23ffd37a'/%3E%3C/svg%3E">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=JetBrains+Mono:wght@300;400;700&display=swap" rel="stylesheet">
+    <script defer src="../scripts/model-filters.js"></script>
     <style>
         :root {
             --ink:        #06070a;
@@ -368,15 +370,19 @@
             border: 1px solid rgba(200, 162, 74, 0.5);
             border-radius: 2px;
             box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
-            max-height: 320px;
+            max-height: min(320px, 70vh);
+            scroll-margin-bottom: 12px;
             overflow-y: auto;
             opacity: 0;
             visibility: hidden;
             transform: translateY(-6px);
-            transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+            pointer-events: none;
+            transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0.2s;
         }
 
         .dropdown.open .dropdown-menu {
+            pointer-events: auto;
+            transition-delay: 0s;
             opacity: 1;
             visibility: visible;
             transform: translateY(0);
@@ -395,6 +401,7 @@
         }
         .dropdown-menu li svg { width: 17px; height: 17px; flex: 0 0 auto; }
 
+        .dropdown-menu li:focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
         .dropdown-menu li:hover,
         .dropdown-menu li.active {
             background: rgba(200, 162, 74, 0.12);
@@ -613,6 +620,7 @@
             .row-meta {
                 grid-column: 2;
                 flex-direction: row;
+                flex-wrap: wrap;
                 align-items: center;
                 justify-content: space-between;
                 text-align: left;
@@ -629,7 +637,8 @@
         }
 
         @media (max-width: 430px) {
-            .row-meta { flex-wrap: wrap; gap: 0.6rem; }
+            .row-meta { gap: 0.6rem; }
+            .enter { white-space: normal; text-align: center; }
             .tape { height: 24px; gap: 1px; }
         }
 
@@ -747,23 +756,23 @@
 
         <section class="filter-bar" aria-label="Filter loops by model">
             <div class="filter-group">
-                <span class="filter-label">Provider</span>
+                <span class="filter-label" id="providerLabel">Provider</span>
                 <div class="dropdown" id="providerDropdown" data-filter="provider">
-                    <button class="dropdown-toggle" type="button" aria-haspopup="listbox" aria-expanded="false">
-                        <span class="dd-current"><span>All Providers</span></span>
+                    <button class="dropdown-toggle" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="providerLabel providerCurrent">
+                        <span class="dd-current" id="providerCurrent"><span>All Providers</span></span>
                         <span class="dd-chevron" aria-hidden="true">&#9662;</span>
                     </button>
-                    <ul class="dropdown-menu" role="listbox"></ul>
+                    <ul class="dropdown-menu" role="listbox" aria-labelledby="providerLabel"></ul>
                 </div>
             </div>
             <div class="filter-group">
-                <span class="filter-label">Model</span>
+                <span class="filter-label" id="modelLabel">Model</span>
                 <div class="dropdown" id="modelDropdown" data-filter="model">
-                    <button class="dropdown-toggle" type="button" aria-haspopup="listbox" aria-expanded="false">
-                        <span class="dd-current"><span>All Models</span></span>
+                    <button class="dropdown-toggle" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="modelLabel modelCurrent">
+                        <span class="dd-current" id="modelCurrent"><span>All Models</span></span>
                         <span class="dd-chevron" aria-hidden="true">&#9662;</span>
                     </button>
-                    <ul class="dropdown-menu" role="listbox"></ul>
+                    <ul class="dropdown-menu" role="listbox" aria-labelledby="modelLabel"></ul>
                 </div>
             </div>
         </section>
@@ -1053,12 +1062,13 @@
             playhead.style.transform = 'translateX(' + (phase * tapeW) + 'px)';
             const cur = Math.min(TICKS - 1, Math.floor(phase * TICKS));
             if (cur === lastTick) return;
-            lastTick = cur;
-            for (let i = 0; i < TICKS; i++) {
+            // Only ticks crossed since the previous paint can have changed.
+            for (let i = Math.max(0, Math.min(cur, lastTick)); i <= Math.max(cur, lastTick); i++) {
                 const t = ticks[i];
                 const major = i % 8 === 0;
                 t.className = (major ? 'major' : '') + (i < cur ? ' lit' : '') + (i === cur ? ' now' : '');
             }
+            lastTick = cur;
             tickLabel.textContent = 'tick ' + String(cur).padStart(2, '0') + ' / ' + TICKS;
         }
 
@@ -1181,36 +1191,21 @@
             return true;
         }
 
-        let vw = 0, vh = 0, cssW = 0, cssH = 0;
-
-        function measure() {
-            return [
-                Math.max(1, canvas.clientWidth || window.innerWidth || document.documentElement.clientWidth || 1),
-                Math.max(1, canvas.clientHeight || window.innerHeight || document.documentElement.clientHeight || 1),
-            ];
-        }
-
         function resize() {
-            // some harnesses report 0 at load; never hand WebGL a 0-sized buffer
-            const [w, h] = measure();
             const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-            cssW = w;
-            cssH = h;
+            const vw = Math.max(1, Math.round((canvas.clientWidth || window.innerWidth) * dpr));
+            const vh = Math.max(1, Math.round((canvas.clientHeight || window.innerHeight) * dpr));
             tapeW = tape.clientWidth;
-            vw = Math.round(w * dpr);
-            vh = Math.round(h * dpr);
-            canvas.width = vw;
-            canvas.height = vh;
+            if (canvas.width !== vw) canvas.width = vw;
+            if (canvas.height !== vh) canvas.height = vh;
             if (gl) {
                 gl.viewport(0, 0, vw, vh);
                 gl.uniform2f(uRes, vw, vh);
             }
-        }
-
-        // ...and re-check per frame, so a size that shows up late still lands
-        function syncSize() {
-            const [w, h] = measure();
-            if (w !== cssW || h !== cssH) resize();
+            if (reduced) {
+                drawGL(LOOP * 0.6, 0);
+                paintTape(0.6);
+            }
         }
 
         function drawGL(t, rewindAmt) {
@@ -1235,25 +1230,32 @@
         }));
 
         const ledger = document.getElementById('ledger');
+        const byElement = new Map(rows.map(row => [row.el, row]));
+        if (!reduced && 'IntersectionObserver' in window) {
+            const nearScreen = new IntersectionObserver(entries => {
+                for (const entry of entries) byElement.get(entry.target).offscreen = !entry.isIntersecting;
+            }, { rootMargin: '100px 0px' });
+            rows.forEach(row => nearScreen.observe(row.el));
+        }
 
         ledger.addEventListener('pointerover', e => {
             const el = e.target.closest('.loop-row');
             if (!el) return;
-            const row = rows.find(r => r.el === el);
+            const row = byElement.get(el);
             if (row) { row.hot = true; row.rect = el.getBoundingClientRect(); }
         });
 
         ledger.addEventListener('pointerout', e => {
             const el = e.target.closest('.loop-row');
             if (!el) return;
-            const row = rows.find(r => r.el === el);
+            const row = byElement.get(el);
             if (row) row.hot = false;
         });
 
         ledger.addEventListener('pointermove', e => {
             const el = e.target.closest('.loop-row');
             if (!el) return;
-            const row = rows.find(r => r.el === el);
+            const row = byElement.get(el);
             if (!row || !row.rect) return;
             const cx = row.rect.left + row.rect.width / 2;
             const cy = row.rect.top + row.rect.height / 2;
@@ -1277,6 +1279,8 @@
                 slot.y = row.live.y;
                 row.head = (row.head + 1) % BUF;
 
+                // Keep the replay history continuous but only paint nearby rows.
+                if (row.offscreen) continue;
                 const a = row.buf[(row.head - NEAR + BUF) % BUF];
                 const b = row.buf[(row.head - FAR + BUF) % BUF];
                 row.near.style.transform =
@@ -1303,16 +1307,20 @@
         const hasGL = initGL();
         resize();
         window.addEventListener('resize', resize);
+        if ('ResizeObserver' in window) {
+            const sizes = new ResizeObserver(resize);
+            sizes.observe(canvas);
+            sizes.observe(tape);
+        }
 
         // Seeded from the first rAF timestamp, not performance.now(): the two
         // are not always the same clock, and mixing them starts the page
         // an arbitrary offset into the loop.
         let start = null;
         let prevPhase = 0;
-        let running = true;
+        let frameId = 0;
 
         function frame(now) {
-            if (!running) return;
             if (start === null) start = now - prevPhase * LOOP * 1000;
             const elapsed = ((now - start) / 1000) % LOOP;
             const phase = elapsed / LOOP;
@@ -1321,37 +1329,35 @@
 
             const rewindAmt = phase > REWIND_AT ? (phase - REWIND_AT) / (1 - REWIND_AT) : 0;
 
-            syncSize();
             drawGL(elapsed, rewindAmt);
             paintTape(phase);
             stepDial(phase);
             stepEchoes(now);
 
-            requestAnimationFrame(frame);
+            frameId = requestAnimationFrame(frame);
         }
 
         if (reduced) {
             // one static frame, mid-iteration
-            drawGL(LOOP * 0.6, 0);
-            paintTape(0.6);
             stepDial(0.6);
             stepEchoes(0);
             stateLabel.textContent = 'held';
         } else {
-            document.addEventListener('visibilitychange', () => {
+            function syncVisibility() {
                 if (document.hidden) {
-                    running = false;
+                    cancelAnimationFrame(frameId);
+                    frameId = 0;
                     stateLabel.textContent = 'paused';
-                } else if (!running) {
-                    running = true;
-                    stateLabel.textContent = 'running';
+                } else if (!frameId) {
+                    stateLabel.textContent = hasGL ? 'running' : 'no webgl';
                     // re-seed on the next frame so the loop resumes where it
                     // left off instead of jumping
                     start = null;
-                    requestAnimationFrame(frame);
+                    frameId = requestAnimationFrame(frame);
                 }
-            });
-            requestAnimationFrame(frame);
+            }
+            document.addEventListener('visibilitychange', syncVisibility);
+            syncVisibility();
         }
 
         if (!hasGL) stateLabel.textContent = 'no webgl';
@@ -1360,7 +1366,7 @@
     /* ------------------------------------------------------------------
        2. Provider / model filter — same behavior as the tower-def index.
        ------------------------------------------------------------------ */
-    (function () {
+    document.addEventListener('DOMContentLoaded', () => {
         const PROVIDERS = {
             alibaba:   { name: 'Alibaba',     logo: 'logo-qwen' },
             anthropic: { name: 'Anthropic',   logo: 'logo-anthropic' },
@@ -1374,145 +1380,8 @@
             other:     { name: 'Other',       logo: 'logo-other' },
         };
 
-        const grid = document.querySelector('.ledger');
-        const cards = Array.from(grid.querySelectorAll('.loop-row')).map(el => ({
-            el,
-            provider: el.dataset.provider || 'other',
-            model: el.dataset.model || 'Unknown',
-        }));
-        const noResults = grid.querySelector('.no-results');
-
-        const providerDD = document.getElementById('providerDropdown');
-        const modelDD = document.getElementById('modelDropdown');
-        const state = { provider: 'all', model: 'all' };
-
-        const logo = id => '<svg aria-hidden="true"><use href="#' + id + '"></use></svg>';
-
-        const presentProviders = Object.keys(PROVIDERS).filter(
-            p => cards.some(c => c.provider === p)
-        );
-
-        const providerOf = model => {
-            const c = cards.find(c => c.model === model);
-            return c ? c.provider : 'all';
-        };
-
-        const modelsFor = provider => {
-            const seen = [];
-            cards.forEach(c => {
-                if (provider !== 'all' && c.provider !== provider) return;
-                if (!seen.includes(c.model)) seen.push(c.model);
-            });
-            return seen;
-        };
-
-        const countProvider = p => cards.filter(c => c.provider === p).length;
-        const countModel = m => cards.filter(c => c.model === m).length;
-
-        const setToggle = (dd, html) => { dd.querySelector('.dd-current').innerHTML = html; };
-
-        function renderProviderMenu() {
-            let html = '<li role="option" data-value="all"' +
-                (state.provider === 'all' ? ' class="active"' : '') +
-                '><span>All Providers</span><span class="count">' + cards.length + '</span></li>';
-            presentProviders.forEach(p => {
-                html += '<li role="option" data-value="' + p + '"' +
-                    (state.provider === p ? ' class="active"' : '') + '>' +
-                    logo(PROVIDERS[p].logo) + '<span>' + PROVIDERS[p].name + '</span>' +
-                    '<span class="count">' + countProvider(p) + '</span></li>';
-            });
-            providerDD.querySelector('.dropdown-menu').innerHTML = html;
-            setToggle(providerDD, state.provider === 'all'
-                ? '<span>All Providers</span>'
-                : logo(PROVIDERS[state.provider].logo) + '<span>' + PROVIDERS[state.provider].name + '</span>');
-        }
-
-        function renderModelMenu() {
-            const models = modelsFor(state.provider);
-            const allLabel = state.provider === 'all'
-                ? 'All Models'
-                : 'All ' + PROVIDERS[state.provider].name + ' Models';
-            let html = '<li role="option" data-value="all"' +
-                (state.model === 'all' ? ' class="active"' : '') +
-                '><span>' + allLabel + '</span></li>';
-            models.forEach(m => {
-                const p = providerOf(m);
-                const lg = PROVIDERS[p] ? PROVIDERS[p].logo : 'logo-other';
-                html += '<li role="option" data-value="' + m + '"' +
-                    (state.model === m ? ' class="active"' : '') + '>' +
-                    logo(lg) + '<span>' + m + '</span>' +
-                    '<span class="count">' + countModel(m) + '</span></li>';
-            });
-            modelDD.querySelector('.dropdown-menu').innerHTML = html;
-            if (state.model === 'all') {
-                setToggle(modelDD, '<span>' + allLabel + '</span>');
-            } else {
-                const p = providerOf(state.model);
-                const lg = PROVIDERS[p] ? PROVIDERS[p].logo : 'logo-other';
-                setToggle(modelDD, logo(lg) + '<span>' + state.model + '</span>');
-            }
-        }
-
-        function applyFilter() {
-            let shown = 0;
-            cards.forEach(c => {
-                const ok = (state.provider === 'all' || c.provider === state.provider) &&
-                           (state.model === 'all' || c.model === state.model);
-                c.el.style.display = ok ? '' : 'none';
-                if (ok) shown++;
-            });
-            if (noResults) noResults.style.display = shown ? 'none' : 'block';
-        }
-
-        function render() {
-            renderProviderMenu();
-            renderModelMenu();
-            applyFilter();
-        }
-
-        function closeAll() {
-            document.querySelectorAll('.dropdown.open').forEach(d => {
-                d.classList.remove('open');
-                d.querySelector('.dropdown-toggle').setAttribute('aria-expanded', 'false');
-            });
-        }
-
-        function wire(dd, onSelect) {
-            const toggle = dd.querySelector('.dropdown-toggle');
-            toggle.addEventListener('click', e => {
-                e.stopPropagation();
-                const isOpen = dd.classList.contains('open');
-                closeAll();
-                if (!isOpen) {
-                    dd.classList.add('open');
-                    toggle.setAttribute('aria-expanded', 'true');
-                }
-            });
-            dd.querySelector('.dropdown-menu').addEventListener('click', e => {
-                const li = e.target.closest('li[data-value]');
-                if (!li) return;
-                e.stopPropagation();
-                onSelect(li.dataset.value);
-                closeAll();
-            });
-        }
-
-        wire(providerDD, val => {
-            state.provider = val;
-            state.model = 'all';
-            render();
-        });
-        wire(modelDD, val => {
-            if (val !== 'all') state.provider = providerOf(val);
-            state.model = val;
-            render();
-        });
-
-        document.addEventListener('click', closeAll);
-        document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAll(); });
-
-        render();
-    })();
+        initModelFilters(document.querySelector('.ledger'), PROVIDERS);
+    });
     </script>
 </body>
 </html>

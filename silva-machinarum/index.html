@@ -722,7 +722,7 @@
   <div class="leaves-head">
     <p class="rubric">Folia</p>
     <h2>The leaves</h2>
-    <p class="tally"><span id="tally">Ten stories</span> so far. The wood is young.</p>
+    <p class="tally" id="tally" aria-live="polite">Ten stories so far. The wood is young.</p>
   </div>
 
   <details class="colophon">
@@ -1607,17 +1607,17 @@ void main() {
     a.setAttribute('aria-label', `${title.trim()}, written by ${a.dataset.model || 'a model'}${effort}. It opens: ${line.replace(/\s+/g, ' ').trim()}`);
   });
   const tally = $('#tally');
-  if (tally) {
-    const n = folios.length;
-    tally.textContent = `${n < WORDS.length ? WORDS[n] : n} ${n === 1 ? 'story' : 'stories'}`;
+  function updateTally(n, maker) {
+    const count = `${WORDS[n] || n} ${n === 1 ? 'story' : 'stories'}`;
+    tally.textContent = maker ? `${count} by ${maker}.` : `${count} so far. The wood is young.`;
   }
+  updateTally(folios.length);
   if (folios.length === 1) $('#folios').classList.add('is-solo');
 
   // filter by maker, once there are enough leaves to want one
   const chipsEl = $('#chips');
-  const makers = new Map();
+  const makers = new Set(folios.map(a => a.dataset.provider || 'other'));
   const MAKER_NAMES = { anthropic: 'Anthropic', google: 'Google', openai: 'OpenAI', xai: 'xAI', zai: 'Z.ai', sakana: 'Sakana', deepseek: 'DeepSeek', subquadratic: 'Subquadratic', meta: 'Meta', moonshot: 'Moonshot', alibaba: 'Alibaba', thinkingmachines: 'Thinking Machines', other: 'Other' };
-  folios.forEach(a => makers.set(a.dataset.provider || 'other', (makers.get(a.dataset.provider || 'other') || 0) + 1));
   if (chipsEl && folios.length >= 6 && makers.size >= 2) {
     const make = (key, label) => {
       const b = document.createElement('button');
@@ -1638,11 +1638,13 @@ void main() {
       chipsEl.appendChild(b);
     };
     make('all', 'All');
-    Array.from(makers.keys()).sort().forEach(key => make(key, MAKER_NAMES[key] || key));
+    const byName = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    const name = key => MAKER_NAMES[key] || key;
+    Array.from(makers).sort((a, b) => byName.compare(name(a), name(b))).forEach(key => make(key, name(key)));
     chipsEl.hidden = false;
     chipsEl.addEventListener('click', ev => {
       const b = ev.target.closest('.chip');
-      if (!b) return;
+      if (!b || b.getAttribute('aria-pressed') === 'true') return;
       $$('.chip', chipsEl).forEach(c => c.setAttribute('aria-pressed', c === b ? 'true' : 'false'));
       let shown = 0;
       folios.forEach(a => {
@@ -1651,6 +1653,7 @@ void main() {
         if (on) shown += 1;
       });
       $('#folios').classList.toggle('is-solo', shown === 1);
+      updateTally(shown, b.dataset.maker === 'all' ? null : name(b.dataset.maker));
       requestRender();
     });
   }
@@ -2140,6 +2143,7 @@ void main() {
     g.uniform1f(u.uBevel, tile.bevel);
     g.drawArrays(g.TRIANGLES, 0, 3);
     tile.ctx.drawImage(gild.cv, 0, 0);
+    return Math.abs(tile.hoverWant - tile.hover) > 0.01;
   }
 
   function setupTiles() {
@@ -2240,7 +2244,10 @@ void main() {
 
     pinEl.style.setProperty('--p', live.p.toFixed(4));
     drawScene();
-    for (const tile of tiles) if (tile.on) drawTile(tile);
+    // The CSS fallback only moves while scrolling. Only a drawn initial
+    // can advance its hover animation and ask for another frame.
+    let settling = Math.abs(want.p - live.p) > 1e-4;
+    for (const tile of tiles) if (tile.on && drawTile(tile)) settling = true;
 
     // give ground on resolution before giving up frames
     if (anim && !calm && gap < 100 && forced.q === undefined) {
@@ -2257,8 +2264,7 @@ void main() {
       }
     }
 
-    const settling = (introGo && intro < 1) || Math.abs(want.p - live.p) > 1e-4 || Math.abs(want.e - live.e) > 1e-3 || Math.abs(want.accentK - live.accentK) > 0.01 || tiles.some(t => Math.abs(t.hoverWant - t.hover) > 0.01);
-    if (anim || settling) raf = requestAnimationFrame(step);
+    if ((anim && (gl || gild)) || settling) raf = requestAnimationFrame(step);
     running = raf !== 0;
   }
 
@@ -2290,6 +2296,7 @@ void main() {
     resizeTimer = setTimeout(relayout, 140);
   }, { passive: true });
   addEventListener('pointermove', ev => {
+    if (!gl && !gild) return;
     want.lx = ev.clientX;
     want.ly = ev.clientY;
     want.px = (ev.clientX / Math.max(1, view.w)) * 2 - 1;
@@ -2367,7 +2374,8 @@ void main() {
     }
   });
 
-  // glyph masks want the real faces; draw once with whatever is there, again when they land
+  // The title is invisible before the intro. Pack its mask once the faces arrive,
+  // or open with fallback fonts on a slow network and replace them when ready.
   const faces = ['italic 500 120px Fraunces', '600 80px Fraunces', '400 20px Michroma'];
   const open = () => {
     introGo = true;
@@ -2375,11 +2383,8 @@ void main() {
   };
   if (document.fonts && document.fonts.load) {
     Promise.all(faces.map(face => document.fonts.load(face).catch(() => null))).then(open);
-    if (document.fonts.ready) document.fonts.ready.then(relayout);
-  }
-  // a slow network should not leave the page dark: open with whatever faces there are
-  setTimeout(() => { if (!introGo) open(); }, 1600);
-  relayout();
+    setTimeout(() => { if (!introGo) open(); }, 1600);
+  } else open();
 
   // for stills and for tests: pin a moment, or ask what the scene thinks it is doing
   window.__silva = {

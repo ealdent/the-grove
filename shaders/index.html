@@ -4,9 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Shaders — Fun with AI</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%233c9874' d='M8 0 3 7h2l-4 6h6v3h2v-3h6l-4-6h2Z'/%3E%3Ccircle cx='8' cy='8' r='2' fill='%23ffd37a'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&amp;family=Space+Grotesk:wght@400;500&amp;family=Space+Mono:wght@400;700&amp;display=swap">
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=Space+Grotesk:wght@400;500&family=Space+Mono:wght@400;700&display=swap');
-
     :root {
       color-scheme: dark;
       --void: #060609;
@@ -95,7 +97,7 @@
     h1 {
       font-family: 'Syne', sans-serif;
       font-weight: 800;
-      font-size: clamp(3.4rem, 12vw, 7.5rem);
+      font-size: min(11.1vw, 7.5rem);
       line-height: 0.92;
       letter-spacing: -0.03em;
       text-transform: uppercase;
@@ -407,7 +409,7 @@
     </div>
 
     <footer>
-      <span class="hud" id="hud">1 canvas &middot; 6 programs</span>
+      <span class="hud" id="hud">WebGL previews</span>
       <span class="credit">Part of <a href="../">Fun with AI</a></span>
     </footer>
   </div>
@@ -1386,21 +1388,16 @@
       const shader = gl.createShader(type);
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-        const message = gl.getShaderInfoLog(shader) || "compile error";
-        gl.deleteShader(shader);
-        throw new Error(message);
-      }
       return shader;
     }
-    function program(fragSource, vertSource = VERTEX) {
+    // Queue every link before asking the driver for results. All the
+    // full-screen passes use the same compiled vertex shader.
+    const quadVertex = compile(gl.VERTEX_SHADER, VERTEX);
+    function program(fragSource, vertex = quadVertex) {
       const prog = gl.createProgram();
-      gl.attachShader(prog, compile(gl.VERTEX_SHADER, vertSource));
+      gl.attachShader(prog, vertex);
       gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fragSource));
       gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-        throw new Error(gl.getProgramInfoLog(prog) || "link error");
-      }
       return prog;
     }
 
@@ -1416,7 +1413,13 @@
         blood: program(BLOOD_FRAG),
         sun: program(SUN_FRAG)
       };
-      signalProgram = program(SIGNAL.fragmentSource, SIGNAL.vertexSource);
+      signalProgram = program(SIGNAL.fragmentSource, compile(gl.VERTEX_SHADER, SIGNAL.vertexSource));
+      for (const prog of [...Object.values(programs), signalProgram]) {
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          const messages = gl.getAttachedShaders(prog).map(shader => gl.getShaderInfoLog(shader));
+          throw new Error(messages.filter(Boolean).join("\n") || gl.getProgramInfoLog(prog) || "link error");
+        }
+      }
     } catch (error) {
       console.error("Shader gallery:", error);
       document.body.classList.add("no-webgl");
@@ -1438,18 +1441,26 @@
 
     // 07 has its own mesh buffer and attributes; drawSignal restores the shared state
     const signal = (() => {
-      const S = SIGNAL.SCENE;
-      const mesh = SIGNAL.buildMesh((16 / 9 / 2) * S.z1 / S.focal + 1.2, 20261105);
-      const buf = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
       const attrs = [["aA", 4, 0], ["aB", 4, 16], ["aCorner", 2, 32]]
         .map(([name, size, offset]) => ({ loc: gl.getAttribLocation(signalProgram, name), size, offset }));
       const u = {};
       ["uRes", "uTime", "uFlow", "uCam", "uLens", "uFade", "uInk", "uShape", "uInkColor", "uSeed"]
         .forEach(name => { u[name] = gl.getUniformLocation(signalProgram, name); });
-      return { mesh, buf, attrs, u, scheme: null };
+      return { buf: null, attrs, u, scheme: null };
     })();
+
+    // Build the last preview one row ahead. Only the GPU needs to keep
+    // the vertex data once uploaded.
+    function prepareSignal() {
+      const S = SIGNAL.SCENE;
+      const mesh = SIGNAL.buildMesh((16 / 9 / 2) * S.z1 / S.focal + 1.2, 20261105);
+      signal.buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, signal.buf);
+      gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+      signal.wrap = mesh.wrap;
+      signal.vertices = mesh.vertices;
+    }
 
     // 07 previews the demo as this visitor left it, in the same palette and
     // theme. It reads them again when this page is shown again (back from
@@ -1495,7 +1506,7 @@
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform2f(u.uRes, w, h);
       gl.uniform1f(u.uTime, elapsed);
-      gl.uniform2f(u.uFlow, elapsed * S.drift, signal.mesh.wrap);
+      gl.uniform2f(u.uFlow, elapsed * S.drift, signal.wrap);
       // a tighter lens than the demo's: at card size the full view is too fine to read
       gl.uniform4f(u.uCam, 0, S.camY, 0.36, S.focal * 1.5);
       // hover racks focus from the far crest down to the near rows
@@ -1505,7 +1516,7 @@
       gl.uniform4f(u.uShape, S.dotR, S.glyph, S.irregular, S.lineWorld);
       gl.uniform3f(u.uInkColor, sc.ink[0], sc.ink[1], sc.ink[2]);
       gl.uniform1f(u.uSeed, 0);
-      gl.drawArrays(gl.TRIANGLES, 0, signal.mesh.vertices);
+      gl.drawArrays(gl.TRIANGLES, 0, signal.vertices);
       gl.disable(gl.BLEND);
       for (const a of signal.attrs) gl.disableVertexAttribArray(a.loc);
       gl.bindBuffer(gl.ARRAY_BUFFER, quad);
@@ -1543,14 +1554,17 @@
       return dpr;
     }
 
-    let frames = 0, fpsStamp = performance.now(), fps = 0;
+    let frames = 0, fpsStamp = performance.now(), fps = 0, lastHud = "";
     const programCount = Object.keys(programs).length + 1; // + Signal Swell
-    function updateHud(dpr) {
-      hud.innerHTML = `1 canvas &middot; ${programCount} programs &middot; <b>${canvas.width}&times;${canvas.height}px</b>` +
+    function updateHud() {
+      const html = `1 canvas &middot; ${programCount} programs &middot; <b>${canvas.width}&times;${canvas.height}px</b>` +
         (reducedMotion ? " &middot; still frame" : ` &middot; <b>${fps}</b> fps`);
+      if (!lost && html !== lastHud) hud.innerHTML = lastHud = html;
     }
 
+    let lost = false;
     function draw(elapsed) {
+      if (lost) return;
       const dpr = resize();
       gl.disable(gl.SCISSOR_TEST);
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -1573,6 +1587,7 @@
       for (const card of cards) {
         card.hover += (card.target - card.hover) * (reducedMotion ? 1 : 0.08);
         const rect = card.window.getBoundingClientRect();
+        if (card.shader === "signal" && !signal.buf && rect.top < innerHeight + 480) prepareSignal();
         if (rect.bottom < 0 || rect.top > innerHeight) continue;
         const x = Math.round(rect.left * dpr);
         const y = Math.round(canvas.height - rect.bottom * dpr);
@@ -1600,8 +1615,10 @@
 
     canvas.addEventListener("webglcontextlost", e => {
       e.preventDefault();
+      lost = true;
       document.body.classList.add("no-webgl");
       glState.textContent = "context lost — showing stills";
+      hud.textContent = "Still previews";
     });
 
     if (reducedMotion) {
@@ -1609,24 +1626,22 @@
       cards.forEach(card => { card.hover = card.target = 0; });
       draw(STATIC_TIME);
       updateHud();
-      redrawStill = () => draw(STATIC_TIME);
       let queued = false;
-      addEventListener("resize", () => {
+      redrawStill = () => {
         if (queued) return;
         queued = true;
         requestAnimationFrame(() => { queued = false; draw(STATIC_TIME); updateHud(); });
-      }, { passive: true });
-      addEventListener("scroll", () => {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(() => { queued = false; draw(STATIC_TIME); });
-      }, { passive: true });
+      };
+      addEventListener("resize", redrawStill, { passive: true });
+      addEventListener("scroll", redrawStill, { passive: true });
+      document.fonts.ready.then(redrawStill);
       return;
     }
 
     let last = performance.now();
     let elapsed = 12;
     function frame(now) {
+      if (lost) return;
       const delta = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
       if (!document.hidden) {
