@@ -23,6 +23,23 @@ test('a save preserves a moving world, its ancestry, rain and future random stre
   expect(JSON.stringify(restored.save())).toEqual(JSON.stringify(sim.save()));
 });
 
+test('resuming an older world resizes adults and young once without shrinking their portraits', () => {
+  const save = world().save();
+  const parent = save.animals[0];
+  Object.assign(parent.genes, { mass: 1, tail: 1, stage: 5 });
+  parent.size = 203;
+  const young = { ...parent, id: ++save.serial, age: 8, size: 203 * .725 };
+  const restored = world({ ...save, animals: [parent, young] });
+  const [adult, child] = restored.animals;
+  expect(MossEcology.portraitSize(adult.genes)).toBe(203);
+  expect(adult.size).toBeCloseTo(203 * .55);
+  expect(child.size).toBeCloseTo(adult.size * .725);
+  const again = world(restored.save());
+  expect(again.animals.map(a => a.size)).toEqual([adult.size, child.size]);
+  advance(again, 8.1);
+  expect(again.animals[1].size).toBe(adult.size);
+});
+
 test('late branches add anatomy, then vary one structure at a time within a stable family', () => {
   const sim = world();
   const founder = sim.seedLife(2200, 1700);
@@ -42,7 +59,7 @@ test('late branches add anatomy, then vary one structure at a time within a stab
     const g = child.genes;
     expect(g.stage).toBe(before.stage + 1);
     expect(g.form).toBe(original.form);
-    expect(MossEcology.adultSize(g)).toBeLessThanOrEqual(203);
+    expect(MossEcology.adultSize(g)).toBeLessThanOrEqual(112);
     if (g.stage > 5) {
       const slots = new Set(g.organs.map(o => o.slot));
       expect(slots.size).toBe(Math.min(4, g.stage - 5));
@@ -81,8 +98,8 @@ test('armor can save a grazer, and a successful hunt feeds both predator and sca
     const hunter = save.animals.find(a => a.genes.diet === 'hunter');
     const prey = save.animals.find(a => a.genes.diet === 'grazer');
     const scavenger = save.animals.find(a => a.genes.diet === 'scavenger');
-    Object.assign(hunter, { x: 3200, y: 2100, energy: 46, size: 160 });
-    Object.assign(prey, { x: 3200, y: 2100, size: 82 });
+    Object.assign(hunter, { x: 3200, y: 2100, energy: 46 });
+    Object.assign(prey, { x: 3200, y: 2100 });
     prey.genes.armor = armor;
     Object.assign(scavenger, { x: 3270, y: 2100, energy: 47 });
     const sim = world({ ...save, randomState: 1, animals: [hunter, prey, scavenger], food: [] });
@@ -157,8 +174,8 @@ test('body plan changes the energy budget in native water', () => {
 test('moving the same encounter across the five waters changes survival and the food supply', () => {
   const save = world().save();
   const visitor = { ...save.animals[0], id: 5, x: 3200, y: 2100, angle: 0, course: 0,
-    energy: 40, size: 90, age: 22, genes: { ...save.animals[0].genes, form: 4, diet: 'grazer', armor: 0, sense: 1 } };
-  const hunter = { ...visitor, genes: { ...visitor.genes, diet: 'hunter' }, size: 155 };
+    energy: 40, age: 22, genes: { ...save.animals[0].genes, form: 4, diet: 'grazer', armor: 0, sense: 1 } };
+  const hunter = { ...visitor, genes: { ...visitor.genes, diet: 'hunter' } };
   const algae = { ...save.food[0], x: 3200, y: 2100 };
   function encounter(region, animals, food = []) {
     const sim = MossEcology.create(seed, () => region, { ...save, animals, food, randomState: 3 });

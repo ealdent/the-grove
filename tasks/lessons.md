@@ -467,3 +467,4 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
 - **Test it as a place.** Unbend the point a body is drawn at and compare world coordinates at
   every scale, between scales and after pans; a count of disc pixels only shows it is drawn.
 - For an evolution game, follow one species through the fastest playable speed. Check how long its identity survives, how it can change after the last preset stage, and whether changing a terrain feature actually changes an encounter.
+- Check creature scale against narrow passages and mature, crowded schools at normal zoom. Keep journal portraits large enough to inspect independently of swimming size.

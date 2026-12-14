@@ -28,7 +28,9 @@
   const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
   const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
   const tile = obj => Math.floor(obj.y / CELL) * COLUMNS + Math.floor(obj.x / CELL);
-  const adultSize = g => 56 + 73 * g.mass + 11 * Math.min(5, g.stage) + 19 * g.tail;
+  const portraitSize = g => 56 + 73 * g.mass + 11 * Math.min(5, g.stage) + 19 * g.tail;
+  const adultSize = g => .55 * portraitSize(g);
+  const sizeAtAge = (g, age) => adultSize(g) * (.45 + .55 * Math.min(1, age / 16));
   const organNames = {
     axis: ['segmented chain', 'spiral shell', 'rosette'],
     limbs: ['jointed paddles', 'fins', 'wings'],
@@ -191,7 +193,7 @@
         generation: parent ? parent.generation + 1 : 1,
         history: parent ? lineage(parent) : [],
         age, energy, native: atHome(genes, habitat(at.x, at.y)),
-        size: adultSize(genes) * (.45 + .55 * Math.min(1, age / 16)),
+        size: sizeAtAge(genes, age),
         angle: random() * TAU, behavior: 'Drifting', target: 0, course: random() * TAU,
         lifespan: LIFE_RATE * (82 + random() * 43 + 15 * phenotype(genes).armor),
         nextBrood: Math.max(19 * LIFE_RATE, age + LIFE_RATE * (6 + random() * 38)), cooldown: 0
@@ -215,7 +217,7 @@
 
     function breed(a, directed) {
       const g = mutate(a.genes, directed);
-      const child = add(offspring(a, g, nearby(a.x, a.y, a.size * .75), 0, 43));
+      const child = add(offspring(a, g, nearby(a.x, a.y, a.size * 1.2), 0, 43));
       sim.onLife?.(directed ? 'mutation' : 'birth', child, a);
       if (g.stage > a.genes.stage) {
         const part = g.organs?.find((o, i) => o !== a.genes.organs?.[i]);
@@ -315,9 +317,13 @@
               // eaters, and a rare form can colonize its preferred water.
               if (scavenging) crowd += b.genes.diet === g.diet ? 2 : .28;
               else crowd += g.form === b.genes.form ? 1.45 : .75;
-              if (d < ((b.size + a.size) * .4) ** 2) {
-                pushX += a.x - b.x;
-                pushY += a.y - b.y;
+              // Neighbors yield more as their bodies overlap. A hunter still
+              // needs to reach its prey for a strike.
+              const spacing = (a.size + b.size) * .53;
+              if (d < spacing ** 2 && hunting === (b.genes.diet === 'hunter')) {
+                const pressure = spacing / Math.max(1, Math.sqrt(d)) - 1;
+                pushX += (d ? a.x - b.x : Math.sign(a.id - b.id)) * pressure;
+                pushY += (a.y - b.y) * pressure;
               }
             }
             if (b.genes.diet === 'hunter') {
@@ -361,6 +367,11 @@
         }
       }
 
+      // Keep making space between scans, including when several swimmers
+      // share the same hiding spot or are drawn to the same meal.
+      const spread = 30 / Math.max(20, Math.hypot(pushX, pushY));
+      a.spreadX = pushX * spread;
+      a.spreadY = pushY * spread;
       a.target = 0;
       a.companion = 0;
       if (threat) {
@@ -512,19 +523,21 @@
         a.behavior === 'Drifting' || schooling ? .68 : 1;
       const speed = (28 + 23 * g.speed + 12 * g.tail - 9 * g.armor) * pace;
       const room = Math.max(20, .28 * a.size);
-      if (a.bankUntil > sim.tick) a.course = a.bankHeading;
+      // A neighbor mustn't pin a swimmer against a bank while it turns away.
+      const turning = a.bankUntil > sim.tick;
+      if (turning) a.course = a.bankHeading;
       else if (terrain) steer(a, speed, room);
       const turn = DT * (1.7 + 2.7 * g.fins);
       const delta = a.course - a.angle;
       a.angle += clamp(Math.atan2(Math.sin(delta), Math.cos(delta)), -turn, turn);
-      const x = clamp(a.x + speed * DT * Math.cos(a.angle), 20, WIDTH - 20);
-      const y = clamp(a.y + speed * DT * Math.sin(a.angle), 20, HEIGHT - 20);
+      const x = clamp(a.x + DT * (speed * Math.cos(a.angle) + (turning ? 0 : a.spreadX || 0)), 20, WIDTH - 20);
+      const y = clamp(a.y + DT * (speed * Math.sin(a.angle) + (turning ? 0 : a.spreadY || 0)), 20, HEIGHT - 20);
       // A sharp bend can still bring the body up against a peninsula. Hold
       // the turn toward open water until the swimmer has cleared the bank.
       if (!terrain || terrain.clearance(x, y) >= 20) {
         a.x = x;
         a.y = y;
-      } else if (!(a.bankUntil > sim.tick)) {
+      } else if (!turning) {
         const dx = terrain.clearance(a.x + 6, a.y) - terrain.clearance(a.x - 6, a.y);
         const dy = terrain.clearance(a.x, a.y + 6) - terrain.clearance(a.x, a.y - 6);
         a.bankHeading = Math.atan2(dy, dx);
@@ -532,7 +545,7 @@
       }
       a.age += DT;
       a.cooldown -= DT;
-      if (a.age < 16 + DT) a.size = adultSize(a.genes) * (.45 + .55 * Math.min(1, a.age / 16));
+      if (a.age < 16 + DT) a.size = sizeAtAge(a.genes, a.age);
       const cost = .74 + .45 * g.mass + .005 * speed + .09 * g.stage + .16 * g.sense;
       a.energy -= DT * (a.native ? .86 : 1) * (schooling ? .85 : 1) * cost / LIFE_RATE;
       if (a.age >= a.lifespan) a.energy = 0;
@@ -646,8 +659,13 @@
         entities.set(f.id, f);
         grid[tile(f)].food.push(f);
       }
+      // Rebuild derived sizes from genes so old worlds resize on first load
+      // and reloading never compounds the scale factor.
+      const records = {};
+      for (const r of Object.values(saved.records)) records[r.id] = record(r);
       for (const a of saved.animals) {
         const restored = relocate(a);
+        restored.size = sizeAtAge(a.genes, a.age);
         // Before stable species names, the same clock gave everyone a shorter
         // life. Only the remaining time needs stretching, and only once.
         if (!a.species) {
@@ -656,12 +674,12 @@
           restored.species = speciesName(a.family);
           restored.target = 0;
         }
-        restored.history = a.history.map(id => saved.records[id]);
+        restored.history = a.history.map(id => records[id]);
         add(restored);
       }
     } else populate();
     return sim;
   }
 
-  globalThis.MossEcology = { create, homes, adultSize, phenotype, organName, fertility };
+  globalThis.MossEcology = { create, homes, adultSize, portraitSize, phenotype, organName, fertility };
 })();

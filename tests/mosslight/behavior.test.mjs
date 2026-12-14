@@ -15,7 +15,6 @@ function fish(id, x, y, diet = 'grazer') {
   return {
     ...base, id, x, y, angle: 0, course: 0,
     energy: diet === 'hunter' ? 45 : 93, age: 26, nextBrood: 100,
-    size: diet === 'hunter' ? 160 : 95,
     genes: { ...base.genes, sense: 1, armor: 0 }
   };
 }
@@ -90,6 +89,17 @@ test('a grazer swims for a real cave mouth and the hunter breaks off pursuit', (
   expect(terrain.shelter(survivor.x, survivor.y)).toBe(cave);
   expect(survivor.behavior).toBe('Sheltering');
   expect(chase.animals[0].target).not.toBe(prey.id);
+});
+
+test('swimmers can share a refuge without piling up on its center', () => {
+  const log = terrain.shelters.find(s => s.kind === 'log');
+  const pair = [5, 11].map(id => ({ ...fish(id, log.x, log.y), hideUntil: 100 }));
+  const sim = encounter(pair);
+  advance(sim, 50);
+  const [a, b] = sim.animals;
+  expect(terrain.shelter(a.x, a.y)).toBe(log);
+  expect(terrain.shelter(b.x, b.y)).toBe(log);
+  expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(.8 * a.size);
 });
 
 test('a headland blocks detection and intersecting swimmers turn along the bank', () => {

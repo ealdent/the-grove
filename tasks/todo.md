@@ -1578,3 +1578,15 @@ Eight simulation tests passed, including successful versus escaped attacks and t
 Across 30 days on MOSS-4821, Estuary, Fern and Orchid, the previous simulation kept 27–31 founding families. The revised one kept 61–65. All four reached stage 7 or 8 through natural births and retained all three diets. In a separate 900-day run, MOSS-4821 reached stage 31 with four founding families still alive. No automatic reseeding.
 
 All 18 simulation and terrain tests and the Arcade search test passed. In local Chrome, a newborn received food and an alarm before escaping to a cave. A stage-six birth in Honeyfen added sensory paddles. Checked a day-11 save from the previous version, starred family records after extinction and reload, region visits, random worlds, desktop 30× playback and phone emulation with reduced motion. No console errors or failed requests appeared.
+
+## Mosslight — room to swim
+
+- [x] Capture crowded schools and narrow terrain at the existing camera scale.
+- [x] Shrink swimmers in new and existing worlds, keeping space between neighbors and full-size journal portraits.
+- [x] Check overlap, navigation, food web survival and selection in the simulation and browser.
+
+### Review
+
+Swimmers are 45% shorter in new and restored worlds. Compared the same day-36 save and camera in Chrome after four seconds. The group under a hollow log spread out while the journal retained full-size portraits. Desktop and touch selection, reload and 30× playback passed without console or request errors. All 20 Mosslight tests passed.
+
+Over 60 days each on MOSS-4821, Estuary and Fern, close pairs fell from 59.6 to 7.2 per 100 swimmers on average. Sampled every ten simulated seconds, counting pairs whose centers were closer than 39% of their combined lengths. All five forms and three diets survived in each run. No swimmer was motionless for two consecutive seconds.

@@ -501,7 +501,7 @@
     const k = tile.width/277;
     ctx.setTransform(k,0,0,k,tile.width*.565,tile.height*.5);
     ctx.clearRect(-170,-150,300,300);
-    MossCreatures.draw(ctx,{...a,x:0,y:0,angle:0,size:MossEcology.adultSize(a.genes)},time,1.8);
+    MossCreatures.draw(ctx,{...a,x:0,y:0,angle:0,size:MossEcology.portraitSize(a.genes)},time,1.8);
   }
   function portrait(a,full=false) {
     const node = document.createElement('div');
