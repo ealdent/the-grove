@@ -445,3 +445,24 @@ interacting with anything" (ice dropped through a cloud stopped in it).
 - Test evolution by following a real birth and comparing the descendant’s anatomy and survival traits with its ancestors. A population count and a mutation percentage alone cannot show whether a player can see the change.
 - For a living world, verify turnover beyond the starting view. Run several seeds through multiple seasons and check that predators, prey and scavengers persist as generations change.
 - When a swimmer leaves the food web, preserve its last pose briefly and show why it died. Check an actual catch beside a natural death and a birth, including at fast speeds. An instant population update can look like a rendering glitch.
+
+## Moteworld: a body in the sky is a thing in the world too (2026-12-13)
+
+Jason: "what i want now is the sun and moon to be positioned where they should be according to
+scale. if they aren't visible that's fine for now". Two rounds earlier he had asked me to "fix
+the physics" of the sun and moon because he plans deep space. I gave them real sizes and
+distances and then still drew them on an arch laid over the view, "as seen from the middle of
+the view", at every scale, and hid them at ORBIT where that stopped making sense.
+
+- **An overlay "as seen from here" is a per-scale stand-in.** His rule is one thing, one real
+  size, the same thing at every zoom. The picture is a cross-section seen from the side, so a
+  body goes where its world coordinates put it, through the same transform as the land
+  (`bend`, the lens), or it is not drawn.
+- **Ask "where is it in the world?" before "where should it show?"** If the honest answer is
+  "far off the screen", say that and offer it; do not draw it somewhere visible instead. He
+  preferred a sky with no disc in it to a disc in the wrong place.
+- **A special case that hides a thing at one scale marks the fault.** `if (ringFull)` hid the
+  sun and moon at the one scale where the arch could be seen to be wrong. The comment beside
+  it said why they could not be on the screen there, which was true at every scale.
+- **Test it as a place.** Unbend the point a body is drawn at and compare world coordinates at
+  every scale, between scales and after pans; a count of disc pixels only shows it is drawn.

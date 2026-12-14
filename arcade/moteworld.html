@@ -628,9 +628,9 @@ const DAY_TICKS = 7200;
    under a far-off sun, so the hour is a place: noon where the sun is overhead, later to the east
    (left), earlier to the west, a whole day round. A moon goes round it the same way once in MONTH
    days, lit on the side the sun is: it rises later each day and shows as much of its day side as
-   its place allows. The sun and moon are bodies with sizes and distances (in ground cells). The
-   sky's picture is where they lie as seen from the middle of the view (see skyBodies), and that
-   is where they are for a view far enough out to hold them.
+   its place allows. The sun and moon are bodies with sizes and distances (in ground cells), and
+   the picture has them where they are (see skyBodies): far out of any view of the land, so what
+   the land sees of them is their light. Only a view wide enough to hold them shows them.
    dayT is the hour at column 0 (the world's start is within a region of it). */
 const TAU = Math.PI * 2, PLANET_C = 6875000, PLANET_R = PLANET_C / TAU, MONTH = 8;
 // how big each looks from the ground (its radius as an angle), how far off it is, and so how big it is
@@ -3294,7 +3294,8 @@ function renderHeat() {
    round, and higher at its corners), so the picture is painted from a rectangle of the window
    wider than the view (PIC: where it starts from the view's corner, and its size), by the same
    code that paints the view: the view's size and place stand for the rectangle's while it runs
-   (withPicture). The sun, moon and stars stay where they are on the screen. The canvas picture
+   (withPicture). The stars stay where they are on the screen; the sun and moon are bodies out
+   from the planet's middle and go through the same picture (skyBodies). The canvas picture
    (no WebGL2) stays flat. */
 // The camera is continuous. k is magnification within the current grid, x/y
 // carry the fractional cells between its integer origin and the camera.
@@ -3446,84 +3447,74 @@ function render2D() {
   const go = (0.5 + 0.45 * (1 - vSun)).toFixed(2);
   if (go !== glowOp) { glowOp = go; glowCv.style.opacity = go; }
 }
-// Where the sun and moon stand in the view, in view cells. The sky over the middle of the view is
-// laid over it as an arch. A body on the horizon is on the land's line at the side of the view it
-// rises or sets on (the land there on average, or the sea); overhead it is near the top of the
-// view; between, it moves evenly with its angle. So the sun comes up from behind the land where
-// the land is in view, and where the view is higher than the land, from under its bottom edge:
-// never out of open sky. Looked at from high up the horizon dips (by the planet's size), so the
-// arch holds more than half the sky and a body is in it for longer; lower than that it is behind
-// the planet. The discs are as big as their real sizes and distances make them on that arch.
-// The moon's bright side faces along the arch to where the sun is: ahead of it while it waxes.
-const SKB = { sx: 0, sy: 0, sr: 1, sv: 0, su: 0, mx: 0, my: 0, mr: 1, mv: 0, mu: 0, mt: -1, mdx: 1, mdy: 0, mdk: 0, mb: 1 };
+// Where the sun and moon are in the picture, in cells of the screen. They are bodies in the
+// planet's own space: the sun SUN_DIST out from the planet's middle over the place where it is
+// noon, the moon MOON_DIST out over the place it stands over, each as big as it is. So they go
+// through the picture as the land does, at every scale: rolled round the planet's middle where
+// the planet is drawn round, straight up over their places where the land is drawn flat. That
+// far out neither is in any view of the land. The moon comes into the view at the widest scale,
+// where the whole planet is in it; the sun, a hundred times further, into none yet. Closer in,
+// what there is of them is their light.
+// The picture looks at the planet from the side, so it sees half of the moon's day: the half
+// that faces the sun, whatever the ground sees of it.
+const SKB = { sx: 0, sy: 0, sr: 1, sv: 0, su: 0, mx: 0, my: 0, mr: 1, mv: 0, mu: 0, mt: 0, mdx: 1, mdy: 0, mdk: 1, mb: 1 };
+let SBX = 0, SBY = 0;
 function skyBodies() {
-  const s = scaleOf(level), band = Math.max(3, Math.round(VW * 0.08)), B = SKB;
-  // (with the whole planet in the view, the sun is 400 of its radii away and the moon 4: neither
-  // is on the screen. Their light is: the side of the planet that is in day.)
-  if (ringFull) { B.sv = 0; B.mv = 0; return; }
-  // (the land's line near screen column x0: with the planet drawn round, the limb as it falls away there)
-  const line = x0 => {
-    let m = 0, n = 0;
-    for (let x = x0; x < x0 + band; x++) {
-      const dx = (x + 0.5 - VW / 2) / lens.k;
-      const gx = Math.floor(VW / 2 + lens.x + (PIC.bent ? Math.asin(clamp(dx / PIC.r, -1, 1)) * PIC.r : dx)) + offX;
-      if (gx < 0 || gx >= W) continue;
-      let y = Math.min(surfY[gx], SEA) / s - camY;
-      if (PIC.bent) { const rr = PIC.cy - y; y = PIC.cy - Math.sqrt(Math.max(0, rr * rr - dx * dx)); }
-      m += VH / 2 + (y - VH / 2 - lens.y) * lens.k; n++;
-    }
-    return n ? m / n : VH;
+  const s = scaleOf(level), B = SKB, k = lens.k, R = PLANET_R / s, cy = (SEA + PLANET_R) / s - camY, round = PIC.bent;
+  // a body z round from straight up the screen (radians, the west positive) and D out from the planet's middle
+  const at = (z, D) => {
+    const d = D / s;
+    SBX = VW / 2 + (round ? d * Math.sin(z) : z * R) * k;
+    SBY = VH / 2 + (cy - (round ? d * Math.cos(z) : d) - lens.y - VH / 2) * k;
   };
-  // how far above the land the middle of the view is, and how far round the sky it sees from there
-  const up = Math.max(0, (line((VW - band) >> 1) - VH / 2) * s / lens.k), Z = Math.PI / 2 + Math.acos(PLANET_R / (PLANET_R + up));
-  const cpr = 0.94 * VW / (2 * Z); // cells to the radian along the arch
-  B.sr = Math.max(2, SUN_ANG * cpr); B.mr = Math.max(1.5, MOON_ANG * cpr);
-  const low = VH + B.sr, hl = Math.min(low, line(0)), hr = Math.min(low, line(VW - band)), top = Math.min(VH * 0.1, Math.min(hl, hr) - 3 * B.sr);
-  // z: how far from overhead it is (radians, the east negative)
-  let z = (vHour - 0.5) * TAU; z -= TAU * Math.round(z / TAU);
-  let u = z / Z, x = VW * (0.5 + 0.47 * u), b = hl + (hr - hl) * clamp(x / VW, 0, 1);
-  B.su = u; B.sx = x; B.sy = b - (b - top) * Math.cos(clamp(u, -2, 2) * Math.PI / 2); B.sv = 1 - sstep(1.03, 1.25, Math.abs(u));
-  z = (vHour - moonAge - 0.5) * TAU; z -= TAU * Math.round(z / TAU);
-  u = z / Z; x = VW * (0.5 + 0.47 * u); b = hl + (hr - hl) * clamp(x / VW, 0, 1);
-  const a = clamp(u, -2, 2) * Math.PI / 2, c = Math.cos(a);
-  B.mu = u; B.mx = x; B.my = b - (b - top) * c; B.mv = 1 - sstep(1.03, 1.25, Math.abs(u));
-  // the way along the arch that the sun lies: ahead (west) of a waxing moon, behind a waning one
-  const tx = 0.47 * VW, ty = (hr - hl) * 0.47 * (x > 0 && x < VW ? 1 - c : 0) + (b - top) * Math.PI / 2 * Math.sin(a), tl = Math.hypot(tx, ty) || 1, w = moonAge < 0.5 ? 1 : -1;
-  B.mdx = w * tx / tl; B.mdy = w * ty / tl;
-  B.mt = Math.cos(moonAge * TAU);
-  B.mb = 0.55 + 0.45 * vNight;
-  B.mdk = 0.9 * vNight * sstep(0.05, 0.2, Math.min(moonAge, 1 - moonAge)); // its night side: dark against the stars, lost in the sky near the sun
+  // how much of it shows: all of it where its disc or the glow round it reaches the screen, none well short of that (a, b: in its own radii)
+  const seen = (x, y, r, a, b) => 1 - sstep(a, b, Math.hypot(Math.max(0, -x, x - VW), Math.max(0, -y, y - VH)) / r - 1);
+  // (the hour straight up the screen is how far round the place where it is noon lies)
+  const h = hourAt((camX + VW / 2 + lens.x) * s);
+  let z = (h - 0.5) * TAU; z -= TAU * Math.round(z / TAU);
+  at(z, SUN_DIST);
+  B.su = z; B.sx = SBX; B.sy = SBY; B.sr = SUN_RAD / s * k; B.sv = seen(SBX, SBY, B.sr, 4, 8);
+  const a = moonAge * TAU; // (how far round from the moon the sun is)
+  z = (h - moonAge - 0.5) * TAU; z -= TAU * Math.round(z / TAU);
+  at(z, MOON_DIST);
+  B.mu = z; B.mx = SBX; B.my = SBY; B.mr = MOON_RAD / s * k; B.mv = seen(SBX, SBY, B.mr, 2, 4);
+  // the way from the moon to the sun: across the picture where it is rolled round; where it is flat, that far round from straight up
+  let dx = Math.sin(a), dy = -Math.cos(a);
+  if (round) { dx = B.sx - B.mx; dy = B.sy - B.my; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; }
+  B.mdx = dx; B.mdy = dy;
+  B.mt = 0; B.mb = 1; B.mdk = 1; // half its day side; out in space: as bright as it is, its night side dark against the stars
 }
+// (the canvas picture: the page lays the canvas under the lens, so its own cells are the view's)
+const MOONDARK = pk(5, 6, 13);
 function drawSunMoon() {
   skyBodies();
   const B = SKB;
   if (B.sv > 0.5) {
-    const red = 1 - sstep(0.05, 0.4, vSunAlt), r = B.sr;
-    disc(B.sx, B.sy, r, (dx, dy) => {
-      const q = (dx * dx + dy * dy) / (r * r);
-      return q < 0.45 ? pk(255, 248 - red * 40, 200 - red * 90) : pk(255, 210 - red * 70, 74 - red * 30);
-    }, true);
+    bend(B.sx, B.sy);
+    const r = B.sr / lens.k;
+    disc(BX, BY, r, (dx, dy) => (dx * dx + dy * dy) / (r * r) < 0.45 ? pk(255, 248, 200) : pk(255, 210, 74), true);
   }
   if (B.mv > 0.5) {
-    const k = B.mb, r = B.mr;
-    disc(B.mx, B.my, r, (dx, dy) => {
+    bend(B.mx, B.my);
+    const r = B.mr / lens.k;
+    disc(BX, BY, r, (dx, dy) => {
       const al = (dx * B.mdx + dy * B.mdy) / r, ac = (dy * B.mdx - dx * B.mdy) / r;
-      if (al < B.mt * Math.sqrt(Math.max(0, 1 - ac * ac))) return 0; // its night side: the sky shows
+      if (al < B.mt * Math.sqrt(Math.max(0, 1 - ac * ac))) return MOONDARK; // its night side
       const crater = (((dx + 7) * 5 + (dy + 7) * 3) % 7) === 0 || (dx === 1 && dy === -1);
-      return crater ? pk(176 * k, 184 * k, 204 * k) : pk(226 * k, 232 * k, 244 * k);
+      return crater ? pk(176, 184, 204) : pk(226, 232, 244);
     }, false);
   }
 }
 function disc(cx, cy, r, colFn, glow) {
-  const x0 = Math.floor(cx - r), x1 = Math.ceil(cx + r), y0 = Math.floor(cy - r), y1 = Math.ceil(cy + r);
+  // (only what of it is in the view: up close a body is far wider than any view)
+  const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(VW - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(VH - 1, Math.ceil(cy + r));
   for (let y = y0; y <= y1; y++) {
-    if (y < 0 || y >= VH) continue;
     const gy = y + offY;
+    if (gy >= H) continue;
     for (let x = x0; x <= x1; x++) {
-      if (x < 0 || x >= VW) continue;
       const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
       if (dx * dx + dy * dy > r * r) continue;
-      if (gy >= 0 && gy < H) { const i = gy * W + x + offX; if (type[i] || bg[i]) continue; } else if (gy >= H) continue;
+      if (gy >= 0) { const i = gy * W + winCol(x + offX); if (type[i] || bg[i]) continue; }
       const c = colFn(Math.round(dx), Math.round(dy));
       if (!c) continue;
       px32[y * VW + x] = c;
@@ -3564,7 +3555,7 @@ uniform sampler2D uU;
 // uView: the picture's rectangle of cells (the textures); uScr: the view; uPic: the rectangle's
 // corner from the view's; uRound: the planet's middle in the view, its radius in cells, and
 // whether it is drawn round. scrOff: from a place in the rectangle to where the screen shows it
-// (the sun, moon and stars are where they are on the screen).
+// (the stars are where they are on the screen, and uSun and uMoon say where on it those two are).
 uniform vec2 uHour, uStar, uScr, uPic;
 uniform vec4 uRound;
 uniform vec3 uLens;
@@ -3633,7 +3624,7 @@ float starAt(vec2 cp, float vis, float alt) {
 }
 vec3 skyAt(vec2 cp, vec2 f, float star) {
   vec3 c = mix(skyT, skyB, clamp((cp.y + scrOff.y) / uHor, 0., 1.));
-  float alt = uAltTop - cp.y * uAltStep, sp = smoothstep(25000., 150000., alt), aa = .5 / uPx;
+  float alt = uAltTop - cp.y * uAltStep, sp = smoothstep(25000., 150000., alt), aa = .5 / (uPx * uLens.z);
   c = mix(c, vec3(.012, .016, .047), sp);
   vec3 bare = c;
   vec2 sc = cp + scrOff;
@@ -3903,9 +3894,8 @@ function glDraw(flat) {
   g.uniform1f(u.uTime, (tick % 36000) / 60);
   g.uniform1f(u.uAltTop, SEA - (camY + py0) * s); g.uniform1f(u.uAltStep, s); g.uniform1f(u.uHor, Math.max(1, VH * 0.88));
   if (B.sv > 0) {
-    const red = 1 - sstep(0.05, 0.4, vSunAlt);
     g.uniform4f(u.uSun, B.sx, B.sy, B.sr, B.sv);
-    g.uniform3f(u.uSunIn, 1, (250 - red * 40) / 255, (214 - red * 90) / 255); g.uniform3f(u.uSunOut, 1, (214 - red * 70) / 255, (96 - red * 40) / 255);
+    g.uniform3f(u.uSunIn, 1, 250 / 255, 214 / 255); g.uniform3f(u.uSunOut, 1, 214 / 255, 96 / 255);
   } else g.uniform4f(u.uSun, 0, 0, 1, 0);
   if (B.mv > 0) { g.uniform4f(u.uMoon, B.mx, B.my, B.mr, B.mb * B.mv); g.uniform4f(u.uMoonP, B.mt, B.mdx, B.mdy, B.mdk * B.mv); }
   else g.uniform4f(u.uMoon, 0, 0, 1, 0);
@@ -8339,7 +8329,7 @@ window.__mote = {
   zoom: (d, x, y) => zoomBy(d, x, y), get magnification() { return lens.k / scaleOf(level); }, pan: panBy, travel: travelTo, stored: storedChunks,
   chunks: () => MAPS.map(m => m.size), heightAt: X => heightAt(X), biomeAt: X => BIOMES[biomeAt(X)].id,
   cell: (x, y) => type[y * W + x], counts: () => Object.fromEntries(LABEL.map((l, t) => [l, lastCounts[t]]).filter(e => e[1])),
-  set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; else if (k === 'windBase') windBase = v; syncUI(); syncTop(); dirty = true; },
+  set: (k, v) => { if (k === 'tool') tool = v; else if (k === 'el') el = v; else if (k === 'size') size = v; else if (k === 'running') running = v; else if (k === 'dayT') dayT = v; else if (k === 'moonAge') moon0 = frac(v - (dayN + dayT) / MONTH); else if (k === 'windBase') windBase = v; syncUI(); syncTop(); dirty = true; },
   arrays: () => ({ type, life, aux, bg, temp, edit, veil }), persist, forget: forgetWorld, get edits() { return world.edits; }, dark: (x, y) => dark(x, y), support: plantSupport, light: updateLight, EL: Object.fromEntries(LABEL.map((l, t) => [l, t])),
   get dayVar() { return dayVar; }, airAt: i => airAt(i), heat: v => setHeatView(v),
   put: (x, y, t, T) => { if (inb(x, y)) { spawn(y * W + x, t, T); dirty = true; } },
@@ -8347,8 +8337,8 @@ window.__mote = {
   gpu: n => { if (!GLON) return null; const t0 = performance.now(); for (let k = 0; k < n; k++) render(); const t1 = performance.now(); for (let k = 0; k < n; k++) { render(); gl.finish(); } return { cpu: (t1 - t0) / n, all: (performance.now() - t1) / n, px: [glCv.width, glCv.height], scale: glScale, cap: CAPS[capIdx], tuned: glMs }; },
   get glon() { return GLON; }, quality: (sc, cap) => { if (sc) { glScale = sc; fit(); } if (cap !== undefined) { capIdx = cap; remeasure(true); } dirty = true; },
   levelLiquids, get lqMoved() { return lqMoved; }, RUNNY, PORE, POREL, builtSupport, cavesOpen,
-  // the sky as the picture has it now: the planet, the hour here, where the sun and moon stand in the view
-  sky: () => { skyNow(); skyBodies(); return { C: PLANET_C, R: PLANET_R, month: MONTH, sunDist: SUN_DIST, sunRad: SUN_RAD, moonDist: MOON_DIST, moonRad: MOON_RAD, hour: vHour, sunAlt: vSunAlt, simSunAlt: sunAlt, night: vNight, moonAge, moonAlt: vMoonAlt, moonLit: vMoonLit, kx: vKx, sun: { x: SKB.sx, y: SKB.sy, r: SKB.sr, v: SKB.sv, u: SKB.su }, moon: { x: SKB.mx, y: SKB.my, r: SKB.mr, v: SKB.mv, u: SKB.mu, t: SKB.mt, dx: SKB.mdx, dy: SKB.mdy, dark: SKB.mdk }, dayAt: x => DAYC[x], nightAt: x => NIGHTC[x], sunAltAt: X => sunAltAt(X), hourAt: X => hourAt(X) }; },
+  // the sky as the picture has it now: the planet, the hour here, where on the screen the sun and moon are (x, y, r: screen cells; v: how much shows; u: radians round from straight up)
+  sky: () => { skyNow(); skyBodies(); return { C: PLANET_C, R: PLANET_R, month: MONTH, sunDist: SUN_DIST, sunRad: SUN_RAD, moonDist: MOON_DIST, moonRad: MOON_RAD, hour: vHour, sunAlt: vSunAlt, simSunAlt: sunAlt, night: vNight, moonAge, moonAlt: vMoonAlt, moonLit: vMoonLit, kx: vKx, sea: SEA, lens: [lens.k, lens.x, lens.y], sun: { x: SKB.sx, y: SKB.sy, r: SKB.sr, v: SKB.sv, u: SKB.su }, moon: { x: SKB.mx, y: SKB.my, r: SKB.mr, v: SKB.mv, u: SKB.mu, t: SKB.mt, dx: SKB.mdx, dy: SKB.mdy, dark: SKB.mdk }, dayAt: x => DAYC[x], nightAt: x => NIGHTC[x], sunAltAt: X => sunAltAt(X), hourAt: X => hourAt(X) }; },
   get pt() { return { x: pt.x, y: pt.y, vx: pt.vx, vy: pt.vy, px: pt.px, py: pt.py }; },
   get ring() { return ringW(level); },
   get pic() { return { on: PIC.bent, full: PIC.bent && PIC.full, core: PIC.core, x: PIC.x, y: PIC.y, w: PIC.w, h: PIC.h, cx: PIC.cx, cy: PIC.cy, r: PIC.r }; }, bend: (x, y) => { bend(x, y); return [BX, BY]; },

@@ -1407,3 +1407,85 @@ interacting with anything".
   too (the ring as a strip, the core as the rows under it).
 - Not tried on phones, Safari or Firefox (the phone-width run above is desktop Chrome at
   390x780).
+
+## The sun and moon where they are (2026-12-13)
+
+Jason: "Made a bunch of updates so please catch up on those, but what i want now is the sun
+and moon to be positioned where they should be according to scale. if they aren't visible
+that's fine for now".
+
+His update first (3427538, his own work between rounds): the camera is continuous (`lens`:
+a magnification within each grid and sub-cell pans), the zoom buttons go a quarter of a scale
+a press, there is a PICK tool, the palette follows the scale, weather is saved apart from the
+land, the mantle is solid rock, and `tests/moteworld.test.mjs` is a committed Jest suite.
+
+What was wrong: the sun and moon had real sizes and distances since the sky round, but the
+picture still laid them on an arch across the view "as seen from its middle", at every scale,
+a disc nine cells wide just over the land; at 1/15625x, where that could be seen to be wrong,
+they were hidden instead.
+
+- [x] Read his update: the lens, the picture's rectangle under it, the new hooks and tests.
+- [x] Baseline: my engine suites on a snapshot of his build before touching it.
+- [x] `skyBodies`: each body where it is. The sun `SUN_DIST` (400 planet radii) out from the
+  planet's middle over the column where it is noon, the moon `MOON_DIST` (4 radii) out over
+  the column it stands over, each its real radius, put through the same picture as the land:
+  rolled round the planet's middle where the planet is drawn round, straight up over its
+  column where the land is flat, then the lens. The arch, the land-line average and the
+  `ringFull` special case are gone.
+- [x] How much shows: all of it once the disc reaches the screen, fading in from 4 radii off
+  (the moon) or 8 (the sun), so nothing pops.
+- [x] The moon's light. The picture looks at the planet from the side, so half the moon is
+  lit: the half that faces the sun. Its night side is dark against the stars. The night's
+  moonlight on the land still goes by the phase the ground sees.
+- [x] The canvas picture (`?gl=0`): the same places through its flat picture; `disc` draws
+  only what is in the view (a body's radius up close is millions of cells) and goes round the
+  window's join.
+- [x] The shader's disc edges are half a pixel of the screen whatever the lens.
+- [x] Hook: `__mote.set('moonAge', v)`; `sky()` gives `sea` and `lens`.
+- [x] Tests: `nh-sky.mjs` rewritten, `moonshot.mjs` (real Chrome), one check added to
+  `tests/moteworld.test.mjs`.
+
+### Review
+
+What it looks like now: no sun or moon disc at any scale from 3125x out to 1/3125x (the sky's
+colours, the stars and the light on the land still go by the hour). At ORBIT the moon is a
+body 280 cells from the planet's middle and 39 across, half lit, going once round the screen
+in a day and a seventh; it is in the view when the planet is panned towards the bottom or the
+top of the screen. With the planet in the middle it is never in a 1440x900 window, and only
+its edge crosses the corners of a larger one (2% of a turn at 1728x1117, 7% at 2560x1440:
+`dbg-moonsweep.mjs`). The sun is 28,000 cells off at that scale and in no view yet.
+
+| | before | now |
+|---|---|---|
+| sun disc in the ground sky, afternoon (view cells, real Chrome) | 259 | 0 |
+| moon in the ground sky at midnight | 81 | 0 |
+| moon at ORBIT, the planet low, overhead at dusk | hidden | at (196.5, 33.0), radius 19.64: 4.00 planet radii from the middle |
+| its lit half (cells bright / cells of the sunward half) | - | 606 / 606 |
+| the place in the world it is drawn at, 23 views over 12 scales (worst, view cells) | - | moon 0.000, sun 0.00 |
+| the same in the engine, 576 looks over 12 scales | - | moon 0.000006, sun 0.000007 |
+| in view closer than ORBIT (528 engine looks, 17 Chrome views) | always | never |
+| moon's speed at ORBIT, running (cells a tick; wanted 0.2139) | - | 0.2137 |
+| frame work at ORBIT running, median ms | - | 1.2 |
+
+- `moonshot.mjs` in real Chrome: 8 of 8 at 1440x900, 2200x900, 390x780 and 820x1180; 7 of 7
+  with `?gl=0`. `nh-sky.mjs`: 23 of 23. `tests/moteworld.test.mjs`: 14 of 14.
+- My other engine suites give the same pass and fail, check for check, on his build and on
+  this one (27 suites). Five of them already failed on his build before this change: nh-save
+  2, nh-laywoods 6, nh-built 3, nh-builtsave 3, nh-landring 4. So did uitest 2, roundzoom 4
+  and orbitshot 8 of the browser suites (same on both builds). They were written for the
+  stepped zoom and have not been brought up to date; they are not evidence either way here.
+- Test faults of mine on the way: sample points off the bottom of the screen; sand and
+  flowers counted as sun; a `//` comment that swallowed the end of a call; an expected speed
+  for the round picture applied to the flat one; a short wide view cannot hold the moon
+  overhead at all, so the test now looks at it off to the west there.
+
+### Not done
+- Nothing was added to make them visible: no scale past 1/15625x, and the camera's limits at
+  ORBIT are as they were (the planet's middle goes no further than half its radius past the
+  top or bottom edge). On a short wide window the moon overhead is cut by the top edge.
+- No eclipses. Everything is in one plane, so a strict reading would put the moon in the
+  planet's shadow every month and its shadow on the land every month; neither is drawn, and
+  the night's moonlight is brightest at full moon as before.
+- The pointer over the moon reads as open space, and the HUD has no word for it.
+- My older tmp suites listed above are out of date with the continuous camera.
+- Not tried on real phones, Safari or Firefox.

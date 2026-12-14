@@ -244,3 +244,39 @@ test('the palette tracks scale and restores a selected animal on return', () => 
   expect(option(E.MICROBE)).toBeTruthy();
   expect(option(E.BEE)).toBeNull();
 });
+
+test('the sun and moon keep their places in the world at every scale, in view only from orbit', () => {
+  m.set('dayT', 0.31);
+  m.set('moonAge', 0.4);
+  // The place in the world where a body is drawn, against where it is:
+  // its distance from the planet's centre, above its own point on the ring.
+  const error = body => {
+    const sky = m.sky(), scale = 5 ** m.level, drawn = sky[body];
+    const [x, y] = m.bend(drawn.x, drawn.y);
+    const turn = sky.hourAt(0) - (body === 'moon' ? sky.moonAge : 0) - 0.5;
+    const around = (m.cam[0] + x) * scale - turn * sky.C;
+    const height = (m.cam[1] + y) * scale - (sky.sea + sky.R - sky[body + 'Dist']);
+    return Math.max(Math.abs(around - sky.C * Math.round(around / sky.C)), Math.abs(height)) / scale;
+  };
+  for (const step of [0.4, 1, 1.6, -3, -2.3, -1.7, -2]) {
+    m.zoom(step);
+    m.pan(7.25, -3.5);
+    expect(error('sun')).toBeLessThan(0.01);
+    expect(error('moon')).toBeLessThan(0.01);
+    expect(m.sky().sun.v).toBe(0);
+    if (m.level < 6) expect(m.sky().moon.v).toBe(0);
+  }
+  expect(m.level).toBe(6);
+  // Raise the view and bring a first-quarter moon overhead at dusk.
+  m.pan(0, -1e7);
+  const { C, lens } = m.sky();
+  m.set('dayT', (0.75 + (m.cam[0] + m.view[0] / 2 + lens[1]) * 5 ** 6 / C) % 1);
+  m.set('moonAge', 0.25);
+  const sky = m.sky();
+  expect(sky.moon.v).toBe(1);
+  expect(sky.moon.x).toBeCloseTo(m.view[0] / 2);
+  expect(sky.moon.r).toBeCloseTo(sky.moonRad / 5 ** 6);
+  expect([sky.moon.dx, sky.moon.dy, sky.moon.t]).toEqual([1, expect.closeTo(0), 0]);
+  expect(sky.sun.v).toBe(0);
+  expect(error('moon')).toBeLessThan(0.01);
+});
