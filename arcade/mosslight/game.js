@@ -7,6 +7,11 @@
   const {width:W,height:H,regions} = MossWaters;
   const seasons = ['Spring','Summer','Autumn','Winter'];
   const forms = ['Sunscale','Silk ray','Frill newt','Moon jelly','River dragon'];
+  const coverNames = {cave:'Tidal cave', roots:'Tangled roots', log:'Hollow log', coral:'Coral garden'};
+  const biomeEffects = ['Algae give more energy','Leaves help prey escape','Remains last twice as long',
+    'Visitors see less in the depths','Young swimmers are harder to catch'];
+  const organBenefits = {axis:'armor',limbs:'turning',tail:'speed',crown:'senses'};
+  const {phenotype,organName} = MossEcology;
   const tau = 2*Math.PI;
   const clamp = (n,lo,hi) => Math.max(lo,Math.min(n,hi));
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -18,9 +23,10 @@
   let clock = 0, now = 0, lastFrame = 0, hintText = '', hintExpiry = 0, toolTip = '';
   let camera = {x:W/2,y:H/2,z:1};
   let wake = [], prev = new Map(), exhibits = [];
+  let favorites = new Map();
   const pointers = new Map(), keys = new Set();
   const descriptions = {
-    inspect: 'Select a creature to see its family tree',
+    inspect: 'Tap a creature, a shelter or the water to inspect it',
     scatter: 'Tap the water to scatter edible spores',
     rain: 'Tap the water to grow algae for 18 seconds',
     seedLife: 'Tap the water to introduce a new founder',
@@ -122,7 +128,7 @@
   function save() {
     if (explicitSeed || !sim) return;
     try {
-      localStorage.setItem(storageKey, JSON.stringify({camera, world:sim.save()}));
+      localStorage.setItem(storageKey, JSON.stringify({camera, favorites:[...favorites], world:sim.save()}));
       savedOK = true;
     } catch {
       if (savedOK) say('Browser storage full or unavailable. This world is temporary.',5);
@@ -134,6 +140,8 @@
     waters = MossWaters.create(seed);
     sim = MossEcology.create(seed,waters.habitat,saved?.world);
     sim.onLife = lifeEvent;
+    sim.onInteraction = interaction;
+    favorites = new Map(saved?.favorites);
     moments = []; nextNote = 0;
     scenery = waters.scenery();
     accumulator = 0; clock = sim.time; wake = []; prev.clear();
@@ -205,22 +213,67 @@
   // Mark actual transitions, not near misses. The observer never advances the
   // simulation or its random stream. Only visible events need a short afterimage.
   let moments = [], effectTime = 0, nextNote = 0;
+  function interaction(kind, animal, recipient) {
+    const {x,y,size} = animal;
+    const z = camera.z;
+    if (z<.42 || Math.abs(x-camera.x)*z > w/2 || Math.abs(y-camera.y)*z > h/2) return;
+    const personal = animal===selected || recipient===selected;
+    if (moments.some(m=>m.social && ((!personal && speed>=10) || (m.animal===animal && m.social===kind)))) return;
+    const color = kind==='share' ? '#a9ffaf' : kind==='alarm' ? '#ffc182' : '#a8e4ff';
+    const caption = kind==='share' ? animal.name+' shared food' :
+      kind==='alarm' ? animal.name+' sounded an alarm' : animal.name+' took shelter';
+    moments.push({animal,recipient,x,y,size,social:kind,color,caption,duration:1.6,
+      start:effectTime,small:!personal && speed>=10});
+    if (moments.length>24) moments.shift();
+  }
+
+  function drawInteraction(m,t,z) {
+    const {x,y,recipient,color} = m;
+    c.save();
+    c.globalAlpha = Math.min(.88,(1-t)*2);
+    if (recipient) {
+      const endX = recipient.x, endY = recipient.y;
+      // Break contact when accelerated time takes the pair apart.
+      if (Math.hypot(endX-x,endY-y)<320) {
+        const bend = Math.min(48,Math.hypot(endX-x,endY-y)*.32);
+        c.beginPath(); c.moveTo(x,y);
+        c.quadraticCurveTo((x+endX)/2,(y+endY)/2-2*bend,endX,endY);
+        c.lineWidth = 1.5/z; c.strokeStyle = color; c.setLineDash([3/z,5/z]); c.stroke();
+        for (let i=0;i<3;i++) {
+          const u = reduced ? .5 : clamp(1.8*t-.12*i,0,1);
+          const px = x+(endX-x)*u, py = y+(endY-y)*u-4*bend*u*(1-u);
+          light(px,py,16/z,color);
+          c.fillStyle = color; c.beginPath(); c.arc(px,py,3/z,0,tau); c.fill();
+        }
+      }
+    } else {
+      ring(x,y,m.size*(reduced ? .7 : 1-.45*t),color,1.5);
+    }
+    c.restore();
+  }
   function deathText(a) {
     if (a.caughtBy) return a.caughtBy.name+' caught '+a.name;
     return a.name+(a.age>=a.lifespan ? ' died of old age' : ' starved');
   }
   function lifeEvent(kind, animal, source) {
-    const {x,y,size,name} = animal;
+    const {x,y,size,name,id,family,species,genes,generation,history} = animal;
+    const birth = kind==='birth' || kind==='seed' || kind==='mutation';
+    // Preserve the last member's family tree even if its line ends off camera.
+    // Never persist an animal's live target or a reference to its predator.
+    if (!birth && favorites.has(family) && !sim.animals.some(a=>a.family===family && a.energy>0)) {
+      favorites.set(family,{id,name,family,species,genes,generation,history,ended:sim.day});
+    }
     const z = camera.z;
     if (Math.abs(x-camera.x)*z > w/2 || Math.abs(y-camera.y)*z > h/2) return;
-    const birth = kind==='birth' || kind==='seed' || kind==='mutation';
     const hunt = kind==='hunt';
     const color = birth ? '#ffde83' : hunt ? '#ff8269' : '#a3dbff';
     const caption = !birth ? deathText(animal) :
-      kind==='seed' ? name+' appeared' : kind==='mutation' ? name+' · New variant' : name+' was born';
+      kind==='seed' ? name+' appeared' : animal.genes.stage>source.genes.stage ?
+        animal.species+' · Stage '+animal.genes.stage : name+' was born';
     // At 30× a dozen animals can die in the time it takes to read one name.
     // Preserve the followed family and one nearby story amid the smaller ripples.
-    const personal = animal===selected || source===selected || kind==='seed' || kind==='mutation';
+    const personal = animal===selected || source===selected || kind==='seed' || kind==='mutation' ||
+      (birth && favorites.has(animal.family) && animal.genes.stage>source.genes.stage);
     const nearby = Math.hypot(x-camera.x,y-camera.y)*z < .36*Math.min(w,h);
     const small = z<.5 || (speed>=10 && !personal && (!nearby || moments.some(m=>!m.small)));
     const duration = small ? .55 : (personal || speed===1 ? 2 : 1.45);
@@ -346,6 +399,15 @@
       c.restore();
     }
     MossCreatures.draw(c,body,clock,v.z);
+    if (favorites.has(a.family)) {
+      c.save();
+      c.translate(body.x,body.y-body.size*.6-6/v.z);
+      c.scale(1/v.z,1/v.z);
+      c.beginPath(); c.moveTo(0,-6); c.lineTo(4,0); c.lineTo(0,6); c.lineTo(-4,0); c.closePath();
+      c.strokeStyle = '#402917'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#ffe087'; c.fill();
+      c.restore();
+    }
   }
   function overviewLabels() {
     if (!isAtlas()) return;
@@ -370,9 +432,13 @@
     if (v.z > .27) for (const f of sim.food) if (visible(f,20)) drawFood(f);
     for (const a of sim.animals) if (a !== selected && visible(a,a.size)) drawAnimal(a,v);
     if (selected) drawAnimal(selected,v);
+    scenery.foreground(c,v,clock);
     for (const zone of sim.rains) if (visible(zone,380)) rain(zone);
     for (const m of moments) {
-      if (visible(m,m.size*2)) drawMoment(m,(effectTime-m.start)/m.duration,v.z);
+      if (visible(m,m.size*2)) {
+        const render = m.social ? drawInteraction : drawMoment;
+        render(m,(effectTime-m.start)/m.duration,v.z);
+      }
     }
     for (const pulse of wake) {
       const t = (now-pulse.time)/950;
@@ -382,7 +448,8 @@
     }
     if (pointer && !pointers.size && action !== 'inspect' && action !== 'bud') {
       const {x,y} = worldAt(pointer.x,pointer.y);
-      ring(x,y,action === 'rain' ? 280 : action === 'scatter' ? 120 : 46,'#ecffddb0',1.2);
+      ring(x,y,action === 'rain' ? 280 : action === 'scatter' ? 120 : 46,
+        waters.terrain.land(x,y) ? '#ff927b' : '#ecffddb0',1.2);
     }
     c.restore();
     overviewLabels();
@@ -395,6 +462,9 @@
     for (const a of sim.animals) {
       mc.fillStyle = a.genes.diet === 'hunter' ? '#ffb784da' : '#b9f7dc95';
       mc.fillRect(a.x/20,a.y/20,2,2);
+      if (favorites.has(a.family)) {
+        mc.fillStyle = '#ffe087'; mc.fillRect(a.x/20-2,a.y/20-2,5,5);
+      }
     }
     mc.fillStyle = '#fff6cd24'; mc.strokeStyle = '#ffe4a7'; mc.lineWidth = 2.3;
     const x = clamp(v.left/20,1,319), y = clamp(v.top/20,1,209);
@@ -408,10 +478,15 @@
 
   const traits = {mass:'Body mass',speed:'Speed',sense:'Senses',armor:'Armor',fins:'Fin span',tail:'Tail length',crest:'Crest',pattern:'Markings'};
   function change(a) {
-    const g = a.genes, parent = a.history.at(-1);
+    const g = phenotype(a.genes), parent = a.history.at(-1);
     if (!parent) return 'Founder of a new lineage';
-    const old = parent.genes;
+    const old = phenotype(parent.genes);
     let text = '';
+    if (a.genes.stage > 5 && a.genes.stage !== parent.genes.stage) {
+      const part = g.organs.find((o,i)=>JSON.stringify(o)!==JSON.stringify(old.organs?.[i]));
+      if (part) return (old.organs?.some(o=>o.slot===part.slot) ? 'Changed ' : 'Grew ')+
+        organName(part)+' · '+organBenefits[part.slot];
+    }
     if (old.form !== g.form) text = forms[old.form]+' → '+forms[g.form];
     else if (old.diet !== g.diet) text = old.diet+' → '+g.diet;
     else if (old.stage !== g.stage) text = 'Stage '+old.stage+' → '+g.stage;
@@ -448,6 +523,16 @@
   function updateRecord() {
     if (!selected) return;
     const a = selected;
+    const count = sim.animals.reduce((n,b)=>n+(b.family===a.family),0);
+    $('member').textContent = a.name+' · Gen '+a.generation+' · '+count+' living';
+    const region = waters.habitat(a.x,a.y);
+    const shelter = waters.terrain.shelter(a.x,a.y);
+    const status = shelter ? coverNames[shelter.kind] : a.behavior==='Schooling' ?
+      'Schooling saves energy' : a.native ? 'Home waters' : 'Away from home';
+    $('place').textContent = regions[region]+' · '+status;
+    const starred = favorites.has(a.family);
+    $('favorite').setAttribute('aria-pressed',starred);
+    $('favorite').title = starred ? 'Unstar family' : 'Star family';
     $('behavior').textContent = a.behavior;
     $('age').textContent = Math.floor(a.age)+'s old';
     $('energyText').textContent = Math.ceil(a.energy)+'% energy';
@@ -463,8 +548,8 @@
     following = !!a && follow;
     $('record').hidden = !a;
     if (!a) return;
-    $('species').textContent = forms[a.genes.form]+' · '+a.genes.diet+' · G'+a.generation;
-    $('name').textContent = a.name;
+    $('species').textContent = forms[a.genes.form]+' · '+a.genes.diet+' · Stage '+a.genes.stage;
+    $('name').textContent = a.species;
     $('innovation').textContent = change(a);
     const chain = [...a.history,a];
     const short = chain.length>3 ? [chain[0],chain.at(-2),a] : chain;
@@ -524,30 +609,36 @@
     updateHint();
     if (!pointers.size && pointer) hover();
   }
-  function livingRow(a) {
+  function livingRow(a,count) {
     const node = document.createElement('button');
     node.className = 'row';
     const title = document.createElement('span');
     title.innerHTML = '<strong></strong><small></small>';
-    title.firstChild.textContent = a.name;
-    title.lastChild.textContent = forms[a.genes.form]+' · '+a.genes.diet+' · '+regions[waters.habitat(a.x,a.y)];
+    title.firstChild.textContent = count ? (favorites.has(a.family)?'★ ':'')+a.species+' · '+count : a.name;
+    title.lastChild.textContent = forms[a.genes.form]+' · '+a.genes.diet+' · '+
+      (a.ended ? 'Last seen on day '+a.ended : regions[waters.habitat(a.x,a.y)]);
     const gen = document.createElement('span');
     gen.className = 'last';
-    gen.textContent = 'Gen '+a.generation;
+    gen.textContent = count ? 'Stage '+a.genes.stage : 'Gen '+a.generation;
     node.append(portrait(a).firstChild,title,gen);
-    node.onclick = () => { $('library').close(); setTool('inspect'); focus(a,true); };
+    node.onclick = () => {
+      if (a.ended) return journal('lineages',a);
+      $('library').close(); setTool('inspect'); focus(a,true);
+    };
     return node;
   }
   function familyTree(pages,a) {
     const g = a.genes;
     const group = sim.animals.filter(b=>b.family===a.family && b!==a);
     pages.innerHTML = `
-      <div class="kicker">Adult forms · ${g.diet}</div>
+      <div class="kicker"></div>
       <div class="history"></div>
       <div class="generations"></div>
       <p></p>
       <h3>Inherited traits</h3>
       <div class="compare"></div>`;
+    const title = pages.querySelector('.kicker');
+    title.textContent = a.species+' · '+(a.ended ? 'Extinct on day '+a.ended : 'Adult forms')+' · '+g.diet;
     const history = pages.querySelector('.history'), switcher = pages.querySelector('.generations');
     const bars = pages.querySelector('.compare');
     function compare(ancestor) {
@@ -560,8 +651,8 @@
       }
       bars.replaceChildren();
       for (const [key,label] of Object.entries(traits)) {
-        const n = Math.round(g[key]*100);
-        const before = ancestor ? Math.round(ancestor.genes[key]*100) : null;
+        const n = Math.round(phenotype(g)[key]*100);
+        const before = ancestor ? Math.round(phenotype(ancestor.genes)[key]*100) : null;
         const item = document.createElement('div');
         item.innerHTML = '<span>'+label+'<b>'+(before==null?'':before+' → ')+n+'</b></span><i style="--value:'+n+'%"></i>';
         if (before!=null) item.querySelector('i').style.setProperty('--before',before+'%');
@@ -581,15 +672,16 @@
     }
     compare(a.history[0]);
     const home = regions[MossEcology.homes[g.form]];
-    let note = a.name+' finds food farther away and uses less energy in '+home;
+    let note = a.name+(a.ended ? ' could sense farther and used' : ' can sense farther and uses')+' less energy in '+home;
     if (g.legacy!=null && g.stage>=4) {
       const part = ['fanned tail','wings','gills','tentacles','horns'][g.legacy];
       note += ' and '+regions[MossEcology.homes[g.legacy]]+' thanks to inherited '+forms[g.legacy].toLowerCase()+' '+part;
     }
+    if (g.organs) note += '. Adaptations include '+g.organs.map(o=>organName(o)+' ('+organBenefits[o.slot]+')').join(', ');
     pages.querySelector('p').textContent = note+'.'+(a.generation>a.history.length+1?' Only selected generations are shown.':'');
     if (group.length) {
       pages.insertAdjacentHTML('beforeend','<h3>Living relatives</h3>');
-      pages.append(...group.sort((a,b)=>b.generation-a.generation).map(livingRow));
+      pages.append(...group.sort((a,b)=>b.generation-a.generation).map(b=>livingRow(b)));
     }
   }
   function journal(tab,individual) {
@@ -599,11 +691,30 @@
     for (const b of $$('[data-tab]')) b.setAttribute('aria-pressed',b.dataset.tab===tab);
     if (individual) familyTree(pages,individual);
     else if (tab === 'lineages') {
-      const sorted = [...sim.animals].sort((a,b)=>b.generation-a.generation || b.genes.stage-a.genes.stage);
+      const sorted = [...sim.animals].sort((a,b)=>favorites.has(b.family)-favorites.has(a.family) ||
+        b.genes.stage-a.genes.stage || b.generation-a.generation);
       const families = new Map();
-      for (const a of sorted) if (!families.has(a.family)) families.set(a.family,a);
-      pages.innerHTML = '<h2>'+families.size+' living families</h2><p>Each family is represented by one of its youngest generations. Choose a creature to follow its line.</p>';
-      pages.append(...Array.from(families.values(),livingRow));
+      for (const a of sorted) {
+        if (!families.has(a.family)) families.set(a.family,{animal:a,count:0});
+        families.get(a.family).count++;
+      }
+      pages.innerHTML = '<h2>'+families.size+' living families</h2><p>Starred families come first. Each row shows how many are alive. Choose a family to follow its most developed member.</p>';
+      for (const {animal,count} of families.values()) {
+        if (favorites.has(animal.family)) pages.append(livingRow(animal,count));
+      }
+      const archived = [...favorites.values()].filter(a=>a?.ended);
+      if (archived.length) {
+        pages.insertAdjacentHTML('beforeend','<h3>Extinct starred families</h3>');
+        for (const a of archived) {
+          const row = livingRow(a);
+          row.querySelector('strong').textContent = '★ '+a.species;
+          pages.append(row);
+        }
+        if (families.size > favorites.size - archived.length) pages.insertAdjacentHTML('beforeend','<h3>Other living families</h3>');
+      }
+      for (const {animal,count} of families.values()) {
+        if (!favorites.has(animal.family)) pages.append(livingRow(animal,count));
+      }
     } else if (tab === 'events') {
       pages.innerHTML = '<h2>Field notes</h2><p>Recent changes across all five waters. Pick a living creature to find it.</p>';
       if (!sim.events.length) pages.insertAdjacentHTML('beforeend','<p>The founding shoal has arrived. New forms and changes in diet will appear here.</p>');
@@ -620,18 +731,41 @@
     } else {
       pages.innerHTML = `
         <h2>A world in motion</h2>
-        <p>Pick a swimmer and choose <b>Follow line</b>. When it reproduces, the camera follows the newborn. Try 10× speed, then pause and open <b>View lineage</b> to compare the generations.</p>
+        <p>Star a family to mark its relatives in gold. <b>Lineages</b> keeps the last member’s record even if the family dies out. Choose <b>Follow line</b> to follow each newborn, then pause and open <b>View lineage</b> to compare generations.</p>
         <h3>Reading the ripples</h3>
         <p>Gold sparks mark a birth. Coral sparks flow from prey to the hunter that caught it. Blue motes rise when a swimmer dies of old age or hunger. The remains feed scavengers.</p>
         <h3>Who survives?</h3>
         <p><b>Grazers</b> eat green algae. <b>Hunters</b> chase smaller swimmers. <b>Scavengers</b> thrive on remains. A well-fed adult can bud in uncrowded water. Each offspring inherits a variation of its parent’s body and instincts.</p>
-        <p>Longer tails propel a swimmer. Fins help it turn, and armor slows it down but can foil an attack. Large bodies and sharper senses need more food. New stages bring more elaborate bodies. A stage-five swimmer can pass its wings, gills or other features to a different form. These descendants can thrive in both home waters.</p>
-        <p>Seasonal blooms shift between waters every five days. Look for newts among the protective leaves of Fernwater, dragons in Honeyfen, jellies on Orchid Reef, rays in the Blue Abyss and sunscales in Lumen Lagoon.</p>
+        <p>Swimmers school to conserve energy. An orange pulse warns neighbors of an approaching hunter. A green trail marks a gift of food. The donor gives up 15 energy so a hungry companion can keep swimming.</p>
+        <h3>Beyond stage five</h3>
+        <p>Most young closely resemble their parents. A new stage can add a shell, limbs, a tail or a sensory crown. Once all four have appeared, descendants change one part at a time. Fins improve turning, tails add speed and armor slows a swimmer but can foil a strike. Mass and sharper senses need more food.</p>
+        <h3>Find shelter</h3>
+        <p>Islands block movement and sight. Caves stop attacks. Among roots, logs and coral a hunter has to get close to spot prey, and its strike is more likely to miss. Inspect the water to check the local bloom or tap a shelter to see its effect.</p>
+        <p>Blooms shift every five days. Animals sense farther and spend less energy in their home waters. Choose a region below to visit.</p>
+        <div id="regions"></div>
         <h3>Shape the wetland</h3>
-        <p><b>Feed</b> drops golden spores for every diet. <b>Rain</b> encourages local blooms. <b>Seed life</b> adds a new founding swimmer. <b>Mutate</b> buds a strongly altered child from the creature you choose. Its parent stays alive.</p>
+        <p><b>Feed</b> drops golden spores for every diet. <b>Rain</b> encourages local blooms. <b>Seed life</b> adds a new founding swimmer. <b>Mutate</b> creates a child one stage ahead. Its parent stays alive.</p>
         <h3>Explore</h3>
         <p>Drag or use the arrow keys to move. Pinch or scroll to zoom. Tap the map to travel or its label to see the whole wetland. The fish count includes every region. Gen shows the highest living generation.</p>
         <p><b>Space</b> pauses · <b>1–5</b> choose tools · <b>N</b> finds a swimmer · <b>M</b> toggles the map · <b>Home</b> returns to the lagoon · <b>Esc</b> cancels.</p>`;
+      regions.forEach((name,i)=>{
+        const visit = document.createElement('button');
+        visit.className = 'row';
+        visit.innerHTML = '<span><strong>'+name+' · '+forms[MossEcology.homes.indexOf(i)]+
+          '</strong><small>'+biomeEffects[i]+'</small></span><span class="last">Visit ↗</span>';
+        visit.onclick = () => {
+          $('library').close();
+          setTool('inspect');
+          select(null);
+          const target = waters.terrain.shelters.find(s=>waters.habitat(s.x,s.y)===i) ||
+            waters.terrain.water(...waters.sites[i]);
+          camera = {x:target.x,y:target.y,z:homeZoom()};
+          constrain();
+          say(name+' · '+biomeEffects[i],4);
+          if (target.r) pulse(target,target.r);
+        };
+        $('regions').append(visit);
+      });
     }
     if (!$('library').open) $('library').showModal();
     $('library').scrollTop = 0;
@@ -662,6 +796,16 @@
   $('ancestry').onclick = () => journal('lineages',selected);
   $('kin').onclick = $('ancestry').onclick;
   $('deselect').onclick = () => select(null);
+  $('favorite').onclick = () => {
+    const {family,species} = selected;
+    if (favorites.delete(family)) say(species+' unstarred');
+    else {
+      favorites.set(family,null);
+      say(species+' marked in gold · Find this family in Lineages');
+    }
+    updateUI();
+    save();
+  };
   $('track').onclick = () => {
     if (following) { following = false; updateRecord(); }
     else { focus(selected); say('Following the next offspring'); }
@@ -705,15 +849,33 @@
     return found;
   }
   function hover() {
-    hovered = pointer && !isAtlas() && (action==='inspect' || action==='bud') ? closest(worldAt(pointer.x,pointer.y)) : null;
+    const p = pointer && !isAtlas() ? worldAt(pointer.x,pointer.y) : null;
+    hovered = p && (action==='inspect' || action==='bud') ? closest(p) : null;
+    const cover = p && action==='inspect' && !hovered && waters.terrain.shelter(p.x,p.y);
     const tag = $('hover');
-    tag.hidden = !hovered || hovered === selected;
+    tag.hidden = !cover && (!hovered || hovered === selected);
     if (!tag.hidden) {
-      tag.textContent = hovered.name+' · Gen '+hovered.generation;
+      tag.textContent = cover ? coverNames[cover.kind]+' · Shelter' :
+        hovered.species+' · '+hovered.name+' · Stage '+hovered.genes.stage;
       tag.style.left = clamp(pointer.x+14,4,w-tag.offsetWidth-4)+'px';
       tag.style.top = Math.max(4,pointer.y-42)+'px';
     }
-    canvas.style.cursor = hovered ? 'pointer' : action==='inspect' ? 'grab' : 'crosshair';
+    canvas.style.cursor = hovered || cover ? 'pointer' : action==='inspect' ? 'grab' : 'crosshair';
+  }
+  function inspectPlace(p) {
+    const region = waters.habitat(p.x,p.y);
+    if (waters.terrain.land(p.x,p.y)) return say(regions[region]+' · Land blocks swimming and sight');
+    const cover = waters.terrain.shelter(p.x,p.y);
+    if (cover) {
+      pulse(cover,cover.r);
+      say(coverNames[cover.kind]+(cover.kind==='cave' ? ' · Safe from attacks inside' :
+        ' · Hides prey at a distance and helps them escape'),4);
+      return;
+    }
+    pulse(p,30);
+    const growth = MossEcology.fertility[sim.season][region];
+    const bloom = growth>=.85 ? 'Peak bloom' : growth>=.65 ? 'Steady bloom' : 'Sparse bloom';
+    say(regions[region]+' · '+bloom+' · '+biomeEffects[region],4);
   }
   function applyAt(p,a=closest(p)) {
     if (p.x<0 || p.y<0 || p.x>W || p.y>H) return;
@@ -725,9 +887,10 @@
     if (action==='inspect') {
       select(a);
       if (a) chime(2);
-      else pulse(p,30);
+      else inspectPlace(p);
       return;
     }
+    if (action!=='bud' && waters.terrain.land(p.x,p.y)) return say('Choose open water or a sheltered cove');
     if (action==='bud' || action==='seedLife') {
       if (action==='bud' && !a) return say('Choose a swimmer to mutate');
       const child = action==='bud' ? sim.bud(a) : sim.seedLife(p.x,p.y);

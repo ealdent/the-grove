@@ -466,3 +466,4 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
   it said why they could not be on the screen there, which was true at every scale.
 - **Test it as a place.** Unbend the point a body is drawn at and compare world coordinates at
   every scale, between scales and after pans; a count of disc pixels only shows it is drawn.
+- For an evolution game, follow one species through the fastest playable speed. Check how long its identity survives, how it can change after the last preset stage, and whether changing a terrain feature actually changes an encounter.

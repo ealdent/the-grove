@@ -1564,3 +1564,17 @@ Headless Chrome opened the game from the Arcade search result. At 10× speed the
 ### Review
 
 Eight simulation tests passed, including successful versus escaped attacks and the causes of birth and death. Replayed MOSS-4821 in Chrome from the Arcade file. Reedlance caught Emberscale at tick 2104, died of old age at 2161, then Snowbloom was born at 2240. All three cues appeared in the same 12-second recording. Also checked starvation, seeded and mutated swimmers, the map, reduced motion and phone emulation. At 30× the final desktop sample ran at 60 fps. No game console or network errors were observed.
+
+## Mosslight — terrain, social behavior and persistent species
+
+- [x] Measure the old natural mutation and turnover rates. Preserve existing saves, names and ancestry across the change.
+- [x] Generate seeded coastlines, biome-specific land and water, submerged caves and other cover. Use the same geometry for rendering, placement, movement, refuge and hunting.
+- [x] Give nearby animals cooperative behavior with a survival benefit. Make the behavior and terrain effects visible to a player.
+- [x] Slow natural turnover and preserve recognizable species. Let late generations inherit and develop new anatomical structures beyond stage five.
+- [x] Check terrain, shelter, inheritance, social responses and survival over several seeds. Exercise new and saved worlds in Chrome at normal and accelerated speed.
+
+### Review
+
+Across 30 days on MOSS-4821, Estuary, Fern and Orchid, the previous simulation kept 27–31 founding families. The revised one kept 61–65. All four reached stage 7 or 8 through natural births and retained all three diets. In a separate 900-day run, MOSS-4821 reached stage 31 with four founding families still alive. No automatic reseeding.
+
+All 18 simulation and terrain tests and the Arcade search test passed. In local Chrome, a newborn received food and an alarm before escaping to a cave. A stage-six birth in Honeyfen added sensory paddles. Checked a day-11 save from the previous version, starred family records after extinction and reload, region visits, random worlds, desktop 30× playback and phone emulation with reduced motion. No console errors or failed requests appeared.
