@@ -1541,3 +1541,26 @@ The title and two combat samples ran at 60 fps in headless Chrome at 1440 × 810
 At 1440 × 900 in headless Chrome, paired pointer sweeps measured 48 to 58 fps at 1× and 60 fps in both runs at 2×. The 95th percentile distance from the latest pointer event to the ring dropped from 213 and 97 CSS pixels respectively to zero. With identical random inputs, all 24,884 star segments matched in position and width across 105 frames at both original buffer sizes.
 
 Checked all 18 model names, Anthropic and OpenAI filtering, reset, scrolling to the last model, Dead Letter launch, and reduced-motion resize.
+
+## Mosslight — a living wetland
+
+- [x] Replace the 16–22 animal disk with a seeded, explorable wetland. Simulate the full food web, including offscreen creatures, regrowth, predation, seasons, inheritance and death.
+- [x] Make evolution visible in articulated, genome-driven creatures. Let players compare real ancestors, follow descendants and influence local selection.
+- [x] Build the landscape, navigation, field controls, guide and mobile layout. Keep the existing arcade URL and update the listing.
+- [x] Exercise population dynamics across seeds and generations, inspect the game in Chrome at multiple scales and screen sizes, and record results.
+
+### Review
+
+Seven simulation tests passed, including predation, inheritance across body plans, local adaptation, food growth and deterministic save recovery. Four seeds ran for 86,400 ticks each. All five body plans and three diets remained at the end, with 339–410 living animals and highest generations of 91–98.
+
+Headless Chrome opened the game from the Arcade search result. At 10× speed the camera followed Reedmantle to its newborn Moonfrill at 32.2 simulated seconds. The journal compared the newborn with its founder and parent. Feeding, rain, seeding, directed mutation, map travel, zoom, pause, speed, sound toggle, new worlds and reload worked. The game ran from disk and over local HTTP without console errors or failed requests. Checked 12 viewport sizes and emulated phone taps and pinch. No physical phone or public deployment was tested.
+
+## Mosslight — visible births, deaths and hunts
+
+- [x] Tie feedback to the actual birth, successful catch, old age or starvation event without changing survival rules or saved worlds.
+- [x] Show the animal, the cause and the aftermath at the point of impact. Keep cues legible at high speed, restrained at map scale and compatible with reduced motion.
+- [x] Test event attribution and inspect a real sequence in Chrome.
+
+### Review
+
+Eight simulation tests passed, including successful versus escaped attacks and the causes of birth and death. Replayed MOSS-4821 in Chrome from the Arcade file. Reedlance caught Emberscale at tick 2104, died of old age at 2161, then Snowbloom was born at 2240. All three cues appeared in the same 12-second recording. Also checked starvation, seeded and mutated swimmers, the map, reduced motion and phone emulation. At 30× the final desktop sample ran at 60 fps. No game console or network errors were observed.

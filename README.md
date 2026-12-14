@@ -16,7 +16,7 @@ A collection of games, tools, and experiments built with AI — hosted on GitHub
 - **[Neon Ascent](arcade/neon-ascent.html)** — Bounce up an endless cyberpunk tower. Steer with mouse, arrows, or touch — collect shards, dodge drones. (*arcade*)
 - **[Genesis Colony](arcade/genesis-colony/index.html)** — Defend and grow an alien colony with orbital weapons, energy management, and prestige upgrades. (*strategy*)
 - **[Life Lab](arcade/life_lab.html)** — Explore cellular automata rule variants in an interactive Game of Life sandbox. (*simulation*)
-- **[Mosslight](arcade/mosslight.html)** — Tend a tiny 3D ecology where procedural creatures forage, reproduce, mutate, and evolve. (*simulation*)
+- **[Mosslight](arcade/mosslight.html)** — Explore five connected waters. Follow a creature’s descendants as they sprout wings, grow gills and adapt to a changing food web. (*simulation*)
 - **[Pale Blue Dot](arcade/pale_blue_dot_prologue_prototype.html)** — A narrative prototype set against the vastness of space. Prologue edition. (*narrative*)
 - **[Baseboard Bandit](arcade/scooter.html)** — Tight-turn scooter action. Weave through obstacles at breakneck speed. (*action*)
 

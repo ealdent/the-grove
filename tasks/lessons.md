@@ -439,3 +439,9 @@ interacting with anything" (ice dropped through a cloud stopped in it).
 - Follow the same sloping bank and thin support through a running zoom and back. Compare world coordinates, then cut the support and verify that gravity still works. A majority vote can erase a pier even when the roof survives.
 - Review the moving camera frame by frame. An unchanged wood count missed an overhanging floor, and matching endpoints missed a shrinking copy of the sky during a fast zoom. Give clouds separate storage and test how their shape changes as well as how much water remains.
 - Test activity outside the view by panning away from falling material and returning after a known number of ticks. A loaded region can still be asleep.
+
+## Mosslight (2026-12-13)
+
+- Test evolution by following a real birth and comparing the descendant’s anatomy and survival traits with its ancestors. A population count and a mutation percentage alone cannot show whether a player can see the change.
+- For a living world, verify turnover beyond the starting view. Run several seeds through multiple seasons and check that predators, prey and scavengers persist as generations change.
+- When a swimmer leaves the food web, preserve its last pose briefly and show why it died. Check an actual catch beside a natural death and a birth, including at fast speeds. An instant population update can look like a rendering glitch.
