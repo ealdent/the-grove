@@ -1,0 +1,3106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#04050a" />
+  <title>Yearglass — Broken Hologram Shader</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+      --paper: #04050a;
+      --ink: #eef1f7;
+      --muted: #98a1b3;
+      --label: #c3cad8;
+      --accent: #ffb2c8;
+      --line: rgba(190, 215, 255, 0.14);
+      --panel: rgba(9, 12, 21, 0.76);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+    }
+
+    body {
+      min-height: 100svh;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    [hidden] { display: none !important; }
+
+    .back {
+      position: fixed;
+      z-index: 3;
+      top: max(clamp(16px, 2.6vw, 28px), env(safe-area-inset-top));
+      right: max(clamp(16px, 2.6vw, 28px), env(safe-area-inset-right));
+      margin: -8px -10px;
+      padding: 8px 10px;
+      border-radius: 99px;
+      background: rgba(4, 5, 10, 0.5);
+      color: var(--label);
+      text-decoration: none;
+      font: 400 0.72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.08em;
+    }
+    .back:hover { color: var(--ink); }
+
+    .masthead {
+      position: fixed;
+      z-index: 2;
+      top: max(clamp(18px, 3vw, 34px), env(safe-area-inset-top));
+      left: max(clamp(18px, 3vw, 38px), env(safe-area-inset-left));
+      max-width: min(420px, calc(100vw - 36px));
+      pointer-events: none;
+      text-shadow: 0 1px 18px var(--paper), 0 0 5px var(--paper);
+    }
+    /* a little night behind the words, for when a piece drifts under them */
+    .masthead::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: -70px -90px -60px -90px;
+      background: radial-gradient(closest-side, rgba(4, 5, 10, 0.78), rgba(4, 5, 10, 0.5) 55%, transparent);
+    }
+
+    .kicker {
+      margin: 0 0 9px;
+      font: 600 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(32px, 5vw, 54px);
+      font-weight: 300;
+      line-height: 1;
+      letter-spacing: -0.035em;
+    }
+
+    .subtitle {
+      margin: 14px 0 0;
+      color: var(--label);
+      font-size: 14.5px;
+      line-height: 1.5;
+      text-wrap: pretty;
+    }
+
+    /* one line under the glass, saying what a click would do */
+    .hint {
+      position: fixed;
+      z-index: 2;
+      left: 50%;
+      bottom: calc(var(--panel-top, 64px) + 12px);
+      width: max-content;
+      max-width: calc(100vw - 20px);
+      margin: 0;
+      padding: 5px 13px 6px;
+      border-radius: 99px;
+      background: rgba(4, 5, 10, 0.55);
+      transform: translateX(-50%);
+      color: var(--ink);
+      font-size: 14px;
+      line-height: 1.35;
+      text-align: center;
+      text-shadow: 0 0 3px var(--paper);
+      pointer-events: none;
+      transition: opacity 0.4s;
+    }
+    .hint[data-phase="falling"] {
+      opacity: 0;
+      transition: opacity 1.1s 1.1s;
+    }
+
+    /* On a small screen, one row of buttons with the rest behind More. On a
+       wide one, a column under the title with everything out. */
+    .controls {
+      position: fixed;
+      z-index: 3;
+      left: 50%;
+      bottom: max(10px, env(safe-area-inset-bottom));
+      width: min(430px, calc(100vw - 20px));
+      transform: translateX(-50%);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+    }
+    .controls.open {
+      max-height: calc(100svh - 20px);
+      overflow-y: auto;
+      background: rgba(9, 12, 21, 0.9);
+    }
+    .actions { display: contents; }
+    .settings {
+      flex: 1 0 100%;
+      padding: 6px 6px 0;
+    }
+    .controls:not(.open) :is(.settings, .download) { display: none; }
+
+    .control label {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--label);
+      font: 600 10.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .control output {
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.04em;
+      text-transform: none;
+    }
+
+    /* the slider is as tall as a finger; only its track and thumb show */
+    input[type="range"] {
+      --track: rgba(190, 215, 255, 0.24);
+      width: 100%;
+      height: 34px;
+      margin: 0;
+      appearance: none;
+      -webkit-appearance: none;
+      background: none;
+      cursor: pointer;
+    }
+    /* a year, by its colours */
+    #day { --track: linear-gradient(90deg, #8fc0ff 2%, #ff9dbe 27%, #7ecb87 52%, #ffa24a 77%, #8fc0ff 102%); }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 4px;
+      border-radius: 4px;
+      background: var(--track);
+    }
+    input[type="range"]::-moz-range-track {
+      height: 4px;
+      border-radius: 4px;
+      background: var(--track);
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      width: 18px;
+      height: 18px;
+      margin-top: -7px;
+      -webkit-appearance: none;
+      border: 2px solid var(--ink);
+      border-radius: 50%;
+      background: #1a2032;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--ink);
+      border-radius: 50%;
+      background: #1a2032;
+    }
+
+    .action {
+      order: 2;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-width: 44px;
+      height: 44px;
+      padding: 0 12px;
+      border: 1px solid rgba(190, 215, 255, 0.2);
+      border-radius: 11px;
+      background: rgba(190, 215, 255, 0.07);
+      color: var(--ink);
+      font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+    .action:hover {
+      background: rgba(190, 215, 255, 0.14);
+      border-color: rgba(190, 215, 255, 0.4);
+    }
+    .action:active { transform: translateY(1px); }
+    .action[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+    .action svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .action[aria-pressed="true"] svg, .action[aria-expanded="true"] svg { color: var(--accent); }
+    #strike { flex: 1; padding: 0 8px; }
+    #strike svg { color: var(--accent); }
+
+    /* the way to take it home, a shade bolder than the rest */
+    .download {
+      flex: 1 0 100%;
+      order: 1;
+      border-color: rgba(255, 178, 200, 0.5);
+      background: rgba(255, 178, 200, 0.14);
+    }
+    .download:hover {
+      border-color: var(--accent);
+      background: rgba(255, 178, 200, 0.24);
+    }
+    .download svg { color: var(--accent); }
+
+    :is(a, button, input):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+      border-radius: 11px;
+    }
+
+    .fallback {
+      position: fixed;
+      inset: 0;
+      z-index: 4;
+      display: none;
+      place-items: center;
+      padding: 24px;
+      background: var(--paper);
+      text-align: center;
+      font-size: 16px;
+      line-height: 1.5;
+    }
+
+    @media (min-width: 1000px) and (min-height: 480px) {
+      .masthead { max-width: 268px; }
+      .controls {
+        display: block;
+        left: max(clamp(18px, 3vw, 38px), env(safe-area-inset-left));
+        bottom: max(clamp(18px, 3vw, 34px), env(safe-area-inset-bottom));
+        width: 268px;
+        padding: 16px;
+        transform: none;
+      }
+      .controls:not(.open) .settings { display: block; }
+      .controls:not(.open) .download { display: inline-flex; }
+      .settings { padding: 0; }
+      .actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .action { order: 0; padding: 0 8px; }
+      #tilt:not([hidden]) ~ .download { grid-column: 1 / -1; }
+      #more { display: none; }
+      .hint {
+        left: var(--middle, 50%);
+        bottom: 20px;
+      }
+    }
+
+    @media (max-width: 999px), (max-height: 479px) {
+      #pause span, #sound span, #tilt span, #more span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      .controls.open + .hint { opacity: 0; }
+    }
+
+    @media (max-width: 359px) {
+      #strike svg { display: none; }
+    }
+    @media (max-width: 299px) {
+      .kicker { display: none; }
+    }
+
+    @media (max-width: 680px), (max-height: 660px) {
+      .subtitle { display: none; }
+    }
+
+    /* a phone on its side: the row keeps to its corner */
+    @media (max-height: 479px) and (min-width: 560px) {
+      .controls {
+        left: auto;
+        right: max(12px, env(safe-area-inset-right));
+        width: 340px;
+        transform: none;
+      }
+      .hint {
+        left: max(clamp(18px, 3vw, 38px), env(safe-area-inset-left));
+        bottom: max(24px, env(safe-area-inset-bottom));
+        max-width: calc(100vw - 420px);
+        transform: none;
+        border-radius: 14px;
+        text-align: left;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .subtitle::after { content: " Reduced-motion mode is active."; }
+      .action, .hint, .hint[data-phase="falling"] { transition: none; }
+    }
+
+    /* in the gallery's window: the glass and nothing else, over the card's own still */
+    .tile, .tile body { background: none; }
+    .tile body > :not(canvas) { display: none; }
+    .tile canvas { opacity: 0; transition: opacity 0.5s; }
+    .tile.ready canvas { opacity: 1; }
+  </style>
+</head>
+<body>
+  <canvas id="gl" role="img" aria-label="A tree inside a pane of glass, in blossom at one side of its crown, green, then gold, then bare and snowy at the other"></canvas>
+
+  <a class="back" href="./">&larr; shaders</a>
+
+  <header class="masthead">
+    <p class="kicker">Procedural WebGL study</p>
+    <h1>Yearglass</h1>
+    <p class="subtitle">
+      One tree in a pane of glass, with the whole year in its branches. Look
+      round it and the seasons move across. Break it, and every piece still
+      holds the whole tree.
+    </p>
+  </header>
+
+  <section id="controls" class="controls" aria-label="Glass controls">
+    <div id="settings" class="settings">
+      <div class="control">
+        <label for="day">Day <output id="dayOut" aria-live="off">Sep 16</output></label>
+        <input id="day" type="range" min="1" max="365" value="259" step="1" title="The day in the middle of the crown" />
+      </div>
+      <div class="control">
+        <label for="span">Span <output id="spanOut" aria-live="off">11 months</output></label>
+        <input id="span" type="range" min="0" max="12" value="11" step="0.5" title="How much of the year fits across the crown" />
+      </div>
+      <div class="control">
+        <label for="pieces">Pieces <output id="piecesOut" aria-live="off">84</output></label>
+        <input id="pieces" type="range" min="12" max="160" value="84" step="1" title="About how many pieces it breaks into" />
+      </div>
+    </div>
+    <div class="actions">
+      <button id="pause" class="action" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13" /></svg>
+        <span>Pause</span>
+      </button>
+      <button id="strike" class="action" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3l-3 6.5 3.5 3L10.5 21M11 9.5L4 7M14.5 12.5l6-1.5M12.7 16.5l5.3 3" /></svg>
+        <span>Break</span>
+      </button>
+      <button id="sound" class="action" type="button" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.5a8 8 0 0 1 0 11" /></svg>
+        <span>Sound</span>
+      </button>
+      <button id="tilt" class="action" type="button" aria-pressed="false" title="Look round the tree by tilting" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4h5a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 8 18.5v-13A1.5 1.5 0 0 1 9.5 4zM4.5 8.5a9 9 0 0 0 0 7M19.5 8.5a9 9 0 0 1 0 7" /></svg>
+        <span>Tilt</span>
+      </button>
+      <button id="more" class="action" type="button" aria-expanded="false" aria-controls="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h2M12 17h8M15 7m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M9 17m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0" /></svg>
+        <span>More</span>
+      </button>
+      <button id="download" class="action download" type="button" title="Download this glass, set the way it is now, as a page of its own">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 19.5h14" />
+        </svg>
+        <span>Download</span>
+      </button>
+    </div>
+  </section>
+
+  <p id="hint" class="hint"></p>
+
+  <div id="fallback" class="fallback">
+    This demo needs WebGL 2. Open it in a current version of Safari, Chrome, Firefox, or Edge.
+  </div>
+
+  <script>
+  (() => {
+    "use strict";
+
+    const SOURCE = (document.currentScript || {}).textContent || ""; // Download ships parts of this script
+    const canvas = document.getElementById("gl");
+    const params = new URLSearchParams(location.search);
+
+    /* ---------------- the year ----------------
+       One tree, grown once from a fixed seed: branches as tapered strips,
+       leaves as small six-cornered cards, each knowing how much sun and how
+       much open sky reaches it. No season is stored anywhere. A leaf's day is
+       the year's day plus its own place across the crown, and the vertex
+       shader works out from that whether it is a petal, a leaf, a leaf on its
+       way down, or frost. Seasons count 0 spring, 1 summer, 2 autumn, 3
+       winter, and round again. */
+
+    const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const norm = a => mul(a, 1 / (Math.hypot(a[0], a[1], a[2]) || 1));
+    const mix = (a, b, t) => a + (b - a) * t;
+    const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+    const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+    const ramp = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    const dice = seed => () => {
+      seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+
+    const TREE = [0, -0.8, -0.8]; // its foot, behind the glass
+    const CROWN = [0, 0, -0.8];   // the middle of its crown
+    const SUN = norm([-0.55, 0.78, 0.34]);
+    const LEAVES = 89500;         // crown, ground and air together, at full detail
+
+    function growTree(detail) {
+      const rnd = dice(20);
+      const R = (a, b) => a + (b - a) * rnd();
+      const anyway = () => norm([R(-1, 1), R(-1, 1), R(-1, 1)]);
+      const twigs = [];
+      const buds = [];
+
+      const crownAt = p => Math.hypot(p[0] / 1.12, (p[1] - 0.98) / 0.7, p[2] / 0.98); // over 1 is outside
+      function lean(d, angle, round) {
+        const u = norm(cross(Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], d));
+        const v = cross(d, u);
+        return norm(add(mul(d, Math.cos(angle)), mul(add(mul(u, Math.cos(round)), mul(v, Math.sin(round))), Math.sin(angle))));
+      }
+      function grow(p, d, length, radius, depth) {
+        const n = Math.max(3, Math.round(length / 0.042));
+        let r0 = radius;
+        let before = null;
+        for (let i = 0; i < n; i++) {
+          const w = depth === 0 ? 0.09 : 0.2;
+          const out = norm([p[0], 0.0001, p[2]]);
+          d = norm([
+            d[0] + R(-w, w) + out[0] * 0.02,
+            d[1] + R(-w, w) + (depth === 0 ? 0.05 : depth < 3 ? 0.035 : 0.012),
+            d[2] + R(-w, w) + out[2] * 0.02
+          ]);
+          const q = add(p, mul(d, length / n));
+          const r1 = radius * (1 - 0.4 * (i + 1) / n);
+          if (depth > 1 && crownAt(q) > 1) return;
+          const twig = { a: p, b: q, r0, r1, from: d, to: d };
+          if (before) before.to = twig.from = norm(add(before.to, d)); // bend smoothly from one length to the next
+          twigs.push(before = twig);
+          if (depth > 0 && q[1] < 0.36) d = norm(add(d, [0, 0.35, 0]));
+          if (depth >= 5) buds.push([q, d]);
+          if (depth > 0 && depth < 7 && i > 0 && rnd() < 0.17) {
+            grow(q, lean(d, R(0.5, 1.1), R(0, 6.283)), length * R(0.45, 0.72), r1 * 0.55, depth + 1);
+          }
+          p = q;
+          r0 = r1;
+        }
+        if (depth === 7) return;
+        const forks = depth === 0 ? 5 : rnd() < 0.3 ? 3 : 2;
+        const round = R(0, 6.283);
+        for (let j = 0; j < forks; j++) {
+          grow(p, lean(d, depth === 0 ? R(0.55, 1.18) : R(0.25, 0.72), round + j * 6.283 / forks + R(-0.35, 0.35)),
+            depth === 0 ? R(0.36, 0.52) : length * R(0.7, 0.9), r0 * (depth === 0 ? 0.6 : 0.72), depth + 1);
+        }
+      }
+      grow([0, -0.02, 0], norm([0.1, 1, 0.02]), 0.4, 0.085, 0);
+
+      // Leaves in the crown, then blades and litter on the ground, then
+      // whatever is in the air: x y z, normal, per leaf.
+      const inCrown = Math.round(62000 * detail);
+      const onGround = Math.round(26000 * detail);
+      const inAir = Math.round(1500 * Math.min(1, detail * 1.5));
+      const count = inCrown + onGround + inAir;
+      const at = new Float32Array(count * 6);
+      let k = 0;
+      const put = (p, n) => { at.set(p, k); at.set(n, k + 3); k += 6; };
+      for (let i = 0; i < inCrown; i++) {
+        const [p, d] = buds[rnd() * buds.length | 0];
+        const q = add(p, mul(anyway(), 0.034 * Math.cbrt(rnd())));
+        put(q, norm(add(add(mul(anyway(), 0.9), mul(d, 0.2)), [0, 0.45, 0])));
+      }
+
+      // How much sun and open sky reaches a point, through a coarse grid of leaves.
+      const G = 44;
+      const cell = 2.6 / G;
+      const leafy = new Float32Array(G * G * G);
+      const cellAt = (x, y, z) => {
+        const i = (x + 1.3) / cell | 0, j = (y + 0.05) / cell | 0, l = (z + 1.3) / cell | 0;
+        return i < 0 || j < 0 || l < 0 || i >= G || j >= G || l >= G ? -1 : i + G * (j + G * l);
+      };
+      for (let i = 0; i < inCrown; i++) {
+        const c = cellAt(at[i * 6], at[i * 6 + 1], at[i * 6 + 2]);
+        if (c >= 0) leafy[c] += 1 / detail;
+      }
+      function through(x, y, z, d, steps, step) {
+        let sum = 0;
+        for (let i = 1; i <= steps; i++) {
+          const c = cellAt(x + d[0] * i * step, y + d[1] * i * step, z + d[2] * i * step);
+          if (c >= 0) sum += leafy[c];
+        }
+        return sum * step;
+      }
+      const UPWARD = [[0, 1, 0], norm([1, 0.8, 0]), norm([-1, 0.8, 0]), norm([0, 0.8, 1]), norm([0, 0.8, -1])];
+      const sunAt = (x, y, z) => Math.exp(-0.19 * through(x, y, z, SUN, 22, 0.055));
+      const skyAt = (x, y, z) => {
+        let sum = 0;
+        for (const d of UPWARD) sum += Math.exp(-0.17 * through(x, y, z, d, 12, 0.08));
+        return sum / UPWARD.length;
+      };
+
+      // 28 bytes a leaf: place and (kind * 2 + sun), normal and sky, four dice
+      const leaves = new ArrayBuffer(count * 28);
+      const place = new Float32Array(leaves);
+      const face = new Int8Array(leaves);
+      const chance = new Uint16Array(leaves);
+      const slot = new Uint32Array(count);
+      const four = new Float32Array(count * 4);
+      const roll = i => { for (let j = 0; j < 4; j++) four[i * 4 + j] = rnd(); };
+      for (let i = 0; i < inCrown; i++) roll(i);
+      for (let i = 0; i < onGround; i++) {
+        const r = 1.16 * Math.sqrt(rnd()), a = R(0, 6.283);
+        put([Math.cos(a) * r, 0.05 - 0.055 * r * r / 1.2, Math.sin(a) * r], norm([R(-1, 1), 0.6, R(-1, 1)]));
+        roll(inCrown + i);
+      }
+      for (let i = 0; i < inAir; i++) {
+        const r = 1.2 * Math.sqrt(rnd()), a = R(0, 6.283);
+        put([Math.cos(a) * r, R(0, 1.7), Math.sin(a) * r], anyway());
+        roll(inCrown + onGround + i);
+      }
+      // shuffled, so the first few of them are a thinner tree, not a piece of one
+      for (let i = 0; i < count; i++) slot[i] = i;
+      for (let i = count - 1; i > 0; i--) {
+        const j = rnd() * (i + 1) | 0, s = slot[i];
+        slot[i] = slot[j];
+        slot[j] = s;
+      }
+      for (let to = 0; to < count; to++) {
+        const i = slot[to], x = at[i * 6], y = at[i * 6 + 1], z = at[i * 6 + 2];
+        const kind = i < inCrown ? 0 : i < inCrown + onGround ? 1 : 2;
+        const f = to * 7, b = to * 28 + 16, u = to * 14 + 10;
+        place[f] = x;
+        place[f + 1] = y;
+        place[f + 2] = z;
+        place[f + 3] = kind * 2 + (kind === 2 ? 1 : sunAt(x, y, z));
+        for (let j = 0; j < 3; j++) face[b + j] = Math.round(at[i * 6 + 3 + j] * 127);
+        face[b + 3] = Math.round((kind === 2 ? 1 : skyAt(x, y, z)) * 127);
+        for (let j = 0; j < 4; j++) chance[u + j] = four[i * 4 + j] * 65535;
+      }
+
+      // thickest first, for the same reason
+      twigs.sort((a, b) => b.r0 - a.r0);
+      const wood = new Float32Array(twigs.length * 16);
+      twigs.forEach((t, i) => {
+        const m = mul(add(t.a, t.b), 0.5);
+        wood.set([...t.a, t.r0, ...t.b, t.r1, ...t.from, sunAt(...m), ...t.to, skyAt(...m)], i * 16);
+      });
+      return { leaves, count, wood, twigs: twigs.length, detail: count / LEAVES };
+    }
+
+    const SEASONS = `
+      float away(float d) { return mod(d + 2., 4.) - 2.; }
+      // 1 within a of the season's middle, 0 beyond b
+      float about(float s, float middle, float a, float b) { return 1. - smoothstep(a, b, abs(away(s - middle))); }
+      vec3 seasonLight(float s) {
+        vec3 spring = vec3(1., .36, .60), summer = vec3(.20, .72, .42), autumn = vec3(1., .42, .08), winter = vec3(.26, .55, 1.);
+        s = mod(s, 4.);
+        float f = smoothstep(0., 1., fract(s));
+        return s < 1. ? mix(spring, summer, f) : s < 2. ? mix(summer, autumn, f) : s < 3. ? mix(autumn, winter, f) : mix(winter, spring, f);
+      }
+    `;
+
+    /* ---------------- the glass ----------------
+       Every camera here is a window: an eye, and the rectangle in space that
+       fills its picture. The view of the pane is one. So is what a piece shows
+       as it breaks away (your eye, the piece's own place in the pane), what it
+       shows once it has healed (the whole tree, from its own angle), and the
+       next pane you land in front of. Each blends into the next, so nothing
+       ever cuts. */
+
+    const STAND = 3.6;                   // how far back the eye stands
+    const HOLD = 0.26;                   // cracked but still in its frame, seconds
+    const THICK = 0.0048;                // half the glass
+    const BREAK = 4, LINGER = 4.5, FALL = 4; // left alone: turn, break, a forest, fall
+    const LOOP = BREAK + LINGER + FALL;
+
+    // rotations as x y z w
+    const qAxis = (axis, a) => [...mul(axis, Math.sin(a / 2)), Math.cos(a / 2)];
+    const qMul = (a, b) => [
+      a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+      a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+      a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+      a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+    ];
+    const qMix = (a, b, t) => {
+      const s = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1;
+      const q = [0, 1, 2, 3].map(i => mix(a[i], b[i] * s, t)), l = Math.hypot(...q);
+      return q.map(x => x / l);
+    };
+    // its three axes, as columns
+    const qAxes = ([x, y, z, w]) => [
+      [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+      [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+      [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]
+    ];
+    const along = (axes, v) => add(add(mul(axes[0], v[0]), mul(axes[1], v[1])), mul(axes[2], v[2]));
+    const seenBy = (axes, v) => [dot(axes[0], v), dot(axes[1], v), dot(axes[2], v)];
+    const UPRIGHT = [0, 0, 0, 1];
+    // looking back at the middle from `turn` round and `rise` up
+    const facing = (turn, rise) => qMul(qAxis([0, 1, 0], turn), qAxis([1, 0, 0], -rise));
+
+    function mul4(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      }
+      return o;
+    }
+    function windowMatrix(w, near = 0.05, far = 40) {
+      const [x, y, z] = qAxes(w.q), d = sub(w.at, w.eye), k = near / -dot(d, z);
+      const cx = dot(d, x) * k, cy = dot(d, y) * k, hx = w.hx * k, hy = w.hy * k;
+      return mul4(
+        [near / hx, 0, 0, 0, 0, near / hy, 0, 0, cx / hx, cy / hy, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0],
+        [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, w.eye), -dot(y, w.eye), -dot(z, w.eye), 1]
+      );
+    }
+    const mixWindow = (a, b, t) => ({
+      eye: mix3(a.eye, b.eye, t),
+      at: mix3(a.at, b.at, t),
+      q: qMix(a.q, b.q, t),
+      hx: Math.exp(mix(Math.log(a.hx), Math.log(b.hx), t)),
+      hy: Math.exp(mix(Math.log(a.hy), Math.log(b.hy), t))
+    });
+
+    // How the glass sits in a picture of w by h, clear of `inset` (top right
+    // bottom left). It hangs in space, or with `fill` it is the screen.
+    function framePane(w, h, inset, fill) {
+      const aspect = w / h;
+      if (fill) {
+        const tall = Math.max(0.92, 0.95 / aspect);
+        return { fill: true, aspect, pane: [tall * aspect, tall], shift: [0, 0] };
+      }
+      const [top, right, bottom, left] = inset.map((v, i) => clamp(v / (i % 2 ? w : h), 0, 0.4));
+      const pane = [1.16, 0.87], share = 0.78; // of the room there is; the near side swells as you walk round
+      const tan = Math.max(pane[1] / (1 - top - bottom), pane[0] / (aspect * (1 - left - right))) / (STAND * share);
+      // in the middle, or as near it as the insets leave room for
+      const wide = pane[0] / (aspect * STAND * tan * share), tall = pane[1] / (STAND * tan * share);
+      return { fill: false, aspect, pane, tan, shift: [clamp(0, 2 * left - 1 + wide, 1 - 2 * right - wide), clamp(0, 2 * bottom - 1 + tall, 1 - 2 * top - tall)] };
+    }
+    function viewWindow(frame, turn, lift) {
+      const eye = [Math.sin(turn) * STAND, lift, Math.cos(turn) * STAND];
+      // through a phone the eye moves and the glass stays put
+      if (frame.fill) return { eye, at: [0, 0, 0], q: UPRIGHT, hx: frame.pane[0], hy: frame.pane[1] };
+      const q = facing(turn, Math.atan2(lift, STAND));
+      const [x, y] = qAxes(q);
+      const hy = Math.hypot(STAND, lift) * frame.tan, hx = hy * frame.aspect;
+      return { eye, at: add(mul(x, -frame.shift[0] * hx), mul(y, -frame.shift[1] * hy)), q, hx, hy };
+    }
+
+    // Break a pane at `hit` into about `count` pieces: a Voronoi pattern whose
+    // sites wind out from the blow, closest together where it landed.
+    function breakGlass(frame, hit, count, seed) {
+      const pane = frame.pane;
+      const squash = pane[1] < pane[0] ? 0.8 : 1.25;
+      const reach = 0.889 * Math.hypot(pane[0] + Math.abs(hit[0]), (pane[1] + Math.abs(hit[1])) / squash);
+      let rnd, sites = [], n = Math.round(count * 1.53);
+      const R = (a, b) => a + (b - a) * rnd();
+      const short = found => Math.abs(found.length - count);
+      for (let tries = 0; tries < 12 && short(sites) > count * 0.03; tries++) {
+        rnd = dice(seed);
+        const found = [];
+        for (let i = 0; i < n; i++) {
+          const r = reach * Math.pow((i + 0.6) / n, 0.6), a = i * 2.39996 + R(-0.5, 0.5);
+          const p = [hit[0] + Math.cos(a) * r * R(0.86, 1.14), hit[1] + Math.sin(a) * r * squash * R(0.86, 1.14)];
+          if (Math.abs(p[0]) < pane[0] * 0.98 && Math.abs(p[1]) < pane[1] * 0.98) found.push(p);
+        }
+        if (!sites.length || short(found) < short(sites)) sites = found; // the nearest of the tries
+        n = Math.max(4, Math.round(n * count / Math.max(1, found.length)));
+      }
+
+      const pieces = [];
+      for (const a of sites) {
+        let poly = [[-pane[0], -pane[1]], [pane[0], -pane[1]], pane.slice(), [-pane[0], pane[1]]];
+        for (const b of sites) if (b !== a) {
+          // keep the side of the line halfway to b that is nearer a
+          const nx = b[0] - a[0], ny = b[1] - a[1], half = (b[0] * b[0] + b[1] * b[1] - a[0] * a[0] - a[1] * a[1]) / 2;
+          const kept = [];
+          poly.forEach((p, i) => {
+            const q = poly[(i + 1) % poly.length];
+            const dp = p[0] * nx + p[1] * ny - half, dq = q[0] * nx + q[1] * ny - half;
+            if (dp <= 0) kept.push(p);
+            if (dp * dq < 0) kept.push([mix(p[0], q[0], dp / (dp - dq)), mix(p[1], q[1], dp / (dp - dq))]);
+          });
+          poly = kept;
+        }
+        if (poly.length < 3) continue;
+        let area = 0, cx = 0, cy = 0;
+        poly.forEach((p, i) => {
+          const q = poly[(i + 1) % poly.length], w = p[0] * q[1] - q[0] * p[1];
+          area += w;
+          cx += (p[0] + q[0]) * w;
+          cy += (p[1] + q[1]) * w;
+        });
+        const rest = [cx / (3 * area), cy / (3 * area)];
+        const shape = poly.map(p => [p[0] - rest[0], p[1] - rest[1]]);
+        let ro = 0, ri = Infinity; // how far it reaches from its middle, and the circle that fits inside
+        shape.forEach((p, i) => {
+          const q = shape[(i + 1) % shape.length], ex = q[0] - p[0], ey = q[1] - p[1], l = Math.hypot(ex, ey);
+          ro = Math.max(ro, Math.hypot(p[0], p[1]));
+          if (l > 1e-5) ri = Math.min(ri, Math.abs(p[0] * ey - p[1] * ex) / l);
+        });
+        pieces.push({ rest, shape, ro, ri, area: area / 2, splinter: ri <= 0.02 });
+      }
+
+      // where each piece drifts to, how it tips, which day of the year it kept
+      const room = frame.fill ? [1.2, 1.12] : [1 + 0.72 * (frame.aspect * STAND * frame.tan / pane[0] - 1), 1 + 0.6 * (STAND * frame.tan / pane[1] - 1)];
+      const spread = [clamp(room[0], 1.12, 1.8), clamp(room[1], 1.08, 1.5)];
+      let whole = 0;
+      for (const s of pieces) {
+        const dx = s.rest[0] - hit[0], dy = s.rest[1] - hit[1], d = Math.hypot(dx, dy) + 1e-3;
+        s.far = d;
+        s.rests = [
+          s.rest[0] * spread[0] + dx / d * 0.14 + R(-0.12, 0.12),
+          s.rest[1] * spread[1] + dy / d * 0.1 + R(-0.09, 0.09),
+          (rnd() < 0.13 ? R(0.9, 1.75) : R(-2.3, 0.75)) * (0.6 + 0.4 * Math.min(1, d))
+        ];
+        s.axis = norm([R(-0.55, 0.55), 1, R(-0.15, 0.15)]);
+        s.angle = R(0.2, 0.92) * (rnd() < 0.5 ? -1 : 1);
+        s.roll = R(-0.24, 0.24);
+        s.day = (whole * 1.309017 + R(-0.12, 0.12) + 4) % 4; // golden steps, so neighbours differ
+        s.sway = R(0.05, 0.12);
+        s.slip = [R(-0.006, 0.006), R(-0.006, 0.006)];
+        if (!s.splinter) whole++;
+      }
+      // the one it falls into if nobody chooses: large, near the middle, face on
+      let choice = -1, best = Infinity;
+      pieces.forEach((s, i) => {
+        const score = Math.hypot(s.rests[0] - 0.35 * pane[0] / 1.16, s.rests[1] + 0.05) - s.ri * 2.2;
+        if (!s.splinter && score < best) { best = score; choice = i; }
+      });
+      if (choice >= 0) {
+        pieces[choice].rests[2] = 0.5;
+        pieces[choice].angle *= 0.45;
+      }
+
+      // two faces' worth of triangles each: the front as a fan, then the cut sides
+      const verts = [];
+      for (const s of pieces) {
+        s.first = verts.length / 7;
+        s.shape.forEach((p, i) => {
+          const q = s.shape[(i + 1) % s.shape.length];
+          verts.push(0, 0, THICK, 0, 0, 1, 0, p[0], p[1], THICK, 0, 0, 1, 1, q[0], q[1], THICK, 0, 0, 1, 1);
+        });
+        s.shape.forEach((p, i) => {
+          const q = s.shape[(i + 1) % s.shape.length], ex = q[0] - p[0], ey = q[1] - p[1], l = Math.hypot(ex, ey) || 1;
+          for (const [v, z] of [[p, 1], [p, -1], [q, 1], [q, 1], [p, -1], [q, -1]]) verts.push(v[0], v[1], z * THICK, ey / l, -ex / l, 0, 2);
+        });
+        s.count = verts.length / 7 - s.first;
+      }
+      return { pane, hit, pieces, choice, whole, verts: new Float32Array(verts), toward: UPRIGHT };
+    }
+
+    // What each piece is doing `tau` seconds after the blow, and what it
+    // shows. `dive` runs 0..1 as the eye falls into piece number `pick`.
+    function posePieces(scene) {
+      const { glass, tau, dive, pick, view, next } = scene;
+      const axes = qAxes(view.q), burst = qAxes(glass.toward);
+      const go = Math.max(0, tau - HOLD);
+      const out = 1 - Math.exp(-go * 1.75);
+      const late = 1 - Math.exp(-go / 2.6); // everything slow settles too, so a forest can be left standing
+      const fragment = { eye: view.eye, q: UPRIGHT };
+      const toAt = seenBy(axes, sub(view.at, view.eye)), depth = -toAt[2];
+
+      const posed = glass.pieces.map((s, i) => {
+        const bob = out * late * 0.02;
+        const c = [
+          mix(s.rest[0], s.rests[0], out) * (1 + 0.075 * late) + bob * Math.sin(go * 0.41 + i * 2.4),
+          mix(s.rest[1], s.rests[1], out) * (1 + 0.075 * late) - 0.07 * late * late + bob * Math.sin(go * 0.53 + i * 1.7),
+          mix(0, s.rests[2], out) + 0.12 * late
+        ];
+        const spin = s.angle * (out + 0.5 * out * Math.sin(go * s.sway * 2));
+        const tip = qMul(qAxis(s.axis, spin), qAxis([0, 0, 1], s.roll * out));
+        // the burst opens toward whoever struck it
+        return {
+          s, i,
+          c: mix3(c, along(burst, c), out),
+          q: qMul(qMix(UPRIGHT, glass.toward, out), tip),
+          half: [s.ro, s.ro],
+          fx: mix(1.7, 1, ramp(0.1, 0.9, go)),
+          alpha: mix(1, 0.9, ramp(0, 0.5, go)) * (s.splinter ? 1 - ramp(0.1, 0.45, go) : 1),
+          heal: s.splinter ? 0 : ramp(0, 1, (tau - HOLD - 0.1 * s.far) / 0.95),
+          falling: false
+        };
+      });
+
+      if (dive > 0) {
+        // Falling is the chosen piece coming up to the eye until its picture
+        // is the whole view, and everything else going by.
+        const hero = posed[pick], s = hero.s;
+        const v0 = seenBy(axes, sub(hero.c, view.eye));
+        const last = s.ri * depth / (1.15 * Math.hypot(view.hx, view.hy)); // as near as the picture still fits inside the piece
+        const z = Math.exp(mix(Math.log(-v0[2]), Math.log(last + THICK), dive));
+        const swing = ramp(0, 0.75, dive), face = z - THICK; // the picture is on its near side
+        const v1 = [mix(v0[0] / -v0[2] * z, toAt[0] / depth * face, swing), mix(v0[1] / -v0[2] * z, toAt[1] / depth * face, swing), -z];
+        const passed = sub(v1, v0);
+        for (const p of posed) {
+          if (p === hero) continue;
+          let v = seenBy(axes, sub(p.c, view.eye));
+          // step aside if it stands between
+          const side = [v[0] - v0[0] * v[2] / v0[2], v[1] - v0[1] * v[2] / v0[2]];
+          const off = Math.hypot(...side) || 1e-3, need = p.s.ro * 1.3 + 0.16;
+          if (off < need) {
+            const push = (need - off) * ramp(0, 0.4, dive) / off;
+            v = [v[0] + side[0] * push, v[1] + side[1] * push, v[2]];
+          }
+          v = add(v, passed);
+          p.c = add(view.eye, along(axes, v));
+          p.alpha *= ramp(0.1, 0.5, -v[2]) * (1 - ramp(0.8, 0.97, dive));
+        }
+        hero.c = add(view.eye, along(axes, v1));
+        hero.q = qMix(hero.q, view.q, ramp(0.05, 0.85, dive));
+        hero.fx = mix(hero.fx, 0, ramp(0.12, 0.62, dive));
+        hero.alpha = mix(hero.alpha, 1, dive);
+        const tall = Math.exp(mix(Math.log(s.ro), Math.log(view.hy * last / depth), ramp(0.25, 1, dive)));
+        // Its picture reaches on past the next pane as far as there is anything
+        // to see it by: to the edge of the piece, or the edge of the screen.
+        const wide = view.hx / view.hy;
+        const off = Math.max(Math.abs(v1[0] / face * depth - toAt[0]) / view.hx, Math.abs(v1[1] / face * depth - toAt[1]) / view.hy);
+        const onScreen = view.hy * face / depth / tall * mix(1.12, 1, ramp(0.8, 1, dive)) * (1 + off);
+        hero.margin = Math.max(1, Math.min(onScreen, s.ro / (tall * Math.min(1, wide))));
+        hero.half = [tall * wide * hero.margin, tall * hero.margin];
+        hero.falling = true;
+      }
+
+      for (const p of posed) {
+        const { s } = p;
+        p.axes = qAxes(p.q);
+        p.depth = -dot(axes[2], sub(p.c, view.eye));
+        p.gap = Math.hypot(...sub(p.c, view.eye));
+        if (s.splinter) p.window = { ...fragment, at: [s.rest[0], s.rest[1], 0], hx: s.ro, hy: s.ro };
+        if (s.splinter || p.alpha < 0.01) continue;
+        // its own view of the tree follows from where it hangs and how it tips
+        const to = seenBy(p.axes, norm(sub(view.eye, p.c)));
+        const turn = Math.atan2(to[0], Math.max(0.15, to[2])) * 1.15 + s.rest[0] * 0.55;
+        const rise = clamp(Math.asin(clamp(to[1], -1, 1)) * 0.5 + 0.13 + s.rest[1] * 0.12, -0.02, 0.62);
+        const h = 3.7 * 0.288 * s.ro / s.ri;
+        p.window = {
+          eye: add(CROWN, mul([Math.sin(turn) * Math.cos(rise), Math.sin(rise), Math.cos(turn) * Math.cos(rise)], 3.7)),
+          at: CROWN, q: facing(turn, rise), hx: h, hy: h
+        };
+        p.season = s.day + turn * 0.9 + scene.shift;
+        p.span = Math.min(0.16, scene.span * 0.1);
+        p.zoom = 1;
+        // it breaks away showing its own bit of the big tree, and heals from there
+        if (p.heal < 1) {
+          p.window = mixWindow({ ...fragment, at: [s.rest[0], s.rest[1], 0], hx: s.ro, hy: s.ro }, p.window, p.heal);
+          p.zoom = h / p.window.hy;
+          p.season += away4(scene.season - p.season) * (1 - p.heal);
+          p.span = mix(scene.span, p.span, p.heal);
+        }
+        if (p.falling) {
+          const k = ramp(0.3, 1, dive);
+          p.window.hx = p.window.hy * view.hx / view.hy;
+          p.window = mixWindow(p.window, next.view, k);
+          p.season += away4(next.season - p.season) * k;
+          p.span = mix(p.span, scene.span, k);
+          p.window.hx *= p.margin;
+          p.window.hy *= p.margin;
+        }
+      }
+      return posed;
+    }
+    const away4 = d => ((d + 2) % 4 + 4) % 4 - 2; // the short way round the year
+
+    // Where a point on a breaking piece falls in the big picture: out from the
+    // piece's own eye to the plane the tree stands in, and back to ours. Until
+    // it starts to heal the two eyes are one, and it is exactly its fragment.
+    function reproject(p, slip, matrix, toward) {
+      const { window: w, s } = p, [x, y] = qAxes(w.q), k = dot(toward, sub(CROWN, w.eye));
+      const ax = mul(x, w.hx / s.ro), ay = mul(y, w.hy / s.ro);
+      const middle = add(sub(w.at, w.eye), add(mul(ax, s.slip[0] * slip), mul(ay, s.slip[1] * slip)));
+      return [ax, ay, middle].flatMap(b => {
+        const nb = dot(toward, b), q = add(mul(w.eye, nb), mul(b, k));
+        return [0, 1, 3].map(r => matrix[r] * q[0] + matrix[4 + r] * q[1] + matrix[8 + r] * q[2] + matrix[12 + r] * nb);
+      });
+    }
+
+    /* ---------------- the picture ----------------
+       WebGL2, drawn into one multisampled target the size of the canvas. A
+       broken pane needs a picture for every piece, so those are packed onto
+       sheets that same size, each tile as large as its piece is on screen:
+       the cost follows what can be seen. One sheet is redrawn each frame,
+       and the pieces take turns. */
+
+    // the pane as a stencil: only what is seen through its outline
+    const THROUGH = `
+      uniform vec3 uEye;
+      uniform vec2 uPane;
+      uniform float uClip; // 0 the open air, 1 only through the pane
+      bool outside(vec3 p) {
+        vec3 d = p - uEye;
+        vec2 edge = uPane - abs(uEye.xy - d.xy * uEye.z / d.z);
+        return uClip > .001 && min(edge.x, edge.y) < -1.6 * (1. - uClip);
+      }
+    `;
+
+    const RAINBOW = `
+      vec3 rainbow(float x) {
+        x = fract(x);
+        return vec3(exp(-pow((x - .78) / .17, 2.)) + .35 * exp(-pow((x - .03) / .09, 2.)), exp(-pow((x - .50) / .16, 2.)), exp(-pow((x - .22) / .13, 2.)));
+      }
+      float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+    `;
+
+    const SCREEN = `
+      out vec2 vUv;
+      void main() {
+        vUv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+        gl_Position = vec4(vUv * 2. - 1., 0., 1.);
+      }
+    `;
+
+    const SHADERS = {
+      leaf: [`
+        layout(location = 0) in vec4 aPlace;  // where; w is kind * 2 + sun
+        layout(location = 1) in vec4 aFace;   // its normal; w is open sky
+        layout(location = 2) in vec4 aChance; // four dice
+        uniform mat4 uView;
+        uniform vec3 uEye, uSun, uTree;
+        uniform float uSeason, uSpan, uPhase, uGrow, uCorners;
+        out vec3 vColour, vAt;
+        ${SEASONS}
+        const vec2 LEAF[6] = vec2[6](vec2(-1., 0.), vec2(-.3, .5), vec2(-.3, -.5), vec2(.4, .38), vec2(.4, -.38), vec2(1., 0.));
+        const vec2 SCRAP[4] = vec2[4](vec2(-1., 0.), vec2(-.05, .59), vec2(-.05, -.59), vec2(1., 0.));
+
+        void main() {
+          vec2 q = uCorners < 5. ? SCRAP[gl_VertexID & 3] : LEAF[gl_VertexID];
+          float kind = floor(aPlace.w * .5), sun = aPlace.w - kind * 2., sky = aFace.w, w = aChance.w;
+          vec3 p = aPlace.xyz, n = normalize(aFace.xyz);
+          float s = mod(uSeason + uSpan * p.x + (aChance.x - .5) * .40, 4.);
+          float size = .0125 * (.65 + .7 * aChance.z), glow = 0.;
+          vec3 colour = vec3(0.);
+
+          vec3 gold = vec3(.96, .43, .025), orange = vec3(.92, .155, .012), red = vec3(.55, .018, .016);
+          vec3 turned = mix(mix(gold, orange, smoothstep(.15, .55, w)), red, smoothstep(.55, .95, w));
+          vec3 green = mix(vec3(.030, .135, .022), vec3(.20, .40, .045), w);
+          vec3 petal = mix(vec3(.94, .50, .66), vec3(.88, .14, .34), w * w);
+          vec3 frost = mix(vec3(.30, .52, .86), vec3(.74, .88, 1.), w);
+          vec3 breeze = clamp(p.y * .8, 0., 1.3) * .009 * vec3(sin(uPhase * 3. + p.x * 2.6 + p.y * 1.7), .35 * sin(uPhase * 5. + p.z * 3.1 + w * 6.), cos(uPhase * 2. + p.z * 2.3 + p.x));
+          vec3 flutter = .16 * vec3(sin(uPhase * 7. + w * 40.), 0., cos(uPhase * 6. + w * 31.));
+
+          if (kind < .5) {
+            float letGo = 2.10 + .42 * aChance.y;
+            if (s > .46 && s < letGo + .42) {
+              float turning = smoothstep(1.30, 1.85, s + (w - .5) * .45);
+              colour = mix(mix(vec3(.42, .62, .10), green, smoothstep(.6, 1.05, s)), turned, turning);
+              size *= smoothstep(.40, .85, s);
+              float f = clamp((s - letGo) / .42, 0., 1.);
+              f *= f;
+              p += breeze * (1. - f);
+              n = normalize(n + flutter * (1. + f));
+              p.y = mix(p.y, .05, f);
+              p.xz += vec2(sin(f * 9. + w * 40.), cos(f * 7. + w * 31.)) * .10 * sin(f * 3.14159) + vec2(.10, 0.) * f;
+              sun = mix(sun, 1., f);
+            } else if (s > 2.3 && s < 3.62) {
+              float a = about(s, 3.0, .50, .66);
+              bool star = aChance.x > .985;
+              colour = frost * (star ? 5. : 1.);
+              size *= (aChance.x < .36 || star ? .50 : 0.) * a;
+              sun = mix(1., sun, .35);
+              sky = mix(1., sky, .4);
+            } else {
+              float a = about(s, 0., .46, .64);
+              colour = petal;
+              size *= 1.02 * a;
+              q *= vec2(.82, 1.7);
+              p += breeze;
+              n = normalize(n + flutter);
+              sun = mix(1., sun, .72);
+              sky = mix(1., sky, .6);
+            }
+          } else if (kind < 1.5) {
+            float sg = uSeason + uSpan * p.x + (aChance.x - .5) * .55;
+            float autumn = about(sg, 2.45, .55, .85), winter = about(sg, 3.15, .42, .66), spring = about(sg, .15, .5, .8);
+            colour = mix(vec3(.05, .16, .025), vec3(.20, .36, .05), w);
+            bool lying = false;
+            if (aChance.y < autumn * .92) { colour = turned; lying = true; }
+            if (aChance.y < spring * .42) { colour = petal; lying = true; }
+            if (aChance.y < winter * 1.05) { colour = mix(vec3(.26, .42, .72), vec3(.58, .72, .92), w); lying = true; size *= 1.5; }
+            vec3 up = normalize(vec3((aChance.x - .5) * .9 + .16 * sin(uPhase * 3. + p.x * 5. + p.z * 2.), 1., (aChance.y - .5) * .9));
+            float rim = 1. - smoothstep(.62, 1.12, length(p.xz));
+            colour *= rim;
+            sun *= .9;
+            size *= smoothstep(0., .25, rim);
+            if (lying) {
+              n = normalize(vec3((aChance.x - .5) * .7, 1., (aChance.z - .5) * .7));
+              p.y += .006;
+            } else {
+              // a blade of grass stands up instead of lying about
+              n = normalize(cross(up, vec3(cos(w * 40.), 0., sin(w * 40.))));
+              p.y += size * .8;
+              size *= 1.25;
+              p += uTree + (up * q.x + cross(n, up) * q.y * .42) * size * uGrow;
+              vColour = colour * (vec3(1., .92, .78) * sun * (.45 + .8 * abs(dot(n, uSun))) * 1.6 + vec3(.40, .56, .95) * sky * .28);
+              vAt = p;
+              gl_Position = uView * vec4(p, 1.);
+              return;
+            }
+          } else {
+            float sa = mod(uSeason + uSpan * p.x, 4.);
+            p.y = mod(p.y - uPhase * .15915494 * 1.7 * (aChance.y < .25 ? 2. : 1.), 1.7);
+            p.xz += .05 * vec2(sin(uPhase * 2. + w * 50.), cos(uPhase * 2. + w * 37.));
+            float spring = about(sa, .1, .5, .7), summer = about(sa, 1.05, .45, .7), autumn = about(sa, 2.35, .5, .7), winter = about(sa, 3.1, .5, .7);
+            if (spring >= max(summer, max(autumn, winter))) {
+              colour = petal; size *= .8 * spring * step(aChance.x, .6);
+            } else if (autumn >= max(summer, winter)) {
+              colour = turned; size *= .9 * autumn * step(aChance.x, .45);
+            } else if (winter >= summer) {
+              colour = vec3(.9, .96, 1.); size *= .42 * winter; q.y *= 1.7;
+            } else {
+              colour = vec3(1., .72, .18); glow = 2.2; size *= .26 * summer * step(aChance.x, .35); q.y *= 1.7;
+            }
+            n = normalize(n + vec3(sin(uPhase * 3. + w * 20.), 0., cos(uPhase * 2. + w * 20.)));
+          }
+
+          vec3 t = normalize(cross(abs(n.y) < .9 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), n)), b = cross(n, t);
+          float a = aChance.y * 6.283;
+          t = t * cos(a) + b * sin(a);
+          p += uTree + (t * q.x + cross(n, t) * q.y) * size * uGrow;
+          float lit = abs(dot(n, uSun)), behind = pow(max(dot(normalize(p - uEye), uSun), 0.), 2.);
+          vColour = colour * (vec3(1., .92, .78) * sun * (.35 + lit) * 1.75 + vec3(.40, .56, .95) * sky * .30 + .02 + glow) + colour * colour * sun * behind * 1.5;
+          vAt = p;
+          gl_Position = uView * vec4(p, 1.);
+        }`, `
+        in vec3 vColour, vAt;
+        out vec4 colour;
+        ${THROUGH}
+        void main() {
+          if (outside(vAt)) discard;
+          colour = vec4(vColour, 1.);
+        }`],
+
+      twig: [`
+        layout(location = 0) in vec4 aA;    // where it starts, and how thick
+        layout(location = 1) in vec4 aB;    // where it ends
+        layout(location = 2) in vec4 aFrom; // which way it is going at the start; w is sun
+        layout(location = 3) in vec4 aTo;   // and at the end; w is open sky
+        uniform mat4 uView;
+        uniform vec3 uEye, uTree;
+        uniform float uPixel;
+        out vec3 vAt, vSide, vFront;
+        out vec4 vBark; // across, x in the crown, sun, sky
+        out float vSteep;
+        void main() {
+          vec2 q = vec2(float(gl_VertexID & 1) * 2. - 1., float(gl_VertexID >> 1));
+          vec3 way = normalize(aB.xyz - aA.xyz), axis = normalize(mix(aFrom.xyz, aTo.xyz, q.y));
+          vec3 p = uTree + mix(aA.xyz - way * aA.w * .35, aB.xyz + way * aB.w * .35, q.y);
+          float r = mix(aA.w, aB.w, q.y);
+          r *= 1. + .95 * exp(-max(p.y - uTree.y, 0.) * 15.) * step(.05, aA.w); // the trunk flares at the ground
+          float away = length(uEye - p);
+          r = max(r, uPixel * away * .42);
+          vec3 v = (uEye - p) / away;
+          vSide = normalize(cross(axis, v));
+          vFront = cross(vSide, axis);
+          if (dot(vFront, v) < 0.) vFront = -vFront;
+          p += vSide * q.x * r;
+          vAt = p;
+          vBark = vec4(q.x, p.x - uTree.x, aFrom.w, aTo.w);
+          vSteep = abs(axis.y);
+          gl_Position = uView * vec4(p, 1.);
+        }`, `
+        in vec3 vAt, vSide, vFront;
+        in vec4 vBark;
+        in float vSteep;
+        out vec4 colour;
+        uniform vec3 uSun;
+        uniform float uSeason, uSpan;
+        ${THROUGH}
+        ${SEASONS}
+        void main() {
+          if (outside(vAt)) discard;
+          vec3 n = normalize(vSide * vBark.x + vFront * sqrt(max(0., 1. - vBark.x * vBark.x)));
+          float s = mod(uSeason + uSpan * vBark.y, 4.);
+          float winter = about(s, 3.0, .55, .85), bare = max(winter, about(s, 3.4, .3, .6));
+          float sun = mix(vBark.z, 1., bare * .8), sky = mix(vBark.w, 1., bare * .7);
+          float round = asin(clamp(vBark.x, -1., 1.)) * 4. + vBark.y * 9.;
+          float grain = .5 + .5 * sin(round * 5. + sin(vAt.y * 31. + round * 2.) * 1.3 + sin(vAt.y * 83.) * .5);
+          vec3 c = vec3(.098, .060, .041) * (.50 + .85 * grain);
+          // snow lies along a limb, not up a trunk
+          float lies = n.y - .22 + .16 * sin(vAt.x * 47. + vAt.z * 31.) + .10 * sin(vAt.x * 101. - vAt.y * 83.);
+          c = mix(c, vec3(.44, .51, .62), smoothstep(.05, .45, lies) * (1. - smoothstep(.70, .92, vSteep)) * winter);
+          colour = vec4(c * (vec3(1., .93, .80) * sun * max(dot(n, uSun) * .85 + .15, 0.) * 2.3 + vec3(.42, .58, .90) * sky * (.35 + .25 * n.y) * 1.1 + .05), 1.);
+        }`],
+
+      // the season's light, hanging behind the crown
+      glow: [`
+        out vec2 vQ;
+        out vec3 vAt;
+        uniform mat4 uView;
+        uniform vec3 uTree, uEye;
+        void main() {
+          vQ = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
+          vec3 c = uTree + vec3(0., .86, 0.), f = normalize(c - uEye), x = normalize(cross(f, vec3(0., 1., 0.)));
+          vAt = c + f * 1.2 + x * vQ.x * 2.6 + cross(x, f) * vQ.y * 2.2;
+          gl_Position = uView * vec4(vAt, 1.);
+        }`, `
+        in vec2 vQ;
+        in vec3 vAt;
+        out vec4 colour;
+        uniform float uSeason, uSpan;
+        ${THROUGH}
+        ${SEASONS}
+        void main() {
+          if (outside(vAt)) discard;
+          float r = dot(vQ, vQ * vec2(1., 1.21));
+          float g = (exp(-r * 3.) * .125 + exp(-r * 12.) * .12) * (1. - smoothstep(.55, 1., max(abs(vQ.x), abs(vQ.y))));
+          colour = vec4(seasonLight(uSeason + uSpan * vAt.x * .75) * g, 1.);
+        }`],
+
+      ground: [`
+        out vec3 vAt;
+        out vec2 vPlace;
+        uniform mat4 uView;
+        uniform vec3 uTree;
+        void main() {
+          int k = gl_VertexID % 6, ring = gl_VertexID / 288, wedge = (gl_VertexID / 6) % 48;
+          int far = k == 1 || k == 2 || k == 4 ? 1 : 0, on = k == 2 || k == 4 || k == 5 ? 1 : 0;
+          float r = 1.16 * float(ring + far) / 8., a = 6.2831853 * float(wedge + on) / 48.;
+          vPlace = vec2(cos(a), sin(a)) * r;
+          vAt = uTree + vec3(vPlace.x, .055 * (1. - r * r / 1.2) - .006, vPlace.y);
+          gl_Position = uView * vec4(vAt, 1.);
+        }`, `
+        in vec3 vAt;
+        in vec2 vPlace;
+        out vec4 colour;
+        uniform float uSeason, uSpan;
+        ${THROUGH}
+        ${SEASONS}
+        void main() {
+          if (outside(vAt)) discard;
+          float s = uSeason + uSpan * vPlace.x, winter = about(s, 3.15, .45, .75), autumn = about(s, 2.45, .5, .85);
+          vec3 c = mix(mix(vec3(.018, .040, .010), vec3(.09, .035, .010), autumn), vec3(.15, .24, .40), winter);
+          vec2 shade = vPlace - vec2(.22, -.10);
+          c *= 1. - .62 * exp(-dot(shade, shade) * 3.2) * (1. - winter * .6);
+          float a = 1. - smoothstep(.60, 1.10, length(vPlace));
+          colour = vec4(c * a, a);
+        }`],
+
+      piece: [`
+        layout(location = 0) in vec3 aAt;     // from the piece's middle
+        layout(location = 1) in vec3 aNormal;
+        layout(location = 2) in float aRim;   // 0 at the middle, 1 at the rim, 2 on the cut sides
+        uniform mat4 uView;
+        uniform mat3 uAxes, uWhole; // which way it faces, and where it falls in the big picture
+        uniform vec3 uMiddle;
+        out vec3 vAt, vNormal, vUp, vWhole;
+        out vec2 vFace;
+        out float vRim;
+        void main() {
+          vAt = uMiddle + uAxes * aAt;
+          vNormal = uAxes * aNormal;
+          vUp = uAxes[1];
+          vFace = aAt.xy;
+          vRim = aRim;
+          vWhole = uWhole * vec3(aAt.xy, 1.);
+          gl_Position = uView * vec4(vAt, 1.);
+        }`, `
+        in vec3 vAt, vNormal, vUp, vWhole;
+        in vec2 vFace;
+        in float vRim;
+        out vec4 colour;
+        uniform sampler2D uSheet, uBig;
+        uniform vec3 uEye, uTint;
+        uniform vec4 uTile; // its rectangle on the sheet
+        uniform vec2 uHalf, uRest, uBlow; // half of what its picture covers; its place in the pane; where that was struck
+        uniform float uFalling, uHealed, uFront, uFx, uSeed, uAlpha, uTouch;
+        ${RAINBOW}
+        void main() {
+          // cracks run out from the blow, brightest where they are running
+          float ran = uFront - length(uRest + vFace - uBlow);
+          float cut = smoothstep(-.02, .16, ran), lead = cut * exp(-max(ran, 0.) * 2.6);
+          vec3 V = normalize(uEye - vAt), N = normalize(vNormal), H = normalize(V + normalize(vec3(-.35, .8, .45)));
+          float edgeOn = pow(1. - abs(dot(N, V)), 4.), facing = max(0., dot(H, N));
+          float order = dot(H, normalize(vUp)) * 3.1 + uSeed + vFace.y * .7;
+          vec3 bands = rainbow(order) * (.35 + .65 * smoothstep(.2, .9, abs(dot(H, N))));
+          if (vRim > 1.5) {
+            if (cut < .02) discard;
+            colour = vec4((vec3(.022, .060, .064) + bands * .62 * facing * facing * facing + edgeOn * .22 + uTint * uTouch * .5) * max(uFx, .55), uAlpha * cut);
+            return;
+          }
+          vec2 uv = vFace / uHalf * .5 + .5;
+          vec3 c;
+          if (uFalling > .5) c = texture(uBig, uv).rgb;
+          else {
+            c = vec3(0.);
+            if (uHealed < .999) c += texture(uBig, vWhole.xy / vWhole.z * .5 + .5).rgb * (1. - uHealed);
+            if (uHealed > .001) {
+              vec2 half_ = .5 / vec2(textureSize(uSheet, 0));
+              c += texture(uSheet, clamp(uTile.xy + uv * uTile.zw, uTile.xy + half_, uTile.xy + uTile.zw - half_)).rgb * uHealed;
+            }
+          }
+          float e = 1. - vRim, px = fwidth(vRim);
+          float line = 1. - smoothstep(0., px * 1.6, e), halo = exp(-e / max(.05, px * 2.));
+          vec3 R = reflect(-V, N);
+          float lamp = smoothstep(.80, .97, dot(R, normalize(vec3(-.42, .62, .66))));
+          float strip = smoothstep(.10, 0., abs(R.x * .8 + R.y * .6 - .52)) * smoothstep(0., .6, R.z);
+          c *= 1. + .22 * uTouch;
+          c += lead * (vec3(.75, .92, 1.) * (line * 2.6 + halo * .30) + bands * halo * .5);
+          c += uFx * cut * (bands * (.012 + .050 * halo) + vec3(.55, .85, 1.) * line * (.10 + .5 * lamp + .35 * strip) + bands * line * .34
+            + edgeOn * vec3(.5, .75, 1.) * .16 + (vec3(.75, .9, 1.) * .055 + bands * .05) * lamp + bands * strip * .045);
+          c += uTint * uTouch * (line * .9 + halo * .16);
+          colour = vec4(c, uAlpha);
+        }`],
+
+      pane: [`
+        out vec2 vAt;
+        uniform mat4 uView;
+        uniform vec2 uPane;
+        void main() {
+          vAt = (vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.) * (uPane + .03);
+          gl_Position = uView * vec4(vAt, 0., 1.);
+        }`, `
+        in vec2 vAt;
+        out vec4 colour;
+        uniform vec3 uEye;
+        uniform vec2 uPane;
+        uniform float uShow;
+        ${RAINBOW}
+        void main() {
+          vec3 p = vec3(vAt, 0.);
+          vec2 edge = uPane - abs(vAt);
+          float e = min(edge.x, edge.y), px = length(fwidth(vAt)) * .7, inside = step(0., e);
+          float line = 1. - smoothstep(px * .7, px * 1.9, abs(e)), halo = exp(-abs(e) / .022) * inside;
+          vec3 V = normalize(uEye - p), H = normalize(V + normalize(vec3(-.35, .8, .45)));
+          vec3 bands = rainbow(H.y * 2.3 + vAt.x * .16 + vAt.y * .24 + H.x * .8);
+          // a long window somewhere behind you, sliding over the glass as you move
+          vec3 R = vec3(-V.xy, V.z);
+          float strip = smoothstep(.055, 0., abs(R.x * .86 + R.y * .5 - .22)) + .6 * smoothstep(.02, 0., abs(R.x * .86 + R.y * .5 - .32));
+          vec3 c = bands * (.0075 * inside + .045 * halo) + (vec3(.6, .92, 1.) * (.10 + .34 * smoothstep(-1.2, 1.2, vAt.y - vAt.x * .6)) + bands * .34) * line;
+          c += (vec3(.7, .88, 1.) * .010 + bands * .012) * strip * inside;
+          colour = vec4(c * uShow, 0.);
+        }`],
+
+      dark: [SCREEN, `
+        in vec2 vUv;
+        out vec4 colour;
+        uniform float uAspect;
+        void main() {
+          vec2 p = (vUv - vec2(.5, .54)) * vec2(uAspect, 1.);
+          colour = vec4(vec3(.0050, .0068, .0145) * exp(-dot(p, p) * 2.) + vec3(.0009, .0010, .0022), 1.);
+        }`],
+
+      // splinters too small to hold a picture
+      dust: [`
+        uniform mat4 uView;
+        uniform mat3 uToward;
+        uniform vec3 uBlow;
+        uniform float uSince, uHeight;
+        out vec3 vColour;
+        ${RAINBOW}
+        vec4 roll(uint i) {
+          uvec4 v = uvec4(i, i + 1u, i + 2u, i + 3u) * 1664525u + 1013904223u;
+          v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+          v ^= v >> 16u;
+          v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+          return vec4(v) / 4294967295.;
+        }
+        void main() {
+          float i = float(gl_VertexID);
+          vec4 r = roll(uint(gl_VertexID));
+          float a = r.x * 6.283, speed = mix(.05, 2.7, pow(r.y, 1.6)), run = (1. - exp(-uSince * 1.15)) / 1.15;
+          vec3 p = uBlow + vec3(cos(a) * speed * 1.35, sin(a) * speed * .9, (r.z - .45) * 3.) * run;
+          p.y -= .22 * (1. - exp(-uSince * uSince / 18.));
+          p.xy += .03 * vec2(sin(uSince * .5 + i), cos(uSince * .37 + i * 1.3)) * smoothstep(1., 6., uSince);
+          float twinkle = pow(.5 + .5 * sin(uSince * (2. + 5. * r.w) + i), 14.);
+          vColour = mix(vec3(.8, .95, 1.), rainbow(r.w * 3. + uSince * .12), .6) * (.012 + 2.4 * twinkle * r.z) * smoothstep(0., .05, uSince);
+          gl_Position = uView * vec4(uToward * p, 1.);
+          gl_PointSize = clamp(uHeight * .0100 * (.5 + r.z * r.z) / gl_Position.w, 1., uHeight * .006);
+        }`, `
+        in vec3 vColour;
+        out vec4 colour;
+        uniform float uShow;
+        void main() {
+          vec2 q = gl_PointCoord * 2. - 1.;
+          float d = max(0., 1. - dot(q, q));
+          colour = vec4(vColour * d * d * uShow, 0.);
+        }`],
+
+      // light spilling over: down through ever smaller pictures and back up
+      down: [SCREEN, `
+        in vec2 vUv;
+        out vec4 colour;
+        uniform sampler2D uFrom;
+        uniform vec2 uPixel;
+        uniform float uFirst;
+        void main() {
+          vec3 c = texture(uFrom, vUv).rgb * 4.;
+          for (int i = 0; i < 4; i++) c += texture(uFrom, vUv + (vec2(i & 1, i >> 1) * 2. - 1.) * uPixel).rgb;
+          c /= 8.;
+          if (uFirst > .5) c = min(c * smoothstep(.55, 1.9, max(c.r, max(c.g, c.b))), vec3(6.));
+          colour = vec4(c, 1.);
+        }`],
+      up: [SCREEN, `
+        in vec2 vUv;
+        out vec4 colour;
+        uniform sampler2D uFrom;
+        uniform vec2 uPixel;
+        void main() {
+          vec3 c = vec3(0.);
+          for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+            c += texture(uFrom, vUv + vec2(x, y) * uPixel).rgb * (2. - abs(float(x))) * (2. - abs(float(y))) / 16.;
+          }
+          colour = vec4(c * .62, 1.);
+        }`],
+      finish: [SCREEN, `
+        in vec2 vUv;
+        out vec4 colour;
+        uniform sampler2D uFrom, uSpill;
+        uniform vec4 uFlash; // where the blow landed, and how bright
+        uniform float uAspect, uGrain;
+        ${RAINBOW}
+        void main() {
+          vec2 d = vUv - .5, fringe = d * dot(d, d) * .0030;
+          vec3 c = vec3(texture(uFrom, vUv + fringe).r, texture(uFrom, vUv).g, texture(uFrom, vUv - fringe).b);
+          c += texture(uSpill, vUv).rgb * .40;
+          vec2 f = (vUv - uFlash.xy) * vec2(uAspect, 1.) / min(uAspect, 1.);
+          float near = dot(f, f);
+          c += uFlash.z * vec3(.75, .92, 1.) * (exp(-near * 900.) * 2. + exp(-near * 90.) * .5 + exp(-near * 12.) * .09);
+          c *= 1. - .42 * smoothstep(.35, 1.05, length(d * vec2(uAspect, 1.)) / max(1., uAspect * .6));
+          c *= 1.12;
+          c = clamp(c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14), 0., 1.);
+          c = mix(vec3(dot(c, vec3(.2126, .7152, .0722))), c, 1.10);
+          c = pow(max(c, 0.), vec3(1. / 2.2));
+          colour = vec4(c + (hash(gl_FragCoord.xy + uGrain) - .5) / 160., 1.);
+        }`]
+    };
+
+    function createPicture(gl, tree) {
+      const programs = {};
+      const link = (name, [vertex, fragment]) => {
+        const program = gl.createProgram();
+        for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, "#version 300 es\nprecision highp float;\nprecision highp int;\n" + source);
+          gl.compileShader(shader);
+          gl.attachShader(program, shader);
+          gl.deleteShader(shader);
+        }
+        gl.linkProgram(program);
+        programs[name] = { program, u: {} };
+      };
+      // queue them all before asking after any, so the driver can work on them side by side
+      for (const name in SHADERS) link(name, SHADERS[name]);
+      for (const name in programs) {
+        const { program, u } = programs[name];
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+          const notes = gl.getAttachedShaders(program).map(shader => gl.getShaderInfoLog(shader)).filter(Boolean);
+          throw new Error(name + ": " + (notes.join("\n") || gl.getProgramInfoLog(program) || "link error"));
+        }
+        const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) || 0;
+        for (let i = 0; i < count; i++) {
+          const { name: id } = gl.getActiveUniform(program, i);
+          u[id] = gl.getUniformLocation(program, id);
+        }
+      }
+
+      // the brightest format this GPU can draw into and smooth
+      const float = gl.getExtension("EXT_color_buffer_float"), half = gl.getExtension("EXT_color_buffer_half_float");
+      const FORMAT = float ? gl.R11F_G11F_B10F : half ? gl.RGBA16F : gl.RGBA8;
+      const samples = [...(gl.getInternalformatParameter(gl.RENDERBUFFER, FORMAT, gl.SAMPLES) || [])].filter(n => n <= 4);
+      const SAMPLES = samples.length ? Math.max(...samples) : 0;
+
+      const bare = gl.createVertexArray();
+      const blank = gl.createTexture(); // what a piece shows for the frame or two before its picture is drawn
+      gl.bindTexture(gl.TEXTURE_2D, blank);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      function shape(data, usage, stride, parts, each) {
+        const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+        gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        if (data) gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+        parts.forEach(([size, type, at, unit], i) => {
+          gl.enableVertexAttribArray(i);
+          gl.vertexAttribPointer(i, size, type, Boolean(unit), stride, at);
+          if (each) gl.vertexAttribDivisor(i, 1);
+        });
+        gl.bindVertexArray(null);
+        return { vao, buffer };
+      }
+      const leaves = shape(tree.leaves, gl.STATIC_DRAW, 28, [[4, gl.FLOAT, 0], [4, gl.BYTE, 16, true], [4, gl.UNSIGNED_SHORT, 20, true]], true);
+      const wood = shape(tree.wood, gl.STATIC_DRAW, 64, [[4, gl.FLOAT, 0], [4, gl.FLOAT, 16], [4, gl.FLOAT, 32], [4, gl.FLOAT, 48]], true);
+      const glass = shape(null, 0, 28, [[3, gl.FLOAT, 0], [3, gl.FLOAT, 12], [1, gl.FLOAT, 24]], false);
+      let held = null; // the glass whose shape is on the GPU
+
+      /* targets */
+
+      let W = 0, H = 0, main = null, flat = null, big = null, sheets = [], spill = [];
+      const owned = [];
+      function picture(w, h) {
+        const texture = gl.createTexture(), frame = gl.createFramebuffer();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, FORMAT, w, h);
+        for (const [key, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) {
+          gl.texParameteri(gl.TEXTURE_2D, key, value);
+        }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        owned.push(() => { gl.deleteTexture(texture); gl.deleteFramebuffer(frame); });
+        return { texture, frame, w, h };
+      }
+      function canvasOf(w, h) {
+        const frame = gl.createFramebuffer(), colour = gl.createRenderbuffer(), depth = gl.createRenderbuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+        for (const [buffer, format, slot] of [[colour, FORMAT, gl.COLOR_ATTACHMENT0], [depth, gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT]]) {
+          gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+          gl.renderbufferStorageMultisample(gl.RENDERBUFFER, SAMPLES, format, w, h);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, slot, gl.RENDERBUFFER, buffer);
+        }
+        owned.push(() => { gl.deleteFramebuffer(frame); gl.deleteRenderbuffer(colour); gl.deleteRenderbuffer(depth); });
+        return { frame, w, h };
+      }
+      function resize(w, h, groups) {
+        if (w === W && h === H && groups === sheets.length) return false;
+        while (owned.length) owned.pop()();
+        W = w;
+        H = h;
+        main = canvasOf(w, h);
+        flat = picture(w, h);
+        big = picture(w, h);
+        sheets = Array.from({ length: groups }, () => ({ ...picture(w, h), stamp: 0 }));
+        spill = [];
+        for (let n = clamp(Math.round(Math.log2(h / 8.4)), 3, 8), a = w, b = h; n > 0; n--) {
+          a = Math.max(2, a >> 1);
+          b = Math.max(2, b >> 1);
+          spill.push(picture(a, b));
+        }
+        held = null; // the sheets are blank again
+        return true;
+      }
+
+      /* drawing */
+
+      let u = null;
+      const use = name => { gl.useProgram(programs[name].program); return u = programs[name].u; };
+      const bind = (unit, texture) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture); };
+      function open() {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, main.frame);
+        gl.viewport(0, 0, W, H);
+        gl.depthMask(true);
+        gl.clearColor(0, 0, 0, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      }
+      function close(into) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, main.frame);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, into.frame);
+        gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+      }
+      function screen() {
+        gl.bindVertexArray(bare);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+      function dark() {
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
+        use("dark");
+        gl.uniform1f(u.uAspect, W / H);
+        screen();
+      }
+
+      // The tree, once for every shot asked for: { window, season, span, clip,
+      // much (0..1 of the leaves), x, y, w, h }.
+      function trees(shots, pane, phase) {
+        const each = (name, paint) => {
+          use(name);
+          gl.uniform3fv(u.uTree, TREE);
+          if (u.uSun) gl.uniform3fv(u.uSun, SUN);
+          if (u.uPhase) gl.uniform1f(u.uPhase, phase);
+          gl.uniform2fv(u.uPane, pane);
+          for (const s of shots) {
+            gl.viewport(s.x, s.y, s.w, s.h);
+            gl.uniformMatrix4fv(u.uView, false, s.matrix);
+            gl.uniform3fv(u.uEye, s.window.eye);
+            gl.uniform1f(u.uClip, s.clip);
+            gl.uniform1f(u.uSeason, s.season);
+            gl.uniform1f(u.uSpan, s.span);
+            paint(s);
+          }
+        };
+        for (const s of shots) {
+          s.matrix = windowMatrix(s.window);
+          const reach = Math.hypot(...sub(s.window.at, s.window.eye));
+          s.pixel = 2 * s.window.hy / reach / s.h;
+        }
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.bindVertexArray(bare);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        each("glow", () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        each("ground", () => gl.drawArrays(gl.TRIANGLES, 0, 6 * 48 * 8));
+        gl.disable(gl.BLEND);
+        gl.enable(gl.DEPTH_TEST);
+        gl.bindVertexArray(wood.vao);
+        each("twig", s => {
+          gl.uniform1f(u.uPixel, s.pixel);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.ceil(tree.twigs * Math.min(1, 0.25 + s.much)));
+        });
+        gl.bindVertexArray(leaves.vao);
+        each("leaf", s => {
+          // fewer leaves grow larger to cover the same crown
+          const count = Math.min(tree.count, Math.ceil(LEAVES * s.much)), corners = s.much < 0.12 ? 4 : 6;
+          gl.uniform1f(u.uGrow, Math.pow(count / LEAVES, -0.46));
+          gl.uniform1f(u.uCorners, corners);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, corners, count);
+        });
+        gl.viewport(0, 0, W, H);
+      }
+      function pane(matrix, eye, size, show) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        use("pane");
+        gl.uniformMatrix4fv(u.uView, false, matrix);
+        gl.uniform3fv(u.uEye, eye);
+        gl.uniform2fv(u.uPane, size);
+        gl.uniform1f(u.uShow, show);
+        gl.bindVertexArray(bare);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.disable(gl.BLEND);
+      }
+
+      // Rows of tiles, tallest first; false if they don't fit.
+      function pack(tiles) {
+        let x = 0, y = 0, row = 0;
+        for (const t of tiles) {
+          if (x + t.w > W) { x = 0; y += row; row = 0; }
+          if (t.w > W || y + t.h > H) return false;
+          t.x = x;
+          t.y = y;
+          x += t.w;
+          row = Math.max(row, t.h);
+        }
+        return true;
+      }
+      // Redraw one sheet: its pieces' pictures, at the size they are seen.
+      function redraw(sheet, posed, scene, axes, density) {
+        const { view } = scene, depth = -dot(axes[2], sub(view.at, view.eye)), scale = H / (2 * view.hy) * depth;
+        sheet.stamp++;
+        const tiles = [];
+        for (const p of posed) {
+          if (p.s.splinter || p.falling || p.heal < 0.15 || p.alpha < 0.01 || p.depth < 0.05) continue;
+          const v = seenBy(axes, sub(p.c, view.eye)), r = p.s.ro * 1.3 + 0.1;
+          const mid = seenBy(axes, sub(view.at, view.eye));
+          if (Math.abs(v[0] / p.depth * depth - mid[0]) > view.hx + r * depth / p.depth || Math.abs(v[1] / p.depth * depth - mid[1]) > view.hy + r * depth / p.depth) continue;
+          // A little over life size. One that is almost at the eye would want a
+          // whole sheet to itself; it is soon gone, so it makes do with less.
+          const px = Math.min(2.3 * p.s.ro * scale / p.depth, H * 0.55);
+          tiles.push({
+            p,
+            across: px * clamp(Math.hypot(dot(p.axes[0], axes[0]), dot(p.axes[0], axes[1])), 0.3, 1),
+            tall: px * clamp(Math.hypot(dot(p.axes[1], axes[0]), dot(p.axes[1], axes[1])), 0.3, 1)
+          });
+        }
+        tiles.sort((a, b) => b.tall - a.tall);
+        for (let fit = 1; ; fit *= 0.9) {
+          for (const t of tiles) {
+            t.w = clamp(Math.round(t.across * fit), 12, W);
+            t.h = clamp(Math.round(t.tall * fit), 12, H);
+          }
+          sheet.fit = fit;
+          if (pack(tiles) || fit < 0.05) break;
+        }
+        open();
+        trees(tiles.map(t => ({
+          window: t.p.window, season: t.p.season, span: t.p.span, clip: 0,
+          much: clamp(density * t.w * t.h * Math.min(2, t.p.zoom) / LEAVES, 0.012, 1), x: t.x, y: t.y, w: t.w, h: t.h
+        })), scene.glass.pane, scene.phase);
+        close(sheet);
+        for (const t of tiles) {
+          t.p.s.sheet = sheet;
+          t.p.s.stamp = sheet.stamp;
+          t.p.s.tile = [t.x / W, t.y / H, t.w / W, t.h / H];
+        }
+        return tiles.length;
+      }
+
+      let turn = 0;
+      // Draw a scene to the canvas. `every` redraws all the sheets, for a
+      // still that must not depend on the frames before it.
+      function draw(scene, { density = 0.3, full = 1, every = false } = {}) {
+        const { view, glass: broken } = scene;
+        const matrix = windowMatrix(view, 0.01);
+        const paneSize = scene.pane;
+        const shot = { window: view, season: scene.season, span: scene.span, clip: 1, much: full, x: 0, y: 0, w: W, h: H };
+        let posed = null, flash = [0.5, 0.5, 0, 0];
+
+        if (!broken) {
+          open();
+          dark();
+          trees([shot], paneSize, scene.phase);
+          pane(matrix, view.eye, paneSize, 1);
+        } else {
+          if (held !== broken) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, glass.buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, broken.verts, gl.DYNAMIC_DRAW);
+            for (const s of broken.pieces) s.sheet = null;
+            held = broken;
+            every = true;
+          }
+          const axes = qAxes(view.q);
+          posed = posePieces(scene);
+          const groups = sheets.length;
+          turn = (turn + 1) % groups;
+          for (let g = 0; g < groups; g++) {
+            if (scene.tau > HOLD && (every || g === turn)) redraw(sheets[g], posed.filter(p => p.i % groups === g), scene, axes, density);
+          }
+          for (const p of posed) {
+            p.ready = Boolean(p.s.sheet) && p.s.stamp === p.s.sheet.stamp;
+            p.healed = p.s.splinter || !p.ready && p.heal < 0.6 ? 0 : ramp(0.3, 0.6, p.heal);
+          }
+          const hero = posed.find(p => p.falling);
+          if (hero) {
+            const clip = ramp(0.35, 0.8, scene.dive);
+            open();
+            dark();
+            trees([{ ...shot, window: hero.window, season: hero.season, span: hero.span, clip }], paneSize, scene.phase);
+            pane(windowMatrix(hero.window), hero.window.eye, paneSize, ramp(0.55, 1, scene.dive));
+            close(big);
+          } else if (posed.some(p => p.healed < 1 && p.alpha > 0.01)) {
+            // still one picture, however many pieces it is in
+            open();
+            dark();
+            trees([shot], paneSize, scene.phase);
+            pane(matrix, view.eye, paneSize, 1);
+            close(big);
+          }
+
+          open();
+          dark();
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          use("piece");
+          gl.uniformMatrix4fv(u.uView, false, matrix);
+          gl.uniform3fv(u.uEye, view.eye);
+          gl.uniform2fv(u.uBlow, broken.hit);
+          gl.uniform1i(u.uSheet, 0);
+          gl.uniform1i(u.uBig, 1);
+          gl.uniform1f(u.uFront, scene.tau * 7.7);
+          bind(1, big.texture);
+          gl.bindVertexArray(glass.vao);
+          for (const p of posed.slice().sort((a, b) => b.gap - a.gap)) {
+            if (p.alpha < 0.01 || p.depth < 0.012) continue;
+            const { s } = p, slip = ramp(0, 0.07, scene.tau - s.far * 0.13);
+            bind(0, p.ready ? s.sheet.texture : blank);
+            gl.uniformMatrix3fv(u.uAxes, false, [...p.axes[0], ...p.axes[1], ...p.axes[2]]);
+            gl.uniform3fv(u.uMiddle, p.c);
+            gl.uniform2fv(u.uRest, s.rest);
+            if (p.healed < 1 && !p.falling) gl.uniformMatrix3fv(u.uWhole, false, reproject(p, slip, matrix, axes[2]));
+            gl.uniform4fv(u.uTile, s.tile || [0, 0, 1, 1]);
+            gl.uniform2fv(u.uHalf, p.half);
+            gl.uniform1f(u.uFalling, p.falling ? 1 : 0);
+            gl.uniform1f(u.uHealed, p.healed);
+            gl.uniform1f(u.uFx, p.fx);
+            gl.uniform1f(u.uSeed, p.i * 0.618);
+            gl.uniform1f(u.uAlpha, p.alpha);
+            const touch = p.i === scene.touched ? scene.touch : 0;
+            gl.uniform1f(u.uTouch, touch);
+            gl.uniform3fv(u.uTint, touch ? seasonTint(p.season) : [0, 0, 0]);
+            gl.drawArrays(gl.TRIANGLES, s.first, s.count);
+          }
+
+          gl.blendFunc(gl.ONE, gl.ONE);
+          use("dust");
+          gl.uniformMatrix4fv(u.uView, false, matrix);
+          gl.uniformMatrix3fv(u.uToward, false, qAxes(broken.toward).flat());
+          gl.uniform3fv(u.uBlow, seenBy(qAxes(broken.toward), [broken.hit[0], broken.hit[1], 0]));
+          gl.uniform1f(u.uSince, Math.max(0, scene.tau - HOLD * 0.6));
+          gl.uniform1f(u.uHeight, H);
+          gl.uniform1f(u.uShow, 1 - ramp(0.2, 0.7, scene.dive));
+          gl.bindVertexArray(bare);
+          gl.drawArrays(gl.POINTS, 0, 1800);
+          gl.disable(gl.BLEND);
+
+          const at = [0, 1, 3].map(r => matrix[r] * broken.hit[0] + matrix[4 + r] * broken.hit[1] + matrix[12 + r]);
+          flash = [at[0] / at[2] * 0.5 + 0.5, at[1] / at[2] * 0.5 + 0.5, scene.calm ? 0 : Math.exp(-scene.tau * 15), 0];
+        }
+        close(flat);
+
+        // spill, then finish
+        let from = flat;
+        use("down");
+        gl.uniform1i(u.uFrom, 0);
+        spill.forEach((to, i) => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame);
+          gl.viewport(0, 0, to.w, to.h);
+          bind(0, from.texture);
+          gl.uniform2f(u.uPixel, 1 / from.w, 1 / from.h);
+          gl.uniform1f(u.uFirst, i === 0 ? 1 : 0);
+          screen();
+          from = to;
+        });
+        use("up");
+        gl.uniform1i(u.uFrom, 0);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        for (let i = spill.length - 1; i > 0; i--) {
+          const to = spill[i - 1];
+          gl.bindFramebuffer(gl.FRAMEBUFFER, to.frame);
+          gl.viewport(0, 0, to.w, to.h);
+          bind(0, spill[i].texture);
+          gl.uniform2f(u.uPixel, 1 / spill[i].w, 1 / spill[i].h);
+          screen();
+        }
+        gl.disable(gl.BLEND);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, W, H);
+        use("finish");
+        gl.uniform1i(u.uFrom, 0);
+        gl.uniform1i(u.uSpill, 1);
+        bind(1, spill[0].texture);
+        bind(0, flat.texture);
+        gl.uniform1f(u.uAspect, W / H);
+        gl.uniform4fv(u.uFlash, flash);
+        gl.uniform1f(u.uGrain, scene.phase * 9.7 % 61);
+        screen();
+        return posed;
+      }
+
+      return { draw, resize, get fit() { return Math.min(1, ...sheets.map(sheet => sheet.fit || 1)); }, samples: SAMPLES, format: float ? "R11F_G11F_B10F" : half ? "RGBA16F" : "RGBA8" };
+    }
+    // the season's own colour, for the rim of the piece under the pointer
+    function seasonTint(s) {
+      const tints = [[1, 0.36, 0.6], [0.2, 0.72, 0.42], [1, 0.42, 0.08], [0.26, 0.55, 1]];
+      s = (s % 4 + 4) % 4;
+      return mix3(tints[s | 0], tints[((s | 0) + 1) % 4], ramp(0, 1, s % 1));
+    }
+
+    /* ---------------- sound ----------------
+       Worked out here sample by sample; nothing is recorded. Struck glass
+       rings at a few pitches that are out of tune with each other, and a pane
+       breaking is a knock, a hiss, and a few hundred of those small rings
+       falling over one another. Here the last of them drift into tune. The
+       quiet sounds are glass as well: a tapped bowl for the piece under the
+       pointer, and for the fall a few rubbed ones, rushing air, and a ring
+       from every piece it passes. */
+
+    const CHORD = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]; // over a low D
+    const note = n => 73.42 * CHORD[n % 5] * 2 ** Math.floor(n / 5);
+    const SHARD = [1, 1.47, 1.83, 2.61, 3.58]; // how a loose piece of plate rings
+    const BOWL = [[1, 1, 1], [2.32, 0.5, 0.6], [4.25, 0.26, 0.34], [6.63, 0.12, 0.2]]; // a drinking glass: pitch, loudness, how long
+    const RATE = 44100;
+    const silence = seconds => [0, 1].map(() => new Float32Array(Math.ceil(RATE * seconds)));
+
+    // One partial of something struck: a sine that dies away. `rise` softens its start.
+    function partial([left, right], at, hz, gain, decay, pan = 0, rise = 0) {
+      const from = Math.round(at * RATE), n = Math.min(left.length - from, Math.round(decay * RATE * 7.5));
+      if (hz > RATE * 0.45) return;
+      const w = 6.2831853 * hz / RATE, r = Math.exp(-1 / (decay * RATE)), a = 2 * r * Math.cos(w), b = r * r;
+      const l = gain * Math.cos((pan + 1) * 0.785398), k = gain * Math.sin((pan + 1) * 0.785398);
+      const soften = rise ? 1 - Math.exp(-1 / (rise * RATE)) : 1;
+      let y = 0, before = -Math.sin(w) / r, open = 0;
+      for (let i = from; i < from + n; i++) {
+        open += (1 - open) * soften;
+        left[i] += y * open * l;
+        right[i] += y * open * k;
+        const next = a * y - b * before;
+        before = y;
+        y = next;
+      }
+    }
+    function bowl(out, at, hz, gain, decay, pan, rise) {
+      for (const [pitch, loud, long] of BOWL) {
+        // a real bowl is never quite round, so each of its notes is two, slowly beating
+        partial(out, at, hz * pitch * 0.9991, gain * loud * 0.78, decay * long, pan, rise);
+        partial(out, at, hz * pitch * 1.0009, gain * loud * 0.22, decay * long, pan, rise);
+      }
+    }
+    // A wet finger round the rim: one steady note, never quite still.
+    function rubbed(out, rnd, hz, seconds, loudness) {
+      const n = Math.round(seconds * RATE);
+      out.forEach((side, i) => {
+        const w = 6.2831853 * hz * (1 + (i - 0.5) * 0.0014) / RATE, c = Math.cos(w), s = Math.sin(w);
+        const beat = 6.283 * (3.1 + rnd() * 2.2), start = rnd() * 6.283;
+        let x = Math.cos(start), y = Math.sin(start), gain = 0;
+        for (let from = 0; from < n; from += 64) {
+          const t = from / RATE, step = (loudness(t) * (1 + 0.16 * Math.sin(beat * t + start)) - gain) / 64;
+          for (let j = from; j < from + 64; j++) {
+            gain += step;
+            side[j] += y * gain;
+            const next = x * c - y * s;
+            y = y * c + x * s;
+            x = next;
+          }
+        }
+      });
+    }
+    // Noise through a filter. shape(t) gives its loudness and the pitch it sits
+    // at; `bright` keeps everything above that pitch, not just what is round it.
+    function hiss(out, rnd, at, seconds, bright, shape) {
+      const from = Math.round(at * RATE), n = Math.min(out[0].length - from, Math.round(seconds * RATE));
+      for (const side of out) {
+        let low = 0, band = 0, gain = 0, step = 0, f = 0;
+        for (let i = 0; i < n; i++) {
+          if (i % 32 === 0) {
+            const [loud, hz] = shape(i / RATE);
+            if (i === 0) gain = loud;
+            step = (loud - gain) / 32;
+            f = 2 * Math.sin(3.14159265 * hz / RATE);
+          }
+          gain += step;
+          const high = rnd() * 2 - 1 - low - 0.8 * band;
+          band += f * high;
+          low += f * band;
+          side[from + i] += (bright ? high : band) * gain;
+        }
+      }
+    }
+    // As loud as `peak` at its loudest, and quite silent by its end. `drive`
+    // squashes the loudest moments so the quiet ones can come up.
+    function levelled(out, peak, drive = 0) {
+      let most = 1e-6;
+      for (const side of out) for (const v of side) if (v > most || -v > most) most = Math.abs(v);
+      for (const side of out) for (let i = 0; i < side.length; i++) {
+        const v = side[i] / most;
+        side[i] = (drive ? Math.tanh(v * drive) / Math.tanh(drive) : v) * peak * Math.min(1, (side.length - 1 - i) / (RATE * 0.35));
+      }
+      return out;
+    }
+
+    // Each returns its two sides, left and right.
+    const SOUNDS = {
+      // the blow, and the cracks ticking outward while the pane still holds
+      crack() {
+        const out = silence(0.5), rnd = dice(3), R = (a, b) => a + (b - a) * rnd();
+        for (const [hz, gain, decay] of [[196, 0.55, 0.030], [418, 0.40, 0.022], [905, 0.34, 0.016], [1830, 0.30, 0.011], [3420, 0.30, 0.008], [5230, 0.24, 0.006]]) partial(out, 0, hz, gain, decay);
+        hiss(out, rnd, 0, 0.05, true, t => [0.5 * Math.exp(-t / 0.0025), 2200]);
+        for (let i = 0; i < 64; i++) {
+          const run = rnd(), at = 0.006 + HOLD * run, wide = 0.15 + 0.85 * run, pan = R(-wide, wide), loud = 0.30 * (0.2 + 0.8 * rnd() ** 2) * (1 - 0.45 * run);
+          for (let j = 0; j < 3; j++) partial(out, at, R(2600, 11500), loud * R(0.4, 1), R(0.0012, 0.0055), pan);
+        }
+        return levelled(out, 0.8);
+      },
+      // letting go: the sheet's own low modes, a crackling hiss, the pieces
+      burst() {
+        const out = silence(3.9), rnd = dice(11), R = (a, b) => a + (b - a) * rnd();
+        [[121, 0.20], [176, 0.20], [263, 0.19], [374, 0.18], [541, 0.17], [792, 0.17], [1130, 0.16], [1570, 0.15]].forEach(([hz, gain], i) => partial(out, 0, hz, gain, 0.052 - 0.003 * i, R(-0.4, 0.4)));
+        hiss(out, rnd, 0, 1.6, true, t => [(0.36 * Math.exp(-t / 0.014) + 0.20 * Math.exp(-t / 0.085) + 0.040 * Math.exp(-t / 0.36)) * (0.2 + 2.4 * rnd() ** 2), 2700]);
+        // one piece against another: half a dozen pitches with nothing in common, gone at once
+        const clink = (at, loud, long, hz) => {
+          const pan = R(-0.9, 0.9);
+          for (let j = 0; j < 6; j++) partial(out, at, hz * (1 + j * 0.41 + R(-0.17, 0.17)), loud * R(0.3, 1) / (1 + j * 0.18), long * R(0.5, 1.3), pan);
+          partial(out, at, R(6500, 13500), loud * 0.8, 0.0014, pan);
+        };
+        for (let i = 0; i < 420; i++) {
+          const at = i < 126 ? 0.06 * rnd() : Math.min(2.2, -0.3 * Math.log(1 - rnd()));
+          clink(at, 0.1 * (0.15 + rnd() ** 2.4) * Math.exp(-at / 0.8), rnd() < 0.12 ? R(0.05, 0.13) : R(0.004, 0.03), 1700 * 2 ** R(0, 1.9));
+        }
+        for (const knock of [0.16, 0.31, 0.52, 0.7]) {
+          for (let i = 0; i < 22; i++) clink(knock + 0.035 * rnd() ** 2, 0.09 * (0.2 + rnd() ** 2) * Math.exp(-knock / 0.7), R(0.004, 0.04), 1500 * 2 ** R(0, 1.8));
+        }
+        // the last few drift into tune
+        for (let i = 0; i < 26; i++) {
+          const at = 0.5 + 1.9 * (i / 26) ** 1.3 + R(0, 0.08), hz = note(23 + Math.floor(rnd() * 11)), pan = R(-0.9, 0.9), loud = 0.035 * R(0.3, 1) * Math.exp(-at / 1.4);
+          SHARD.forEach((pitch, j) => partial(out, at, hz * pitch, loud / (1 + j * 0.8), 0.16 / (1 + 0.5 * j), pan));
+        }
+        // and every piece finds it is a whole tree
+        for (let i = 0; i < 9; i++) {
+          bowl(out, 0.45 + i * 0.12, note([10, 13, 15, 17, 18, 20, 22, 23, 25][i]), 0.014, 1.1, R(-0.8, 0.8), 0.12);
+        }
+        return levelled(out, 0.9, 2.4);
+      },
+      fall() {
+        const out = silence(FALL + 3.8), rnd = dice(31), R = (a, b) => a + (b - a) * rnd();
+        const swell = t => ramp(0.1, FALL * 0.72, t) * (1 - ramp(FALL - 0.2, FALL + 0.8, t));
+        for (const [i, gain] of [[5, 0.015], [8, 0.012], [10, 0.021], [13, 0.010], [15, 0.006]]) {
+          rubbed(out, rnd, note(i), FALL + 0.9, t => gain * swell(t));
+        }
+        // air, as fast as the eye is moving
+        hiss(out, rnd, 0, FALL, false, t => [0.16 * (4 * t / FALL * (1 - t / FALL)) ** 1.3, 420 * 2 ** (2.6 * ramp(0, FALL, t))]);
+        // the pieces it passes, each ringing higher than the last
+        for (let i = 0; i < 24; i++) {
+          const along = (i + 0.5) / 24;
+          let a = 0, b = FALL; // when it has come that far
+          for (let j = 0; j < 20; j++) ramp(0, FALL, (a + b) / 2) < along ? a = (a + b) / 2 : b = (a + b) / 2;
+          bowl(out, a + R(-0.03, 0.03), note(20 + Math.round(along * 13) + (rnd() < 0.3 ? 2 : 0)), 0.06 * (1 - 0.5 * along), 0.4, (i % 2 ? 1 : -1) * R(0.25, 0.9), 0.004);
+        }
+        // the new pane, whole
+        for (const [j, [i, gain]] of [[5, 0.09], [10, 0.09], [13, 0.05], [17, 0.03]].entries()) {
+          bowl(out, FALL - 0.1, note(i), gain, 1.6 - 0.2 * j, (j - 1.5) * 0.3, 0.07);
+        }
+        return levelled(out, 0.8, 1.2);
+      },
+      ring() {
+        const out = silence(3.4);
+        bowl(out, 0, note(15), 1, 0.85, 0, 0.0015);
+        return levelled(out, 1);
+      },
+      // a dark, quiet hall for them all to ring in: noise that dies away, its top first
+      hall() {
+        const out = silence(2.4), rnd = dice(8);
+        for (const wall of out) {
+          let soft = 0;
+          for (let i = 0; i < wall.length; i++) {
+            const t = i / RATE;
+            soft += (rnd() * 2 - 1 - soft) * (0.12 + 0.6 * Math.exp(-t / 0.35));
+            wall[i] = soft * Math.exp(-t / 0.42) * Math.min(1, t / 0.012);
+          }
+        }
+        return out;
+      }
+    };
+
+    // They are made on a thread of their own, so the picture never waits for
+    // them. The thread is given what is above, as text.
+    function soundCode() {
+      const facts = Object.entries({ CHORD, SHARD, BOWL, RATE, HOLD, FALL }).map(([name, value]) => `const ${name} = ${JSON.stringify(value)};`);
+      const tools = Object.entries({ clamp, ramp, dice, note, silence }).map(([name, tool]) => `const ${name} = ${tool};`);
+      return ['"use strict";', ...facts, ...tools, partial, bowl, rubbed, hiss, levelled, `const SOUNDS = { ${Object.values(SOUNDS).join(", ")} };`,
+        "for (const name in SOUNDS) { const sides = SOUNDS[name](); postMessage([name, sides], sides.map(side => side.buffer)); }"].join("\n");
+    }
+    // a promise for each sound
+    function makeSounds() {
+      const names = Object.keys(SOUNDS), made = {}, give = {};
+      for (const name of names) made[name] = new Promise(done => { give[name] = done; });
+      // a page that may not start a thread makes them itself, one at a time
+      const here = () => names.forEach((name, i) => setTimeout(() => give[name](SOUNDS[name]()), i * 150));
+      try {
+        const url = URL.createObjectURL(new Blob([soundCode()], { type: "text/javascript" })), thread = new Worker(url);
+        thread.onmessage = ({ data: [name, sides] }) => {
+          give[name](sides);
+          if (name === names[names.length - 1]) {
+            thread.terminate();
+            URL.revokeObjectURL(url);
+          }
+        };
+        thread.onerror = event => {
+          event.preventDefault();
+          here();
+        };
+      } catch {
+        here();
+      }
+      return made;
+    }
+
+    function createGlassSound(open = () => new (window.AudioContext || window.webkitAudioContext)()) {
+      const LOUD = 0.7;
+      const buffers = {};
+      let making = null, context = null, into = null, held = false, blows = 0, rung = -1, owed = null;
+
+      function prepare() {
+        making = making || makeSounds();
+        return Promise.all(Object.values(making));
+      }
+      function plugIn() {
+        context = open();
+        prepare();
+        const { sampleRate } = context;
+        for (const name in making) {
+          buffers[name] = making[name].then(sides => {
+            // The echo only takes a hall that keeps the device's own time. Played
+            // at another rate it is the same hall, a shade smaller or larger.
+            const buffer = new AudioBuffer({ length: sides[0].length, numberOfChannels: 2, sampleRate: name === "hall" ? sampleRate : RATE });
+            sides.forEach((side, i) => buffer.copyToChannel(side, i));
+            return buffer;
+          });
+        }
+        const limit = context.createDynamicsCompressor(), echo = context.createConvolver(), send = context.createGain();
+        into = context.createGain();
+        into.gain.value = LOUD;
+        limit.threshold.value = -5;
+        limit.knee.value = 4;
+        limit.ratio.value = 14;
+        limit.attack.value = 0.002;
+        limit.release.value = 0.16;
+        buffers.hall.then(hall => { echo.buffer = hall; });
+        send.gain.value = 0.22;
+        into.connect(limit);
+        into.connect(send).connect(echo).connect(limit);
+        limit.connect(context.destination);
+      }
+      // Browsers only allow sound that a click, a tap or a key asked for, so
+      // nothing is plugged in until then.
+      function wake(on) {
+        if (!on) {
+          if (into) into.gain.setTargetAtTime(0, context.currentTime, 0.03);
+          return false;
+        }
+        const { userActivation } = navigator, due = owed && performance.now() - owed.at < 400 ? owed.sing : null;
+        if (!context && userActivation && !userActivation.hasBeenActive) return false;
+        try {
+          if (!context) plugIn();
+        } catch { // a browser without Web Audio stays silent
+          context = null;
+          return false;
+        }
+        into.gain.setTargetAtTime(LOUD, context.currentTime, 0.005);
+        if (context.state !== "running" && !held && context.resume) context.resume().catch(() => {});
+        owed = null;
+        if (due) due();
+        return true;
+      }
+      // Now, or if the browser counts a tap only once it is over, at its end.
+      function whenAwake(sing) {
+        held = false;
+        if (wake(true)) sing();
+        else owed = { sing, at: performance.now() };
+      }
+      function play(name, gain, { pan = 0, speed = 1, after = 0 } = {}) {
+        const when = context.currentTime + after;
+        buffers[name].then(buffer => {
+          if (!context) return;
+          const now = Math.max(when, context.currentTime);
+          const source = context.createBufferSource(), level = context.createGain();
+          source.buffer = buffer;
+          source.playbackRate.value = speed;
+          level.gain.value = gain;
+          source.connect(level);
+          if (context.createStereoPanner) {
+            const side = context.createStereoPanner();
+            side.pan.value = pan;
+            level.connect(side).connect(into);
+          } else level.connect(into);
+          source.start(now, (now - when) * speed); // one not made in time joins in where it would be by now
+        });
+      }
+      return {
+        prepare,
+        wake,
+        // `x` is where along the pane, -1..1; `hold` how long before it lets go
+        strike(x, hold) {
+          whenAwake(() => {
+            const vary = 0.95 + 0.11 * (++blows * 0.618 % 1); // no two alike
+            play("crack", 0.8, { pan: x * 0.5, speed: HOLD / hold });
+            play("burst", 1, { pan: x * 0.25, speed: vary, after: hold });
+          });
+        },
+        fall(seconds) {
+          whenAwake(() => play("fall", 0.42, { speed: FALL / seconds }));
+        },
+        // the larger the piece, the lower it rings
+        ring(size, pan) {
+          if (!context || held || context.currentTime - rung < 0.06) return;
+          rung = context.currentTime;
+          play("ring", 0.085, { pan, speed: note(clamp(Math.round(19 - Math.log2(size / 0.06) * 3.2), 9, 19)) / note(15) });
+        },
+        // stop along with the picture, and carry on with it
+        hold(on) {
+          held = on;
+          if (context && context.suspend) (on ? context.suspend() : context.resume()).catch(() => {});
+        },
+        close() {
+          if (context && context.close) context.close().catch(() => {});
+          context = null;
+        }
+      };
+    }
+
+    /* ---------------- engine ----------------
+       Everything the glass needs to run: WebGL2, a clock that plays the loop
+       by itself until a hand takes over, looking round it by pointer, drag or
+       tilt, striking it anywhere and falling into any piece.
+       createYearglass(target, settings) draws into a canvas sized by its CSS,
+       or fills any other element from behind what it holds, and returns a
+       controller. Where WebGL2 is missing it returns null. */
+
+    const YEARGLASS_DEFAULTS = {
+      day: 259,             // of the year, in the middle of the crown
+      span: 11,             // months from one side of the crown to the other
+      pieces: 84,           // about how many it breaks into
+      speed: 1,
+      sound: true,
+      auto: true,           // breaks and falls by itself while nobody touches it
+      interactive: true,
+      fill: "auto",         // the glass is the screen; "auto" does that on phones
+      detail: 1,            // how many of the leaves to grow
+      hit: [0.172, 0.115],  // where the glass was last struck, -1..1 each way
+      seed: 5,              // how it broke
+      piece: -1             // which piece to fall into; -1 leaves it to the glass
+    };
+    const IDLE = 12;        // seconds alone before it carries on by itself
+    const FROM = -0.52, TO = 0.34; // the walk round the glass, in radians
+    // Where that walk has got to, t seconds into the loop. Among the pieces it
+    // goes part of the way back, so each of them shows it is a window.
+    const stroll = t => mix(FROM, TO, ramp(0, BREAK + 0.9, t)) - 0.36 * ramp(BREAK + 0.7, BREAK + LINGER + 1.5, t);
+    const YEAR_PER_TURN = 1.5;     // seasons that pass per radian walked
+    const YEAR = 365.25;
+    const seasonOfDay = day => (day - 100) / YEAR * 4; // spring is in the middle of April
+    const dayOfSeason = season => ((100 + season * YEAR / 4) % YEAR + YEAR) % YEAR;
+    const QUALITY = [
+      { pixels: 3.7e6, density: 0.30, full: 1, groups: 2 },
+      { pixels: 2.1e6, density: 0.22, full: 0.8, groups: 2 },
+      { pixels: 1.3e6, density: 0.15, full: 0.55, groups: 3 },
+      { pixels: 0.7e6, density: 0.10, full: 0.4, groups: 4 }
+    ];
+
+    function createYearglass(target, options = {}) {
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const phone = matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+      const settings = { ...YEARGLASS_DEFAULTS, hit: YEARGLASS_DEFAULTS.hit.slice() };
+      function adopt(changes) {
+        for (const key in YEARGLASS_DEFAULTS) if (changes[key] !== undefined) settings[key] = changes[key];
+        settings.pieces = clamp(Math.round(settings.pieces), 12, 160);
+        settings.span = clamp(settings.span, 0, 12);
+        settings.hit = [clamp(settings.hit[0], -0.97, 0.97), clamp(settings.hit[1], -0.97, 0.97)];
+      }
+      adopt(options);
+      if (phone && options.pieces === undefined) settings.pieces = 60;
+
+      // Anything but a canvas gets a canvas of its own, filling it from the
+      // back: the element becomes a stacking context with the canvas at its
+      // bottom, over its background and under everything it holds.
+      const own = !(target instanceof HTMLCanvasElement);
+      const canvas = own ? document.createElement("canvas") : target;
+      if (own) {
+        canvas.setAttribute("aria-hidden", "true");
+        canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;z-index:-1";
+        if (getComputedStyle(target).position === "static") target.style.position = "relative";
+        target.style.isolation = "isolate";
+        target.prepend(canvas);
+      }
+      const gl = canvas.getContext("webgl2", {
+        alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance"
+      });
+      if (!gl) {
+        if (own) canvas.remove();
+        return null;
+      }
+
+      const tree = growTree(clamp(settings.detail * (phone ? 0.5 : 1), 0.05, 1));
+      let picture;
+      try {
+        picture = createPicture(gl, tree);
+      } catch (error) {
+        if (own) canvas.remove();
+        throw error;
+      }
+      const sound = createGlassSound();
+
+      /* what the glass is doing */
+
+      const clock = { whole: 0, since: -1, fall: -1, air: 0 };
+      let glass = null;    // the pieces, once it is struck
+      let pick = -1;       // the piece being fallen into
+      let struck = false;  // whether settings.hit and seed have been used yet
+      let paused = options.paused === undefined ? reduced : Boolean(options.paused);
+      let resting = false;
+      let phase = "whole";
+      const listeners = new Set();
+      const hand = { on: false, holds: false, x: 0, y: 0, sx: 0, sy: 0, weight: 0, last: -1e9 };
+      const touch = { piece: -1, at: null, weight: 0 };
+      let inset = [0, 0, 0, 0];
+      let level = clamp(options.quality === undefined ? (phone ? 1 : 0) : options.quality, 0, QUALITY.length - 1);
+      let frame = null, posed = null, view = null;
+      let dirty = true, lost = false, onScreen = true;
+
+      // a phone's glass stays put while the eye moves, so it needs less of a walk
+      const stride = () => frame.fill ? 0.7 : 1;
+      const reach = () => frame.fill ? 0.42 : 0.62;
+      const lift = () => mix(0.16, 0.2 + hand.sy * 0.36, hand.weight);
+      const handed = turn => mix(turn, hand.sx * reach(), hand.weight);
+      const turnNow = () => handed(stroll(clock.whole + Math.max(0, clock.since)) * stride());
+      const seasonAt = turn => seasonOfDay(settings.day) - turn * YEAR_PER_TURN / stride();
+      const landing = () => handed(FROM * stride());
+      const depth = () => clock.fall < 0 ? 0 : ramp(0, 1, clock.fall / FALL); // of the fall, 0..1
+      // the season in the middle of the crown, from here
+      function seasonNow() {
+        const here = seasonAt(turnNow());
+        return here + away4(seasonAt(landing()) - here) * ramp(0.3, 1, depth());
+      }
+      // Tell the page once anything it might show has changed.
+      let told = "";
+      function tellAll() {
+        const now = [phase, paused, resting, touch.piece, posed && touch.piece >= 0 ? Math.round(dayOfSeason(posed[touch.piece].season)) : "", Math.round(dayOfSeason(seasonNow()))].join();
+        if (now === told) return;
+        told = now;
+        for (const tell of listeners) tell();
+      }
+      function shatter() {
+        glass = breakGlass(frame, [settings.hit[0] * frame.pane[0], settings.hit[1] * frame.pane[1]], settings.pieces, settings.seed);
+        glass.toward = frame.fill ? UPRIGHT : facing(handed(stroll(clock.whole) * stride()), Math.atan2(lift(), STAND));
+        struck = true;
+        posed = null;
+        touch.piece = -1;
+      }
+      const chosen = () => {
+        const s = glass.pieces[settings.piece];
+        return s && !s.splinter ? settings.piece : glass.choice;
+      };
+
+      // Break the pane at x y (-1..1 each way), or somewhere of its own choosing.
+      function strike(x, y, byHand = true) {
+        if (glass || !frame) return false;
+        if (x === undefined && struck) {
+          const rnd = dice(settings.seed * 7919 + 1);
+          x = (rnd() - 0.5) * 0.9;
+          y = (rnd() - 0.5) * 0.8;
+        }
+        if (struck || x !== undefined) {
+          settings.seed = struck ? settings.seed + 1 : settings.seed;
+          settings.piece = -1;
+        }
+        if (x !== undefined) settings.hit = [clamp(x, -0.97, 0.97), clamp(y, -0.97, 0.97)];
+        shatter();
+        clock.since = 0;
+        clock.fall = -1;
+        pick = -1;
+        if (byHand && settings.sound) sound.strike(settings.hit[0], HOLD / Math.max(0.1, settings.speed));
+        if (paused && reduced) clock.since = LINGER * 0.8; // no flying glass for anyone who asked for stillness
+        else if (byHand && paused) setPaused(false);
+        dirty = true;
+        phase = "broken";
+        return true;
+      }
+      // Fall into piece number `index`, or the one the glass would choose.
+      function fall(index, byHand = true) {
+        if (!glass || clock.fall >= 0) return false;
+        if (clock.since < HOLD + 0.4) { // still breaking
+          if (byHand && paused) setPaused(false);
+          return false;
+        }
+        const s = glass.pieces[index];
+        pick = s && !s.splinter ? index : chosen();
+        if (pick < 0) return false;
+        settings.piece = pick;
+        touch.piece = -1;
+        dirty = true;
+        const still = paused && reduced;
+        if (byHand && settings.sound) still ? sound.ring(0.5, 0) : sound.fall(FALL / Math.max(0.1, settings.speed));
+        if (still) { land(); return true; }
+        if (byHand && paused) setPaused(false);
+        clock.fall = 0;
+        phase = "falling";
+        return true;
+      }
+      function land() {
+        glass = null;
+        posed = null;
+        pick = -1;
+        clock.whole = 0;
+        clock.since = clock.fall = -1;
+        touch.piece = -1;
+        phase = "whole";
+      }
+      function setPaused(value) {
+        paused = Boolean(value);
+        dirty = true;
+        sound.hold(paused || resting);
+      }
+      function setResting(value) {
+        if (resting === Boolean(value)) return;
+        resting = Boolean(value);
+        dirty = true;
+        sound.hold(paused || resting);
+      }
+
+      function advance(dt) {
+        clock.air = (clock.air + dt) % LOOP;
+        const left = settings.auto && !hand.holds;
+        if (!glass) {
+          clock.whole = Math.min(BREAK, clock.whole + (left ? dt : 0));
+          if (left && clock.whole >= BREAK) strike(undefined, undefined, false);
+          return;
+        }
+        clock.since += dt;
+        if (clock.fall >= 0) {
+          clock.fall += dt;
+          if (clock.fall >= FALL) land();
+        } else if (left && clock.since >= LINGER) fall(-1, false);
+      }
+
+      // The moment, as seconds into the loop it plays by itself.
+      function getTime() {
+        if (!glass) return clock.whole;
+        if (clock.fall < 0) return BREAK + Math.min(clock.since, LINGER - 0.01);
+        return BREAK + LINGER + clock.fall;
+      }
+      function setTime(value) {
+        const t = ((Number(value) || 0) % LOOP + LOOP) % LOOP;
+        measure();
+        clock.air = t;
+        clock.whole = Math.min(t, BREAK);
+        clock.since = clock.fall = -1;
+        glass = posed = null;
+        pick = -1;
+        if (t >= BREAK) {
+          clock.since = t - BREAK;
+          shatter();
+          if (t >= BREAK + LINGER) {
+            pick = chosen();
+            clock.fall = t - BREAK - LINGER;
+          }
+        }
+        dirty = true;
+        phase = !glass ? "whole" : clock.fall < 0 ? "broken" : "falling";
+      }
+
+      /* frame */
+
+      let size = { w: 0, h: 0, css: 0 };
+      function measure() {
+        const cw = Math.max(1, canvas.clientWidth), ch = Math.max(1, canvas.clientHeight);
+        const dpr = Math.min(devicePixelRatio || 1, options.maxDpr || 2);
+        const fit = Math.min(1, Math.sqrt(QUALITY[level].pixels / (cw * ch * dpr * dpr)));
+        const w = Math.max(2, Math.round(cw * dpr * fit)), h = Math.max(2, Math.round(ch * dpr * fit));
+        const fill = settings.fill === "auto" ? phone : Boolean(settings.fill);
+        const key = [w, h, fill, ...inset].join();
+        if (size.key === key) return false;
+        size = { w, h, key };
+        const before = frame;
+        frame = framePane(cw, ch, inset, fill);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        // a pane of another shape breaks along other lines
+        if (glass && before && (before.pane[0] !== frame.pane[0] || before.pane[1] !== frame.pane[1])) {
+          const { toward } = glass, keep = pick;
+          shatter();
+          glass.toward = toward;
+          if (keep >= 0) pick = glass.pieces[keep] && !glass.pieces[keep].splinter ? keep : glass.choice;
+        }
+        return true;
+      }
+
+      function draw(every = true) {
+        if (lost) return;
+        measure();
+        const quality = QUALITY[level];
+        if (picture.resize(size.w, size.h, quality.groups)) every = true; // no piece goes dark for want of its picture
+        const turn = turnNow(), next = landing();
+        view = viewWindow(frame, turn, lift());
+        posed = picture.draw({
+          view,
+          pane: frame.pane,
+          season: seasonAt(turn),
+          span: settings.span / 3 / 2.24,
+          shift: seasonOfDay(settings.day) - seasonOfDay(YEARGLASS_DEFAULTS.day),
+          phase: clock.air / LOOP * 6.2831853,
+          glass,
+          tau: clock.since,
+          dive: depth(),
+          pick,
+          next: { view: viewWindow(frame, next, lift()), season: seasonAt(next) },
+          touched: touch.piece,
+          touch: touch.weight,
+          calm: reduced
+        }, { density: quality.density, full: quality.full, every });
+        dirty = false;
+        tellAll();
+      }
+
+      const ease = (from, to, rate, dt) => Math.abs(to - from) < 5e-4 ? to : from + (to - from) * (1 - Math.exp(-rate * dt));
+      function follow(dt) {
+        const now = performance.now() / 1000;
+        if (hand.holds && settings.auto && !paused && now - hand.last > IDLE && clock.fall < 0) {
+          hand.holds = hand.on = false;
+          clock.whole = 0;
+          touch.at = null; // the pointer may still be there, but nobody is
+          touch.piece = -1;
+        }
+        const was = [hand.sx, hand.sy, hand.weight, touch.weight];
+        hand.sx = ease(hand.sx, hand.x, 5, dt);
+        hand.sy = ease(hand.sy, hand.y, 5, dt);
+        hand.weight = ease(hand.weight, hand.on ? 1 : 0, hand.on ? 3 : 0.9, dt);
+        if (touch.at && phase === "broken" && clock.since > HOLD + 0.4) {
+          const over = pieceAt(touch.at[0], touch.at[1], 0);
+          if (over !== touch.piece) {
+            touch.piece = over;
+            touch.weight = 0;
+            if (over >= 0 && settings.sound) sound.ring(glass.pieces[over].ro, seen(glass, over));
+          }
+        }
+        touch.weight = ease(touch.weight, touch.piece >= 0 ? 1 : 0, 9, dt);
+        if (!own || target.style.cursor !== undefined) point();
+        return was.some((v, i) => v !== [hand.sx, hand.sy, hand.weight, touch.weight][i]);
+      }
+      const seen = (g, i) => { const p = posed && posed[i]; return p ? clamp((p.c[0] - view.eye[0]) / Math.max(0.5, p.depth), -0.8, 0.8) : 0; };
+
+      let raf = 0, last = null;
+      function tick(now) {
+        raf = requestAnimationFrame(tick);
+        const gap = last === null ? 0 : (now - last) / 1000;
+        last = now;
+        if (!onScreen || document.hidden || lost) return;
+        const dt = clamp(gap, 0, 0.05), live = !paused && !resting && settings.speed > 0;
+        let moving = measure() || dirty;
+        if (!resting) moving = follow(dt) || moving;
+        if (live) {
+          advance(dt * settings.speed);
+          moving = true;
+          govern(gap);
+        }
+        if (moving) draw(!live);
+      }
+      // Step the quality down while frames keep coming late. If they are no
+      // sooner for it at the bottom, the drawing was never what held them up (a
+      // phone saving its battery shows thirty a second), so it goes back up.
+      const top = level;
+      let governed = options.quality !== undefined, began = 0, watched = 0, frames = 0, late = 0;
+      function govern(gap) {
+        if (governed || gap > 0.25) return;
+        watched += gap;
+        frames++;
+        if (gap > 0.024) late++;
+        if (watched < 1.2) return;
+        const pace = watched / frames, slow = late > frames * 0.6;
+        watched = frames = late = 0;
+        if (level === QUALITY.length - 1) {
+          governed = true;
+          if (slow && pace > began * 0.93) level = top;
+        } else if (slow) {
+          began = began || pace;
+          level++;
+        }
+      }
+
+      /* hands */
+
+      function ndc(clientX, clientY) {
+        const r = canvas.getBoundingClientRect();
+        return [(clientX - r.left) / r.width * 2 - 1, 1 - (clientY - r.top) / r.height * 2, r];
+      }
+      // the direction a point on the screen looks in
+      function gaze(x, y) {
+        const [ax, ay] = qAxes(view.q);
+        return sub(add(view.at, add(mul(ax, x * view.hx), mul(ay, y * view.hy))), view.eye);
+      }
+      // where on the pane a point on the screen is, -1..1 each way, or null
+      function paneAt(clientX, clientY) {
+        const [x, y] = ndc(clientX, clientY), d = gaze(x, y), t = -view.eye[2] / d[2];
+        const p = [(view.eye[0] + d[0] * t) / frame.pane[0], (view.eye[1] + d[1] * t) / frame.pane[1]];
+        return t > 0 && Math.abs(p[0]) <= 1.02 && Math.abs(p[1]) <= 1.02 ? p : null;
+      }
+      // the nearest piece under a point on the screen, or within `slack` CSS px of it
+      function pieceAt(clientX, clientY, slack) {
+        if (!posed) return -1;
+        const [x, y, r] = ndc(clientX, clientY), d = gaze(x, y), axes = qAxes(view.q);
+        const mid = seenBy(axes, sub(view.at, view.eye)), depth = -mid[2];
+        let best = -1, gap = Infinity, near = -1, miss = slack;
+        for (const p of posed) {
+          if (p.s.splinter || p.alpha < 0.3 || p.depth < 0.05) continue;
+          const o = seenBy(p.axes, sub(view.eye, p.c)), v = seenBy(p.axes, d), t = (THICK - o[2]) / v[2];
+          const hx = o[0] + v[0] * t, hy = o[1] + v[1] * t;
+          const inside = t > 0 && p.s.shape.every((a, i) => {
+            const b = p.s.shape[(i + 1) % p.s.shape.length];
+            return (b[0] - a[0]) * (hy - a[1]) - (b[1] - a[1]) * (hx - a[0]) >= 0;
+          });
+          if (inside && p.gap < gap) { best = p.i; gap = p.gap; }
+          if (slack > 0) {
+            const c = seenBy(axes, sub(p.c, view.eye)), k = depth / p.depth;
+            const away = Math.hypot((c[0] * k - mid[0]) / view.hx - x, ((c[1] * k - mid[1]) / view.hy - y) * r.height / r.width) * r.width / 2 - p.s.ri * k / view.hx * r.width / 2;
+            if (away < miss) { miss = away; near = p.i; }
+          }
+        }
+        return best >= 0 ? best : near;
+      }
+
+      let cursor = "";
+      function point() {
+        if (!settings.interactive) return;
+        const over = touch.at && (phase === "broken" ? touch.piece >= 0 : phase === "whole" && view && paneAt(...touch.at));
+        const next = over ? "pointer" : "";
+        if (next !== cursor) (own ? target : canvas).style.cursor = cursor = next;
+      }
+      function wake() {
+        hand.last = performance.now() / 1000;
+        if (!hand.on) { // take over from wherever the walk had got to
+          hand.on = true;
+          if (hand.weight < 0.01) {
+            hand.sx = turnNow() / reach();
+            hand.sy = 0;
+          }
+        }
+        hand.holds = true;
+      }
+      // Stay as it is, as if a hand were on it, whatever hand was there before.
+      function steady() {
+        const turn = turnNow(), rise = lift();
+        wake();
+        if (clock.fall < 0) { // a fall is on its way to a view that a hand would move
+          hand.sx = turn / reach();
+          hand.sy = (rise - 0.2) / 0.36;
+          hand.weight = 1;
+        }
+        hand.x = hand.sx;
+        hand.y = hand.sy;
+      }
+      // Turn the view as if a hand were at x y (-1..1), or let go of it with
+      // nothing. Unlike a real hand it does not hold the glass back.
+      function look(x, y = 0) {
+        if (x === undefined || x === null) { hand.on = hand.holds; return; }
+        const { holds, last: before } = hand;
+        wake();
+        hand.holds = holds;
+        hand.last = before;
+        hand.x = clamp(x, -1, 1);
+        hand.y = clamp(y, -1, 1);
+      }
+      function act(clientX, clientY, slack) {
+        if (phase === "whole") {
+          const p = paneAt(clientX, clientY);
+          if (p) strike(p[0], p[1]);
+        } else if (phase === "broken") {
+          const p = pieceAt(clientX, clientY, slack);
+          if (p >= 0) fall(p);
+        }
+      }
+
+      const surface = own ? target : canvas;
+      const busy = event => own && event.target.closest && event.target.closest("a, button, input, select, textarea, label, summary");
+      let press = null; // a finger that is down: a tap until it moves, then a drag
+      function onMove(event) {
+        if (!settings.interactive || !view) return;
+        if (event.pointerType === "touch") {
+          if (!press || press.id !== event.pointerId) return;
+          const dx = event.clientX - press.x, dy = event.clientY - press.y;
+          if (!press.drag && Math.hypot(dx, dy) < 10) return;
+          if (!press.drag) {
+            steady();
+            press.drag = true;
+            press.from = [hand.sx, hand.sy];
+          }
+          wake();
+          hand.x = clamp(press.from[0] - dx / Math.min(innerWidth, 700) * 2.2, -1, 1);
+          hand.y = clamp(press.from[1] + dy / Math.min(innerHeight, 700) * 1.6, -1, 1);
+          return;
+        }
+        // over anything else, the controls say, the view holds still
+        touch.at = event.target === surface || surface.contains(event.target) ? [event.clientX, event.clientY] : null;
+        if (!touch.at) touch.piece = -1;
+        if (!touch.at || reduced && paused) return;
+        wake();
+        const [x, y] = ndc(event.clientX, event.clientY);
+        hand.x = clamp(x, -1, 1);
+        hand.y = clamp(y, -1, 1);
+      }
+      function onDown(event) {
+        if (!settings.interactive || !view || busy(event)) return;
+        if (event.pointerType === "touch") {
+          if (press && press.drag && press.id !== event.pointerId) return;
+          press = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, drag: false };
+        } else if (event.button === 0) {
+          sound.wake(settings.sound);
+          onMove(event);
+          act(event.clientX, event.clientY, 0);
+        }
+      }
+      function onUp(event) {
+        if (!press || press.id !== event.pointerId) return;
+        const { drag, at } = press;
+        press = null;
+        if (drag || event.type === "pointercancel" || event.timeStamp - at > 700) return;
+        sound.wake(settings.sound);
+        steady();
+        act(event.clientX, event.clientY, 26);
+      }
+      function onClick(event) {
+        if (settings.interactive && !busy(event)) sound.wake(settings.sound);
+      }
+      function onLeave() {
+        touch.at = null;
+        touch.piece = -1;
+        dirty = true;
+      }
+
+      // Tilt: the phone is the pane, so turning it looks round the tree. It
+      // recentres slowly on however the phone is being held.
+      let level0 = null;
+      function onTilt(event) {
+        if (event.gamma === null || !settings.interactive || !view) return;
+        const way = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+        const [across, down] = way === 90 ? [event.beta, -event.gamma] : way === 270 || way === -90 ? [-event.beta, event.gamma] : [event.gamma, event.beta];
+        if (!level0) level0 = [across, down];
+        const x = clamp((across - level0[0]) / 24, -1, 1), y = clamp((down - level0[1]) / 30, -1, 1);
+        level0 = [mix(level0[0], across, 0.004), mix(level0[1], down, 0.004)];
+        if (press && press.drag) return;
+        if (Math.abs(x - hand.x) + Math.abs(y - hand.y) > 0.05 || hand.on) {
+          if (Math.abs(x - hand.x) + Math.abs(y - hand.y) > 0.05) wake();
+          hand.x = x;
+          hand.y = y;
+        }
+      }
+      let tilting = false;
+      // Ask to follow the phone's tilt. Some phones only allow it from a tap.
+      async function tilt(on = true) {
+        if (tilting) removeEventListener("deviceorientation", onTilt);
+        tilting = false;
+        if (!on || typeof DeviceOrientationEvent === "undefined") return false;
+        if (DeviceOrientationEvent.requestPermission) {
+          const answer = await DeviceOrientationEvent.requestPermission().catch(() => "denied");
+          if (answer !== "granted") return false;
+        }
+        level0 = null;
+        addEventListener("deviceorientation", onTilt);
+        tilting = true;
+        // no reading within a second: there is nothing to read
+        for (let i = 0; i < 20 && !level0; i++) await new Promise(done => setTimeout(done, 50));
+        if (!level0) {
+          removeEventListener("deviceorientation", onTilt);
+          tilting = false;
+        }
+        return tilting;
+      }
+
+      addEventListener("pointermove", onMove, { passive: true });
+      surface.addEventListener("pointerdown", onDown);
+      surface.addEventListener("click", onClick);
+      addEventListener("pointerup", onUp);
+      addEventListener("pointercancel", onUp);
+      document.documentElement.addEventListener("pointerleave", onLeave);
+
+      // rest while scrolled out of sight
+      const watcher = typeof IntersectionObserver === "function"
+        ? new IntersectionObserver(entries => {
+          onScreen = entries[entries.length - 1].isIntersecting;
+          dirty = true;
+        })
+        : null;
+      if (watcher) watcher.observe(canvas);
+
+      // a GPU that is taken away can come back; the tree is still here
+      function onLost(event) {
+        event.preventDefault();
+        lost = true;
+      }
+      function onBack() {
+        lost = false;
+        picture = createPicture(gl, tree);
+        dirty = true;
+      }
+      canvas.addEventListener("webglcontextlost", onLost);
+      canvas.addEventListener("webglcontextrestored", onBack);
+
+      measure();
+      setTime(options.time || 0);
+      draw();
+      raf = requestAnimationFrame(tick);
+      if (settings.sound && settings.interactive) sound.prepare();
+
+      return {
+        get settings() { return { ...settings, hit: settings.hit.slice() }; },
+        // Change any settings. Another number of pieces breaks a broken pane anew.
+        set(changes) {
+          const { pieces } = settings;
+          adopt(changes);
+          if (changes.sound !== undefined) sound.wake(settings.sound);
+          if (glass && settings.pieces !== pieces && clock.fall < 0) {
+            const { toward } = glass;
+            settings.piece = -1;
+            shatter();
+            glass.toward = toward;
+          }
+          dirty = true;
+        },
+        get paused() { return paused; },
+        set paused(value) { setPaused(value); },
+        get time() { return getTime(); },
+        set time(value) { setTime(value); },
+        // "whole", "broken" or "falling"
+        get phase() { return phase; },
+        // called after a frame in which the phase, the day, the piece under the
+        // pointer or whether it is paused has changed
+        onChange(tell) { listeners.add(tell); return () => listeners.delete(tell); },
+        // The day of the year in the middle of the crown, from wherever it is
+        // being looked at. Setting it turns the year to that day.
+        get day() { return dayOfSeason(seasonNow()); },
+        set day(value) {
+          settings.day = Number(value) + turnNow() * YEAR_PER_TURN / stride() * YEAR / 4;
+          dirty = true;
+        },
+        // the piece under the pointer, or the one being fallen into
+        get touched() {
+          const p = posed && posed[pick >= 0 ? pick : touch.piece];
+          return p ? { index: p.i, day: dayOfSeason(p.season) } : null;
+        },
+        // The settings that would open another glass just as this one is now.
+        get opening() {
+          const time = phase === "broken" ? Math.min(getTime(), BREAK + 1.5) : getTime(); // time to look round before it falls
+          const turn = mix(stroll(time), FROM, ramp(0.3, 1, depth())), day = dayOfSeason(seasonNow()) + turn * YEAR_PER_TURN * YEAR / 4;
+          return { ...settings, hit: settings.hit.slice(), time, day: ((day - 1) % YEAR + YEAR) % YEAR + 1 };
+        },
+        // hold everything still for a while, without counting as paused
+        get resting() { return resting; },
+        set resting(value) { setResting(value); },
+        strike: (x, y) => strike(x, y),
+        fall: index => fall(index),
+        look,
+        steady,
+        tilt,
+        // keep the glass clear of anything laid over the picture: top right bottom left, px
+        set inset(value) { inset = value.slice(); dirty = true; },
+        get inset() { return inset.slice(); },
+        get pieces() { return posed ? posed.map(p => ({ index: p.i, at: p.c, depth: p.depth, alpha: p.alpha, splinter: p.s.splinter, radius: p.s.ri, day: p.s.splinter ? null : dayOfSeason(p.season) })) : []; },
+        pieceAt,
+        paneAt,
+        get stats() {
+          return { level, fit: picture.fit, width: size.w, height: size.h, samples: picture.samples, format: picture.format, leaves: tree.count, twigs: tree.twigs, whole: glass ? glass.whole : 1, fill: frame.fill, shift: frame.shift.slice() };
+        },
+        step(dt) { advance(dt * settings.speed); follow(dt); },
+        draw: (every = true) => draw(every),
+        destroy() {
+          cancelAnimationFrame(raf);
+          if (watcher) watcher.disconnect();
+          removeEventListener("pointermove", onMove);
+          surface.removeEventListener("pointerdown", onDown);
+          surface.removeEventListener("click", onClick);
+          removeEventListener("pointerup", onUp);
+          removeEventListener("pointercancel", onUp);
+          document.documentElement.removeEventListener("pointerleave", onLeave);
+          if (tilting) removeEventListener("deviceorientation", onTilt);
+          canvas.removeEventListener("webglcontextlost", onLost);
+          canvas.removeEventListener("webglcontextrestored", onBack);
+          sound.close();
+          const lose = gl.getExtension("WEBGL_lose_context");
+          if (lose) lose.loseContext();
+          if (own) canvas.remove();
+        }
+      };
+    }
+
+    /* ---------------- controls ---------------- */
+
+    const root = document.documentElement;
+    const part = id => document.getElementById(id);
+    const fallback = part("fallback"), controls = part("controls"), hint = part("hint");
+    const dayInput = part("day"), spanInput = part("span"), piecesInput = part("pieces");
+    const pauseButton = part("pause"), strikeButton = part("strike"), soundButton = part("sound"), tiltButton = part("tilt"), moreButton = part("more"), downloadButton = part("download");
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const byTouch = matchMedia("(pointer: coarse)").matches;
+    const tile = params.has("tile"); // the gallery's small window
+    const pinParam = params.get("pin");
+    const pinned = Boolean(pinParam) && Number.isFinite(Number(pinParam));
+    // whether sound is wanted is remembered from one visit to the next
+    const wantsSound = {
+      get() { try { return localStorage.getItem("yearglass-sound") !== "off"; } catch { return true; } },
+      set(on) { try { localStorage.setItem("yearglass-sound", on ? "on" : "off"); } catch { /* not kept, then */ } }
+    };
+    root.classList.toggle("tile", tile);
+
+    let engine;
+    try {
+      engine = createYearglass(canvas, tile
+        ? { interactive: false, sound: false, fill: false, detail: 0.3, pieces: 46, maxDpr: 1.5, quality: 3, time: pinned ? Number(pinParam) : reducedMotion ? 7.6 : 2.4, paused: reducedMotion || pinned }
+        : { sound: wantsSound.get(), time: pinned ? Number(pinParam) : 0, paused: reducedMotion || pinned });
+    } catch (error) {
+      console.error(error);
+      fallback.textContent = "The shader could not compile on this browser: " + error.message;
+    }
+    if (!engine) {
+      if (!tile) fallback.style.display = "grid"; // the gallery has a still of its own
+      return;
+    }
+    root.classList.add("ready");
+
+    const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    function dateOf(day, long) {
+      const date = new Date(Date.UTC(2026, 0, clamp(Math.round(day), 1, 365)));
+      return MONTHS[date.getUTCMonth()].slice(0, long ? undefined : 3) + " " + date.getUTCDate();
+    }
+    const PLAY = "M8 5.5v13l10.5-6.5z", PAUSE = pauseButton.querySelector("path").getAttribute("d");
+    const LOUD = soundButton.querySelector("path").getAttribute("d"), MUTE = LOUD.slice(0, LOUD.indexOf("z") + 1) + "M16 9.5l5 5M21 9.5l-5 5";
+    function label(button, text, icon) {
+      button.querySelector("span").textContent = text;
+      if (icon) button.querySelector("path").setAttribute("d", icon);
+    }
+
+    let into = ""; // the day in the piece being fallen into, as it was when picked
+    let keepHint = 0; // until when the hint stays as it is
+    function show() {
+      const { phase, touched, paused, day, settings } = engine;
+      label(pauseButton, paused ? "Resume" : "Pause", paused ? PLAY : PAUSE);
+      label(strikeButton, phase === "whole" ? "Break" : phase === "broken" ? "Fall in" : "Falling");
+      strikeButton.setAttribute("aria-disabled", phase === "falling");
+      label(soundButton, "Sound", settings.sound ? LOUD : MUTE);
+      soundButton.setAttribute("aria-pressed", settings.sound);
+
+      // the slider follows the year as you walk round, unless it is being held
+      if (!dayInput.matches(":active")) dayInput.value = clamp(Math.round(day), 1, 365);
+      dayInput.setAttribute("aria-valuetext", dateOf(day, true));
+      part("dayOut").value = dateOf(day);
+      spanInput.value = settings.span;
+      part("spanOut").value = settings.span === 0 ? "one day" : settings.span + (settings.span === 1 ? " month" : " months");
+      spanInput.setAttribute("aria-valuetext", part("spanOut").value);
+      piecesInput.value = settings.pieces;
+      part("piecesOut").value = settings.pieces;
+
+      if (phase !== "falling") into = "";
+      else if (!into && touched) into = dateOf(touched.day, true);
+      const press = byTouch ? "Tap" : "Click";
+      hint.dataset.phase = phase;
+      if (performance.now() > keepHint) hint.textContent = engine.resting ? "Resting until you come back"
+        : phase === "whole" ? press + " the glass to break it"
+        : phase === "falling" ? "Into " + into
+        : touched ? "It\u2019s " + dateOf(touched.day, true) + " in this piece. " + press + " to fall in."
+        : "Every piece is the whole tree. " + press + " one to fall in.";
+    }
+    // keep the glass clear of the words and the buttons
+    function layout() {
+      const column = matchMedia("(min-width: 1000px) and (min-height: 480px)").matches;
+      const panel = controls.getBoundingClientRect(), row = strikeButton.getBoundingClientRect();
+      root.style.setProperty("--panel-top", innerHeight - panel.top + "px");
+      engine.inset = column
+        ? [0, 0, 0, panel.right]
+        : [document.querySelector(".masthead").getBoundingClientRect().bottom, 0, innerHeight - row.top + 8 + hint.offsetHeight + 12, 0];
+      engine.draw();
+      root.style.setProperty("--middle", 50 + 50 * engine.stats.shift[0] + "%");
+    }
+
+    // Every change of setting counts as a hand on the glass: it waits.
+    dayInput.addEventListener("input", () => {
+      engine.steady();
+      engine.day = Number(dayInput.value);
+    });
+    spanInput.addEventListener("input", () => {
+      engine.steady();
+      engine.set({ span: Number(spanInput.value) });
+      show();
+    });
+    piecesInput.addEventListener("input", () => {
+      engine.steady();
+      engine.set({ pieces: Number(piecesInput.value) });
+      show();
+    });
+    pauseButton.addEventListener("click", () => {
+      engine.paused = !engine.paused;
+      show();
+    });
+    strikeButton.addEventListener("click", () => {
+      engine.steady();
+      if (engine.phase === "whole") engine.strike();
+      else engine.fall();
+    });
+    soundButton.addEventListener("click", () => {
+      const on = !engine.settings.sound;
+      engine.set({ sound: on });
+      wantsSound.set(on);
+      show();
+    });
+    moreButton.addEventListener("click", () => {
+      const open = controls.classList.toggle("open");
+      moreButton.setAttribute("aria-expanded", open);
+    });
+    if (byTouch && isSecureContext && "DeviceOrientationEvent" in window) {
+      tiltButton.hidden = false;
+      tiltButton.addEventListener("click", async () => {
+        const wanted = tiltButton.getAttribute("aria-pressed") !== "true", on = await engine.tilt(wanted);
+        engine.resting = false; // the phone's own question took the focus
+        tiltButton.setAttribute("aria-pressed", on);
+        if (!wanted || on) return;
+        hint.textContent = "This phone would not share its tilt. Drag to look round.";
+        keepHint = performance.now() + 5000;
+      });
+    }
+
+    if (!tile) {
+      engine.onChange(show);
+      show();
+      layout();
+      new ResizeObserver(layout).observe(controls);
+      addEventListener("resize", layout);
+      // A whole window of moving light is a lot to keep drawing while someone
+      // works in another one, so it rests until they are back. ?bg keeps it going.
+      if (!params.has("bg")) {
+        addEventListener("blur", () => { engine.resting = true; });
+        for (const back of ["focus", "pointerdown"]) addEventListener(back, () => { engine.resting = false; }, true);
+      }
+    }
+
+    /* ---------------- download ----------------
+       Download hands over this glass, set the way it is now, as a page of its
+       own: every section of this very script from the year to the engine,
+       verbatim, so it draws exactly what this page draws, plus its settings. */
+
+    function currentDownload() {
+      return buildDownload(SOURCE, {
+        ...engine.opening,
+        date: dateOf(engine.day, true),
+        phase: engine.phase,
+        from: /^https?:$/.test(location.protocol) ? location.origin + location.pathname : ""
+      });
+    }
+
+    downloadButton.addEventListener("click", () => {
+      const file = currentDownload();
+      const url = URL.createObjectURL(new Blob([file.html], { type: "text/html" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = file.name;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    });
+
+    window.__demo = {
+      engine,
+      get P() { return engine.settings; },
+      get elapsed() { return engine.time; },
+      pin(t) {
+        engine.time = t;
+        engine.paused = true;
+        engine.draw();
+      },
+      step(dt, steps) {
+        const n = steps == null ? 1 : steps;
+        for (let i = 0; i < n; i++) engine.step(dt);
+        engine.draw();
+        return engine.time;
+      },
+      // the file Download would hand over, without saving it
+      download: currentDownload,
+      draw: engine.draw,
+      // for the tests
+      live: () => engine.draw(false),
+      growTree,
+      breakGlass,
+      framePane,
+      createGlassSound
+    };
+
+    /* ---------------- download page ----------------
+       Source text and settings in, a standalone page out. Nothing here
+       touches the page, so a test can run it on the file as it sits. */
+
+    // The lines from the one holding `from` up to the one holding `to`.
+    function sourceBetween(source, from, to) {
+      const start = source.indexOf(from);
+      const end = start < 0 ? -1 : source.indexOf(to, start);
+      if (end < 0) throw new Error("Yearglass: a section marker is missing from the page source");
+      return source.slice(source.lastIndexOf("\n", start) + 1, source.lastIndexOf("\n", end) + 1);
+    }
+
+    function buildDownload(source, look) {
+      const code = sourceBetween(source, "/* ---------------- the year ----------------", "/* ---------------- controls ----------------");
+      const num = (value, digits) => String(Number(Number(value).toFixed(digits)));
+      const rows = [
+        ["day", num(look.day, 1), "of the year, in the middle of the crown: 1 to 365"],
+        ["span", num(look.span, 1), "months from one side of the crown to the other, 0 to 12"],
+        ["pieces", num(look.pieces, 0), "about how many it breaks into, 12 to 160"],
+        ["speed", num(look.speed, 2), "0 holds still, 2 runs twice as fast"],
+        ["sound", String(Boolean(look.sound)), "the glass sounds when someone breaks it; by itself it is silent"],
+        ["auto", String(Boolean(look.auto)), "breaks and falls by itself while nobody touches it"],
+        ["interactive", String(Boolean(look.interactive)), "looks round with the pointer; a click breaks it or falls in"],
+        ["fill", JSON.stringify(look.fill), 'true makes the screen the glass; "auto" does that on phones'],
+        ["detail", num(look.detail, 2), "how many of its 89,500 leaves it grows, up to 1"],
+        ["hit", "[" + look.hit.map(v => num(v, 6)).join(", ") + "]", "where it was last struck, -1 to 1 each way"],
+        ["seed", num(look.seed, 0), "how it broke; another number breaks it another way"],
+        ["piece", num(look.piece, 0), "which piece it falls into; -1 leaves that to the glass"],
+        ["time", num(look.time, 2), "seconds into its loop; it opens where you left it"]
+      ];
+      const lines = rows.map(([key, value], i) => "    " + key + ": " + value + (i < rows.length - 1 ? "," : ""));
+      const width = Math.max(...lines.map(line => line.length)) + 2;
+      const settings = lines.map((line, i) => line.padEnd(width) + "// " + rows[i][2]).join("\n");
+      const state = { whole: "whole", broken: "in pieces", falling: "falling into one of its pieces" }[look.phase];
+      const left = look.date + " in the middle of the crown, " + num(look.pieces, 0) + " pieces, " + state;
+      const from = look.from ? "\n  From " + look.from : "";
+
+      // In the header for readers, and atop the engine so it travels with copies.
+      const notice = "Copyright (c) 2026 Jason Adams. Released under the MIT License: https://opensource.org/license/mit";
+
+      // "<\/script>" and "<\!--" keep this page's own script from ending early.
+      const html = `<!doctype html>
+<\!--
+  Yearglass: one tree in a pane of glass, with the whole year in its
+  branches. Walk round it and the seasons move across. Break it and every
+  piece still holds the whole tree, on a day of its own; fall into one and
+  you are standing in front of the glass again. WebGL 2, with the tree, the
+  light and the sound all worked out in this file: no images, no recordings,
+  no libraries.
+
+  ${notice}
+
+  Set the way you left it: ${left}.${from}
+
+  Open this file in a browser and the glass fills the window. Its settings
+  are in YEARGLASS below: change any of them and reload.
+
+  To run it on a page of your own, copy the first two scripts below into
+  that page, then point the glass at an element:
+
+    <div id="hero" style="height: 70vh">Your words, in front of the glass</div>
+    <script>
+      const glass = Yearglass(document.getElementById("hero"), YEARGLASS);
+    <\/script>
+
+  It fills the element from behind whatever the element holds. Hand it a
+  canvas instead and it draws into that, at the size your CSS gives it.
+  It rests while paused or scrolled out of sight, and holds still for
+  anyone whose system asks for reduced motion.
+
+  Yearglass returns a controller for the glass as it runs:
+    glass.strike(0.2, 0.1)      breaks it there, -1 to 1 from its middle
+    glass.fall()                falls into a piece, or into the one you number
+    glass.day = 120             turns the year to that day
+    glass.set({ pieces: 40 })   changes any setting but detail and time
+    glass.time = 7              goes to that second of its loop
+    glass.paused = true         holds the moment
+    glass.onChange(tell)        calls tell when its phase or day changes
+    glass.destroy()             stops it and lets go of the canvas
+  Where WebGL 2 is missing it returns null and leaves the page as it was.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#04050a" />
+  <title>Yearglass · Broken Hologram</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #04050a; }
+    #glass { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    p { margin: 24px; color: #eef1f7; font: 16px/1.5 system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+  <canvas id="glass" role="img" aria-label="A tree inside a pane of glass, in blossom at one side of its crown, green, then gold, then bare and snowy at the other"></canvas>
+
+  <script>
+  // The settings. Yearglass reads them as it starts; glass.set() changes them after.
+  const YEARGLASS = {
+${settings}
+  };
+  <\/script>
+
+  <script>
+  // Yearglass. ${notice}
+  // The engine. Yearglass(element, settings) hangs a pane there and returns its controller.
+  window.Yearglass = (() => {
+    "use strict";
+
+${code}    return createYearglass;
+  })();
+  <\/script>
+
+  <script>
+  const glass = Yearglass(document.getElementById("glass"), YEARGLASS);
+  if (!glass) document.body.insertAdjacentHTML("beforeend", "<p>Yearglass needs WebGL 2, which this browser does not have or has switched off.</p>");
+  <\/script>
+</body>
+</html>
+`;
+      return { name: "yearglass.html", html };
+    }
+  })();
+  </script>
+</body>
+</html>

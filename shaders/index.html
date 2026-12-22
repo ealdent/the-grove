@@ -25,6 +25,7 @@
       --blood: #e5484d;
       --sun: #e8b86a;
       --signal: #ec7b35;
+      --year: #ffb2c8;
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -190,6 +191,26 @@
       }
     }
 
+    /* 08 shows its still until its own canvas is ready, WebGL or not */
+    .exp[data-shader="year"] .exp-still {
+      display: block;
+      background:
+        radial-gradient(13% 27% at 34% 47%, #f3a2bd 0%, transparent 100%),
+        radial-gradient(14% 31% at 45% 41%, #6fae3c 0%, transparent 100%),
+        radial-gradient(15% 32% at 57% 43%, #ee8f1c 0%, transparent 100%),
+        radial-gradient(12% 26% at 68% 49%, #b9d4f5 0%, transparent 100%),
+        radial-gradient(33% 9% at 51% 83%, #40602a 0%, transparent 100%),
+        radial-gradient(90% 120% at 50% 50%, #10152a 0%, #05060c 70%);
+    }
+    .exp-window iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      pointer-events: none;
+    }
+
     .exp-body {
       display: flex;
       flex-direction: column;
@@ -297,8 +318,8 @@
       Experiments written straight against the GPU — frames that burn, type,
       grow, drift, bleed, and catch the light around whatever they are given.
       <em>Everything glowing on this page is computed live:</em> the dark behind this
-      text and every window below share a single canvas, one shader program per
-      experiment.
+      text and the first seven windows share a single canvas, one shader program per
+      experiment. The eighth keeps a canvas of its own, since it has to break.
     </p>
 
     <div class="exp-grid">
@@ -406,6 +427,21 @@
           </span>
         </span>
       </a>
+
+      <a class="exp" href="yearglass-shader-demo.html" data-shader="year" style="--accent: var(--year)">
+        <span class="exp-window"><span class="exp-still"></span></span>
+        <span class="exp-body">
+          <span class="exp-no">EXPERIMENT 08</span>
+          <h2>Yearglass</h2>
+          <p>One tree in a pane of glass, with the whole year across its crown. Break it
+             and every piece still holds the whole tree, on a day of its own. Fall into
+             one and you are standing in front of the glass again.</p>
+          <span class="exp-foot">
+            <span class="exp-open">Open experiment &rarr;</span>
+            <span class="exp-meta">89,500 leaves &middot; no images</span>
+          </span>
+        </span>
+      </a>
     </div>
 
     <footer>
@@ -422,6 +458,37 @@
     const canvas = document.getElementById("gl");
     const hud = document.getElementById("hud");
     const glState = document.getElementById("glState");
+
+    // 08 breaks into pieces that each hold a picture, more than the shared
+    // canvas can do in passing. Its window is the demo itself with everything
+    // but the glass put away, loaded once the card comes near.
+    {
+      const card = document.querySelector('.exp[data-shader="year"]');
+      const pane = card.querySelector(".exp-window");
+      const frame = document.createElement("iframe");
+      frame.src = "yearglass-shader-demo.html?tile";
+      frame.tabIndex = -1;
+      frame.setAttribute("aria-hidden", "true");
+      new IntersectionObserver((entries, watcher) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        watcher.disconnect();
+        pane.append(frame);
+      }, { rootMargin: "500px" }).observe(card);
+      const glass = () => (frame.contentWindow && frame.contentWindow.__demo || {}).engine;
+      if (!reducedMotion) {
+        // a mouse cracks it where it comes in, and then looks round it
+        card.addEventListener("pointerenter", event => {
+          const at = pane.getBoundingClientRect(), engine = event.pointerType === "mouse" && glass();
+          const hit = engine && engine.paneAt(event.clientX - at.left, event.clientY - at.top);
+          if (hit) engine.strike(...hit);
+        });
+        card.addEventListener("pointermove", event => {
+          const at = pane.getBoundingClientRect(), engine = event.pointerType === "mouse" && glass();
+          if (engine) engine.look((event.clientX - at.left) / at.width * 2 - 1, 1 - (event.clientY - at.top) / at.height * 2);
+        });
+        card.addEventListener("pointerleave", () => { if (glass()) glass().look(null); });
+      }
+    }
 
     const gl = canvas.getContext("webgl", {
       alpha: false, antialias: false, depth: false, stencil: false,
@@ -1522,7 +1589,7 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     }
 
-    const cards = [...document.querySelectorAll(".exp")].map(el => ({
+    const cards = [...document.querySelectorAll('.exp:not([data-shader="year"])')].map(el => ({
       el,
       window: el.querySelector(".exp-window"),
       shader: el.dataset.shader,
@@ -1557,7 +1624,7 @@
     let frames = 0, fpsStamp = performance.now(), fps = 0, lastHud = "";
     const programCount = Object.keys(programs).length + 1; // + Signal Swell
     function updateHud() {
-      const html = `1 canvas &middot; ${programCount} programs &middot; <b>${canvas.width}&times;${canvas.height}px</b>` +
+      const html = `canvas <b>${canvas.width}&times;${canvas.height}px</b> &middot; ${programCount} programs` +
         (reducedMotion ? " &middot; still frame" : ` &middot; <b>${fps}</b> fps`);
       if (!lost && html !== lastHud) hud.innerHTML = lastHud = html;
     }
