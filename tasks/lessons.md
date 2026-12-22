@@ -468,3 +468,6 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
   every scale, between scales and after pans; a count of disc pixels only shows it is drawn.
 - For an evolution game, follow one species through the fastest playable speed. Check how long its identity survives, how it can change after the last preset stage, and whether changing a terrain feature actually changes an encounter.
 - Check creature scale against narrow passages and mature, crowded schools at normal zoom. Keep journal portraits large enough to inspect independently of swimming size.
+
+## Silent testing (2026-12-22, UNCIRCULATED demo video)
+- Jason asked me to mute while working: my headless Chrome was playing the game's sound through his speakers. Launch every test browser with `--mute-audio`; these games start their own audio on load. Check sound through an `OfflineAudioContext` or as files, never aloud, and leave the Mac's system volume alone.
