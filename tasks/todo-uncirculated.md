@@ -155,3 +155,25 @@ the score are byte-identical, the mix differs by less than -170 dB, and two reca
 - The level of detail depends on how the camera arrived, so give each page whole shots, not slices of one.
 
 **Not verified:** nobody has listened to the mix (it was judged by measurement), and X's own encode has not been seen.
+
+## Side by side with Opus 4.6, for X (2026-12-22)
+
+A 22.5 s, 1080p60 film: two of Opus 4.6's games and UNCIRCULATED in equal windows, on the same key presses. It is in
+`svg-forest/opus-4.6-vs-5.6-video/`; the README there says how it works and what is staged. No game file was changed.
+
+- [x] One hand-stepped clock and real key events for all three published games
+- [x] Four walks through UNCIRCULATED by keys alone, recorded and repeatable, the longest to the eleventh Counter
+- [x] The split screen, the key, the words; the new window opens over the old one at bar 14
+- [x] The first film's waltz cut to 21 bars; the game's own sounds on the frames where it made them
+- [x] Checks: two captures and two composes agree on every frame; cuts, flashes, loudness, each sound against the score
+
+**Measured on the finished file:** 1,350 frames, 22.500 s, 46.1 MB; cuts on bars 9, 12 and 13; at most 1 flash a second
+(the limit is 3); -13.8 LUFS, peak -1.2 dB. All four walks re-record to the same keys.
+
+**Worth remembering**
+
+- After resizing a page, wait for its own resize event. A fixed 30 ms was too short for ten of the 38 growing frames.
+- Two movements that nearly cancel look like a wobble. One curve now drives the last turn, tilt and shift of centre.
+- Showing the note drops the game's pointer capture, so a drag that is under way stops.
+
+**Not verified:** nobody has listened to the mix, and X's own encode has not been seen.

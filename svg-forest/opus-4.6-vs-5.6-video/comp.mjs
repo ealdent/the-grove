@@ -1,0 +1,10 @@
+// the split screen, from the two halves. node comp.mjs <first> <last> <step> <in> <out>   (frames of the film)
+import { openPage, file } from '../uncirculated-trailer/cdp.mjs'; import { N, winAt, SHOTS } from './film.mjs'; import fs from 'node:fs'; import path from 'node:path';
+const [, , a = '0', b = String(N - 1), st = '1', inD = 'f', out = 'c'] = process.argv, W = +(process.env.WORKERS || 4), Q = +(process.env.Q || 97), t0 = Date.now(); fs.mkdirSync(out, { recursive: true });
+const J = []; for (let f = +a; f <= +b; f += +st) J.push(f); const has = (s, f) => { const p = path.resolve(`${inD}/${s}/${String(f).padStart(5, '0')}.jpg`); return fs.existsSync(p) ? 'file://' + p : ''; }; let n = 0, miss = 0;
+const near = (s, f) => { for (let d = 0; d < 40; d++) { const u = has(s, f - d); if (u) return u; if (process.env.STRICT) break; } return ''; };
+await Promise.all(Array.from({ length: Math.min(W, J.length) }, async (_, w) => { const p = await openPage({ w: 1920, h: 1080, dpr: 1 }); await p.goto(file('split.html'), 300);
+  await p.eval(`(() => { let i = 0; const e = document.createElement('i'); e.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;z-index:99999;pointer-events:none;background:#000;opacity:.004'; document.documentElement.append(e); setInterval(() => { e.style.left = (i++ & 1) + 'px'; }, 12); })()`);
+  for (let j = w * Math.ceil(J.length / W); j < Math.min(J.length, (w + 1) * Math.ceil(J.length / W)); j++) { const f = J[j], [cw, ch] = winAt(f), l = cw < 1280 ? near('L', f) : '', r = near('R', f); if (!r || (cw < 1280 && !l)) miss++; await p.eval(`C.at(${f}, ${JSON.stringify(l)}, ${JSON.stringify(r)}, ${cw}, ${ch})`); const s = await p.send('Page.captureScreenshot', { format: 'jpeg', quality: Q }); fs.writeFileSync(`${out}/${String(f).padStart(5, '0')}.jpg`, Buffer.from(s.data, 'base64')); n++; }
+  if (p.errors.length) { console.log('ERR', p.errors.slice(0, 2).join('\n')); process.exitCode = 1; } await p.close(); }));
+console.log(n, 'frames,', miss, 'without a picture,', ((Date.now() - t0) / 1000).toFixed(0) + ' s');

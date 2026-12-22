@@ -1,9 +1,9 @@
-# glitches, flashes and sync, measured on the finished file. review.py out/uncirculated-x-1080p60.mp4
+# glitches, flashes and sync, measured on the finished file. review.py out/uncirculated-x-1080p60.mp4 [the bars it cuts on, with commas]
 import subprocess, numpy as np, sys
 f=sys.argv[1]; W,H=192,108; BAR=180/168
 v=np.frombuffer(subprocess.run(['ffmpeg','-v','error','-i',f,'-vf',f'scale={W}:{H}:flags=area,format=rgb24','-f','rawvideo','-'],capture_output=True).stdout,np.uint8).reshape(-1,H,W,3).astype(np.float32)
 n=len(v); Y=v@np.array([.2126,.7152,.0722],np.float32); d=np.abs(np.diff(Y,axis=0)).mean((1,2)); print('frames',n)
-cuts=[b*BAR*60 for b in (4,4+1/3,4+2/3,6,7,8,9,10,12,13,14,15,17,18,18+2/3,19,19+2/3,20,20+2/3,21,21+2/3,23)]; cutf=[int(np.ceil(c-1e-6)) for c in cuts]
+cuts=[b*BAR*60 for b in map(float,sys.argv[2].split(","))] if len(sys.argv)>2 else [b*BAR*60 for b in (4,4+1/3,4+2/3,6,7,8,9,10,12,13,14,15,17,18,18+2/3,19,19+2/3,20,20+2/3,21,21+2/3,23)]; cutf=[int(np.ceil(c-1e-6)) for c in cuts]
 print('cuts: planned frame / measured jump'); print(' '.join(f'{c}:{d[c-1]:.0f}' for c in cutf))
 big=[i+1 for i in range(len(d)) if i+1 not in cutf and d[i]>6 and d[i]>2.2*np.median(d[max(0,i-6):i+7])]; print('unplanned jumps:',[(i,round(float(d[i-1]),1)) for i in big])
 # flashes: WCAG general flash: pairs of opposing changes of >=10% relative luminance (darker one < .8) over a quarter of any 10-degree field; here: in 144 blocks each averaged, over 25 % of the picture, per second

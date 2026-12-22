@@ -17,7 +17,9 @@ A 30 s, 1080p60 film of [UNCIRCULATED](../opus-5.6-max-svg-forest.html), Opus 5.
 - **The film.** `timeline.js` is all of it: `D.at(t)` draws the picture for a time and depends on nothing else, so any frame can be made on its own.
 - **Frames.** `capture.mjs` drives headless Chrome at 1280×720 CSS and DPR 1.5. Slow shots are one exposure a frame. The dive, the run, the lamp, the train and the way out are eight exposures in a half-open shutter, averaged, which gives real motion blur.
 - **Score.** `score.py` cuts one Eleven Music take to 28 bars. It takes out the 0.4 % by which the take runs fast after the drop, and brings the music box back at the end.
-- **Mix.** `mix.py` adds the drums, claps, neon, splat, cup, tear, pencil and switch, all made in the script; the eight effects in `sfx/`; and the game's own footsteps, bells, till, wind and train, which `gsounds.mjs` renders offline. Nothing human is heard before the lamp.
+- **Mix.** `mix.py` adds the drums, claps, neon, splat, cup, tear, pencil and switch, all made in `kit.py`; the eight effects in `sfx/`; and the game's own footsteps, bells, till, wind and train, which `gsounds.mjs` renders offline. Nothing human is heard before the lamp.
+
+The [side-by-side film](../opus-4.6-vs-5.6-video/) uses the Chrome driver, director, score take, effects, `kit.py`, encoder and checks from here.
 
 `music/plan.json` and `sfx/prompts.json` are what ElevenLabs was asked for. The take is seed 99 of that plan.
 

@@ -7,7 +7,7 @@ def rd(pat,start=0):
 blk=lambda d: d.reshape(len(d),9,15,16,15).mean((2,4)).reshape(len(d),-1)
 t=np.arange(1800)/60; multi=((t>=1.3)&(t<4*BAR))|((t>=9*BAR-1e-6)&(t<12*BAR-1e-6))|((t>=17*BAR-1e-6)&(t<18*BAR-1e-6))|((t>=24*BAR)&(t<25.35*BAR))
 with cf.ThreadPoolExecutor() as ex:
-    fa,fb=ex.map(lambda d: rd(f'{d}/%05d.jpg'),(A,B)); m=blk(np.abs(fa-fb)).max(1); bad=[i for i in np.where(~multi & (m>2.5))[0]]
+    fa,fb=ex.map(lambda d: rd(f'{d}/%05d.jpg'),(A,B)); multi=multi if len(fa)==1800 else np.zeros(len(fa),bool); m=blk(np.abs(fa-fb)).max(1); bad=[i for i in np.where(~multi & (m>2.5))[0]]
     print('single exposures compared:',int((~multi).sum()),' disagree:',[(int(i),round(float(m[i]),1)) for i in bad])
     if SUB:
         runs=sorted(os.listdir(SUB)); out=[]
