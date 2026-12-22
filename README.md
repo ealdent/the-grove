@@ -109,6 +109,7 @@ A collection of games, tools, and experiments built with AI — hosted on GitHub
 - **[Luminous Depths](svg-forest/opus-4.6-svg-forest.html)** — Explore bioluminescent caverns. Discover glowing caves and hidden underground wonders. (*Opus 4.6*)
 - **[LUMENGROVE](svg-forest/opus-4.8-svg-forest.html)** — Wander a twilight alien grove of glowing mushrooms, faceted crystal spires, and drifting spore-jellies beneath twin moons. (*Opus 4.8*)
 - **[THE CHOIRWOOD](svg-forest/opus-5-ultra-svg-forest.html)** — Wander the stretched vellum of a drum the size of a country, where gramophone bells, organ pipes and humming tuning forks took root instead of trees—and the skin rings out beneath every step. (*Opus 5 Ultra*)
+- **[UNCIRCULATED](svg-forest/opus-5.6-max-svg-forest.html)** — A whole country, engraved on one banknote that nobody ever spent. Carry it through the Counters, let it get folded, coffee-ringed and torn, and light the lamp to meet the people the Bank ordered left out. (*Opus 5.6 Max*)
 - **[Bioluminescent Deep Sea Drift](svg-forest/sonnet-4.6-svg-forest.html)** — Dive into the dark depths. Explore glowing underwater worlds and mysterious sea creatures. (*Sonnet 4.6*)
 - **[CANDYFALL](svg-forest/sonnet5xhigh-svg-forest.html)** — Wander an endless candy-coated dreamscape of swirling lollipop trees, gumdrop groves, and peppermint spires beneath a cotton-candy sky. (*Sonnet 5 xHigh*)
 
