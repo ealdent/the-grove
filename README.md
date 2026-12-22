@@ -79,6 +79,7 @@ A collection of games, tools, and experiments built with AI — hosted on GitHub
 - **[Actias](rail-shooter/fable-5-ultra-rail-shooter.html)** — You are the last luna moth, seven nights old, flying the drowned road to the Moon. Snuff the lying lights, slip the webs and wires — and do not trust the lighthouse. (*Fable 5 Ultra*)
 - **[Gildwake](rail-shooter/gpt-5.6-sol-ultra-rail-shooter.html)** — Ride a restoration brush across a falling porcelain world — bind living cobalt with gold, dodge unbreakable relief, and outrun the fracture. (*GPT-5.6 Sol Ultra*)
 - **[The Gauntlet](rail-shooter/inkling-2-mini-varloop-5-max-rail-shooter.html)** — You are the last lamp-lighter, burning a salvage-glider down the Rift toward the Motherlight. Dodge the spires, carve the Murk, and sever the Drowned Maw-King. (*Inkling 2 Mini Varloop 5 Max*)
+- **[Still Life with Fly](rail-shooter/opus-5.6-max-rail-shooter.html)** — You are the fly in a Dutch still life of 1661, and whatever stops moving in here turns to paint. Throw lead white at the lemon, the lobster, the toad and the skull — and get out by the window that shines in every glass. (*Opus 5.6 Max*)
 - **[Weftrunner](rail-shooter/opus-5-ultra-rail-shooter.html)** — The world is a cloth on the Great Loom. Fly the weft toward the Beam, stitch down the moths eating it, and outrun the unravelling closing from behind. (*Opus 5 Ultra*)
 - **[Redline Ascent](rail-shooter/redline-ascent/)** — Blast through a scorched pseudo-3D wasteland. Thread ruined arches, crush attack waves, and manage your weapon heat. (*Multiple*)
 
