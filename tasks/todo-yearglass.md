@@ -53,7 +53,7 @@ are in front of the unbroken pane again.
 - [x] Tests: download, glass geometry, page scripts parse
 - [x] Live proof: Chrome (desktop, phone + touch), Firefox, WebKit, Mobile Safari, reduced motion,
       no WebGL, context loss, seam, frame times, whole gallery
-- [ ] Commit, push, check the live page once
+- [x] Commit (ced6eb2), push, check the live page once
 
 ## Review
 
@@ -82,6 +82,13 @@ Chrome 159 headless on the Mac's own GPU unless a row says otherwise.
 
 Console and network: no errors, no failed requests, nothing asked for but the page.
 Node: 60 of 60 across the shader pages, 13 of them new.
+
+Published (GitHub Pages, checked once): the live page and gallery are byte for byte
+the commit. In the gallery the card plays and opens the page; on the page a click
+breaks the glass, a click on a piece falls into it, and it lands in front of a whole
+pane. The page asks for itself and its own sound thread, nothing else. The one 404 is
+the favicon no page here has; the random-address requests Chrome shows on this Mac
+are its VPN's, and Stillroom Shaft gets the same ones.
 
 ### Faults found on the way, all fixed
 - The room's reverb was made at a fixed 44.1 kHz. A browser refuses that on a 48 kHz
