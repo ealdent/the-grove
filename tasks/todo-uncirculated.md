@@ -131,3 +131,27 @@ turns. Holding W goes through its middle after 13 seconds, from any moment you p
 
 **Not verified:** a real iPhone or Android phone. Touch was tested with synthetic events in Chrome, and
 rendering in the system's WebKit on a Mac.
+
+## Demo video for X (2026-12-22)
+
+A 30 s, 1080p60 film with sound, for posting on X. The film and everything that made it are in
+`svg-forest/uncirculated-trailer/`; the README there says how it works and what is staged.
+
+- [x] A director inside the game's closure, so that a frame depends only on its time
+- [x] The story: the note, no persons, the lamp, the people, every spending leaves a mark, spend it
+- [x] A waltz at 168 bpm, cut to 28 bars; every cut on a bar or a beat; music from the first frame, no black
+- [x] Capture, motion blur on the fast shots, mix, master, encode
+- [x] Checks: cuts, jumps, flashes, loudness, each sound against the score, an imitation of X's compression
+- [x] Pipeline moved out of `tmp/` and built from the published game
+
+**Measured on the finished file:** 1,800 frames, 30.000 s, 24 Mbit/s; all 22 cuts on their planned frames; at most
+2 flashes a second (the limit is 3); -14.3 LUFS, true peak -1.1 dB. Rebuilt from the committed folder, the page and
+the score are byte-identical, the mix differs by less than -170 dB, and two recaptured shots differ by 0.001 of 255.
+
+**Worth remembering**
+
+- Chrome drew one exposure in 5,475 as a scrambled 3x3 repeat. The jump check flagged it and I first took it for neon
+  flicker. Look at every flagged frame.
+- The level of detail depends on how the camera arrived, so give each page whole shots, not slices of one.
+
+**Not verified:** nobody has listened to the mix (it was judged by measurement), and X's own encode has not been seen.
