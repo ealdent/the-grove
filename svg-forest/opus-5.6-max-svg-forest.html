@@ -1694,12 +1694,15 @@ if (matchMedia('(pointer: coarse)').matches) document.body.classList.add('touch'
 
 /* ---- walking ---- */
 const EYE = 1.78, me = { v: 0, w: 0, foot: 0, step: 0, gy: null, bob: 0 };
+let aim = 0;                                                                         // the first steps lead to the first Counter, unless the walker turns
+function aimStep(dt) { if (me.w || look.id !== null || look.vx) aim = 0; if (aim <= 0) return; aim -= dt; cam.yaw += (atan2(threadX(COUNTER_0) - cam.x, COUNTER_0 - cam.z) - cam.yaw) * (calm.matches ? 1 : 1 - exp(-dt * 3 * smooth(0, .9, 2.6 - aim))); }
 function walkStep(dt) {
   const run = keys.has('run'), f = clamp((keys.has('f') ? 1 : 0) - (keys.has('b') ? 1 : 0) + stick.l, -1, 1), t = clamp((keys.has('r') ? 1 : 0) - (keys.has('l') ? 1 : 0) + stick.r, -1, 1);
   const top = f < 0 ? 2.9 : run ? 8.4 : 4.6; me.v += (f * top - me.v) * (1 - exp(-dt * (f ? 6 : 8))); if (abs(me.v) < .01 && !f) me.v = 0;
   const turn = sign(t) * abs(t) ** 1.4 * 1.75; me.w += (turn - me.w) * (1 - exp(-dt * 9)); if (abs(me.w) < .002 && !t) me.w = 0; cam.yaw += me.w * dt;
   if (look.id === null && look.vx) { cam.yaw += look.vx; look.vx *= exp(-dt * 9); if (abs(look.vx) < .0004) look.vx = 0; }
   if (look.id === null) { look.hold = (look.hold || 0) - dt; if (look.hold < 0 && abs(me.v) > .6) cam.pitch += (.02 - cam.pitch) * (1 - exp(-dt * .9)); }   // walking brings the eyes back to the road
+  aimStep(dt);
   if (me.v) {
     const s = me.v * dt, ox0 = cam.x, oz0 = cam.z; cam.x += sin(cam.yaw) * s; cam.z += cos(cam.yaw) * s; collide(ox0, oz0); const d = hypot(cam.x - ox0, cam.z - oz0); story.walked += d;
     const was = me.foot; me.foot += d / (run ? 2.05 : 1.62); if (floor(was) !== floor(me.foot)) sound.step(min(1, story.n / 11), run);
@@ -1830,8 +1833,8 @@ function drawNote() {
   if (seen.includes('fold')) crease(W * .5, 0, W * .5, H, 1, 1); if (seen.includes('creases')) { crease(W * .25, 0, W * .25, H, 2, .8); crease(W * .75, 0, W * .752, H, 3, .8); crease(0, H * .5, W, H * .5, 4, 1); crease(W * .02, H * .2, W * .3, H * .02, 5, .7); } if (seen.includes('tear')) { crease(W * .4, 0, W * .43, H, 6, 1.7); for (const y of [.13, .55, .9]) stamp(MARKS.tear(0).find(q => q.make).make, .412, y, .06, 3); for (const q of marks.splice(before)) q.g.remove(); }
 }
 let noteUp = true;
-function openNote() { noteUp = true; playing = false; letGo(); document.body.classList.remove('play'); noteE.inert = false; drawNote(); noteE.classList.remove('away'); noteE.classList.add('back'); lampTo(false); dress(); goE.focus({ preventScroll: true }); }
-function closeNote() { if (!noteUp) return; noteUp = false; playing = begun = true; noteE.classList.remove('back'); noteE.classList.add('away'); noteE.inert = true; document.body.classList.add('play'); dress(); if (document.activeElement) document.activeElement.blur(); sound.start(); wake(); }
+function openNote() { noteUp = true; playing = false; aim = 0; letGo(); document.body.classList.remove('play'); noteE.inert = false; drawNote(); noteE.classList.remove('away'); noteE.classList.add('back'); lampTo(false); dress(); goE.focus({ preventScroll: true }); }
+function closeNote() { if (!noteUp) return; noteUp = false; if (!begun) aim = 2.6; playing = begun = true; noteE.classList.remove('back'); noteE.classList.add('away'); noteE.inert = true; document.body.classList.add('play'); dress(); if (document.activeElement) document.activeElement.blur(); sound.start(); wake(); }
 goE.addEventListener('click', closeNote);
 const openHelp = () => { if (!noteUp) openNote(); };
 const ending = () => { if (!noteUp) openNote(); };
@@ -1954,7 +1957,7 @@ buildSymbols(); { const r = stream(9), Pf = []; for (let i = 0; i < 9; i++) Pf.p
 installSymbols(); buildLetters(); buildClouds(); buildSeal(); seal.az = letters.seal;
 pal = dayPal(0); setLevel(params.has('q') ? +params.get('q') : coarse() ? 2 : 0); paintBands(); paintSky(0);
 cam.pitch = .02; me.gy = groundAt(cam.x, cam.z); eyes(); resize(); vx = 1; addEventListener('resize', resize); gather(true); render();
-if (params.has('nointro')) { closeNote(); vx = 0; noteE.style.transition = 'none'; }
+if (params.has('nointro')) { closeNote(); vx = aim = 0; noteE.style.transition = 'none'; }
 if (!params.has('manual')) { raf = requestAnimationFrame(frame); if (!document.hasFocus() && !bg && document.hidden) pause(); }
 if (params.has('test')) window.UC = { ready: performance.now(), cam, V, stat, render, step, story, lamp, gov, me, near: () => near, folk: () => folkNear, level: () => level, setLevel, pay, counterZ, tx: threadX, landH, sound, stick, marks, openNote, closeNote, pal: n => { pal = dayPal(n); paintBands(); paintSky(lamp.sky); }, light: u => { lamp.on = !!u; lamp.x = u ? L1 : L0; lamp.sky = u; lampAt.fill(u); paintBands(); paintSky(u); document.body.classList.toggle('lamp', !!u); if (u) gatherFolk(); }, tp: (x, z, yaw = 0, pitch = 0, t) => { cam.x = x; cam.z = z; cam.yaw = yaw; cam.pitch = pitch; if (t !== undefined) clock = t; me.gy = groundAt(x, z); eyes(); gather(true); if (lamp.on) gatherFolk(); render(); drawMarks(0); } };
 

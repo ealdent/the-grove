@@ -94,7 +94,7 @@ Collectors' grades run: Uncirculated, About Uncirculated, Extremely Fine, Very F
 
 ## Review
 
-**Built:** one 225 KB HTML file, no canvas, no WebGL, no images, no outside requests. Eleven spendings take
+**Built:** one 226 KB HTML file, no canvas, no WebGL, no images, no outside requests. Eleven spendings take
 about seven minutes on foot; after the ending the walk goes on for as long as you like in any direction.
 
 **Measured on the shipped file (headless Chrome with the real GPU, one real-time walk each):**
@@ -123,6 +123,11 @@ about seven minutes on foot; after the ending the walk goes on for as long as yo
   A model of eleven devices caught what a fast machine cannot show.
 - A second finger never makes a `click`, so HUD buttons were dead while a thumb was on a stick.
 - Putting the lamp out within a second of a spending lost the mark.
+
+**Found on the live page, after the first push:** holding W and nothing else never reached a Counter. The first
+one stands 8 degrees to the right of the start, and all my scripted walks steered along the path, so none of them
+showed it. The view now settles onto the first Counter while the note opens, and lets go as soon as the player
+turns. Holding W goes through its middle after 13 seconds, from any moment you press Walk in.
 
 **Not verified:** a real iPhone or Android phone. Touch was tested with synthetic events in Chrome, and
 rendering in the system's WebKit on a Mac.
