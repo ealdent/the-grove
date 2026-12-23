@@ -65,7 +65,7 @@ Morning, Unfinished Mountains.
       flicker frames and layer count; WebKit and Gecko
 - [x] Independent review and fixes
 - [x] Index tile, README line, gallery-order test
-- [ ] Commit, push to main, check the live page
+- [x] Commit, push to main, check the live page
 
 ## Review
 
@@ -89,6 +89,9 @@ now 0), and one walked into after sunrise now dissolves rather than filling the 
 Checked on the final build: Chrome keys, mouse and two-finger touch; a bot playing two nights
 to the ending; Firefox; Mobile Safari in the iOS Simulator; 60 fps on desktop and on a phone
 view with the CPU slowed 4x; element counts flat over a long walk.
+
+Live: pushed as `0741874`; the deployed page is byte-identical to the file, walks with no
+errors in Chrome, and its tile is on the live gallery.
 
 Not checked: a real phone. Known limit: Safari can show a one-device-pixel hairline along the
 seams of a close, slanted flat.
