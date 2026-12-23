@@ -113,6 +113,7 @@ A collection of games, tools, and experiments built with AI — hosted on GitHub
 - **[UNCIRCULATED](svg-forest/opus-5.6-max-svg-forest.html)** — A whole country, engraved on one banknote that nobody ever spent. Carry it through the Counters, let it get folded, coffee-ringed and torn, and light the lamp to meet the people the Bank ordered left out. (*Opus 5.6 Max*)
 - **[Bioluminescent Deep Sea Drift](svg-forest/sonnet-4.6-svg-forest.html)** — Dive into the dark depths. Explore glowing underwater worlds and mysterious sea creatures. (*Sonnet 4.6*)
 - **[CANDYFALL](svg-forest/sonnet5xhigh-svg-forest.html)** — Wander an endless candy-coated dreamscape of swirling lollipop trees, gumdrop groves, and peppermint spires beneath a cotton-candy sky. (*Sonnet 5 xHigh*)
+- **[GHOSTLIGHT](svg-forest/sonnet-5.6-max-svg-forest.html)** — Walk tomorrow's scenery while the stage crew sets it: paper seas, painted orchards, a moon on two ropes. Wake seven ghost lights and they raise the sun. (*Sonnet 5.6 Max*)
 
 ### [Silva Machinarum](silva-machinarum/)
 
