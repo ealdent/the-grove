@@ -105,6 +105,16 @@ Fonts (Fraunces, Michroma).
     `color-scheme: only light`.
   - Text that changes length (page translation) moves every scroll-driven scene:
     watch the text's size, not only the window's.
+  - Two tests for "is this window wide?", one for the lens and one for the
+    ground, left bare sky at both sides of a nearly square window, which is what
+    half of a large monitor is. Use one test, and try 960x1000.
+  - A colour that a scene sets for the whole page has to be put back when the
+    scene is left: the dark ink of the last scene came back over the dark hall on
+    a second reading.
+  - Keeping the reader's place when the window changes must leave the top of the
+    page alone.
+  - Where words cross a light, dim the lamp itself. A shade laid over the view
+    smudges everything that was already dark.
   Checked in Chrome 159 (320 to 3440 px wide, portrait monitors, turning,
   resizing, reduced motion, no WebGL, no scripting, print, forced dark theme,
   30 fps, software rendering), Firefox 162, WebKit, and Mobile Safari 26.5 in

@@ -86,7 +86,7 @@ hr { margin: 2.1rem 0 2.05rem; height: 14px; border: 0; background: radial-gradi
 
 /* the hall, and the ground */
 .hall, .evens, .last { position: relative; color: var(--pale); }
-.gl .evens, .gl .last { color: var(--sky-ink, var(--pale)); text-shadow: 0 0 .5em var(--sky-dim, transparent); }
+.gl .evens, .gl .last { color: var(--sky-ink, var(--pale)); text-shadow: var(--sky-shade, none); }
 html:not(.gl) .hall { background: linear-gradient(#0f1c28, #15232f 70%, #2a2a33); }
 html:not(.gl) .evens { background: linear-gradient(#2a2a33, #6e5a58 60%, #a58870); }
 html:not(.gl) .last { background: linear-gradient(#a58870, #9cc0d6 40%, #cfdfe2 70%, #6f9a5a); color: var(--ink); }
@@ -421,7 +421,8 @@ const HALL = (() => {
   return { rows, seats, first, deep, wide, low, rake, half };
 })();
 // The camera stands where she stands. Returns screen x, y and the size of one metre there.
-function eye(w, h) { const port = h > w, fov = (port ? 62 : 46) * Math.PI / 180, f = h / 2 / Math.tan(fov / 2); return { f, cx: w / 2, cy: h * (port ? .52 : .5), w, h }; }
+const upright = (w, h) => h > w; // a tall window gets the wider lens
+function eye(w, h) { const port = upright(w, h), fov = (port ? 62 : 46) * Math.PI / 180, f = h / 2 / Math.tan(fov / 2); return { f, cx: w / 2, cy: h * (port ? .52 : .5), w, h }; }
 function project(e, x, y, z) { const k = e.f / -z; return [e.cx + x * k, e.cy - y * k, k]; }
 
 function openWorld(cv) {
@@ -788,14 +789,15 @@ void main(){float l=length(P),k=air();vec3 n=normalize(N);float near=smoothstep(
     ws+=sunCol()*pow(max(0.,dot(r,uSun)),180.)*mix(.6,2.2,ch);float m=max(smoothstep(0.,.16,S.x),smoothstep(.30,.62,wt));col=mix(col,ws,m);}
   col=haze(col,P);o=vec4(fin(col,gl_FragCoord.xy),1.);}`);
   const hutP = prog(AIR + `in vec4 a0;in vec4 a1;out vec3 P,N;out vec2 U;void main(){P=a0.xyz;N=vec3(a1.xy,a1.z);U=vec2(a0.w,a1.w);gl_Position=proj(P);}`,
-    AIR + `in vec3 P,N;in vec2 U;out vec4 o;uniform sampler2D uHer;uniform float uHome,uOn;void main(){float k=air();vec3 n=normalize(N);vec3 col,glow=vec3(0);bool end=U.y>9.;float nite=1.-smoothstep(.05,.5,uAge);
+    AIR + `in vec3 P,N;in vec2 U;out vec4 o;uniform sampler2D uHer;uniform float uHome,uOn;uniform vec4 uBox,uSoft;void main(){float k=air();vec3 n=normalize(N);vec3 col,glow=vec3(0);bool end=U.y>9.;float nite=1.-smoothstep(.05,.5,uAge);
   if(!end){float r=smoothstep(.06,.0,abs(fract(U.x*1.25)-.5)-.44);col=lin(vec3(.56,.52,.48))*(1.-r*.28)*(.80+.35*vn(vec2(U.x*3.,U.y*5.)));float turf=smoothstep(.34,.62,U.y+.35*vn(vec2(U.x*2.,U.y*3.))+ (uAge-.55)*1.6-.25)*smoothstep(.35,.7,uAge)*smoothstep(.12,.36,U.y);col=mix(col,mix(lin(vec3(.27,.40,.15)),lin(vec3(.45,.54,.24)),vn(P.xz*2.6)*.6+vn(P.zy*9.)*.4)*(.62+.6*vn(vec2(P.x*13.,P.y*17.+P.z*13.))),turf);
     vec2 w=vec2(abs(fract(U.x*.42+.5)-.5)/.42,(U.y-.20)*3.3);float win=smoothstep(.36,.32,length(w));col=mix(col,vec3(.02),win);glow=vec3(1.,.60,.26)*win*(.10+1.25*nite);}
   else{col=lin(vec3(.50,.46,.42))*(.85+.3*vn(U*4.));vec2 w=vec2(U.x,U.y-10.);vec2 dq=vec2(abs(w.x)-.30,w.y-1.62);float dd=length(max(dq,0.))+min(max(dq.x,dq.y),0.)-.16;float aa=fwidth(w.y)*.8+.004;float door=smoothstep(aa,-aa,dd);
     float bar=smoothstep(.026+aa,.026-aa,abs(w.y-.62))+smoothstep(.013+aa,.013-aa,abs(w.x)-.0)*0.;col=mix(col,vec3(.025),door);
     float inside=.30+1.05*exp(-dot(w-vec2(.05,1.42),w-vec2(.05,1.42))*1.5)+.18*smoothstep(.5,-.2,w.y);vec2 hq=vec2((w.x+.62)/1.24,(w.y+.02)/1.86);float her=texture(uHer,vec2(hq.x,1.-hq.y)).a*step(0.,hq.y)*step(hq.y,1.);
     col=mix(col,lin(vec3(.23,.17,.135))*(.35+.9*smoothstep(.5,-.1,w.y)),door*(1.-nite));glow=mix(vec3(1.,.50,.19),vec3(1.,.68,.36),inside*.7)*door*(.012+1.86*nite)*inside*(1.-.93*her*uHome)*(1.-.85*clamp(bar,0.,1.));col=mix(col,vec3(.025),door*clamp(bar,0.,1.)*nite);float fr=smoothstep(aa,-aa,abs(dd-.045)-.045);col=mix(col,lin(vec3(.27,.215,.18)),fr*.85);}
-  vec3 L=sunCol()*max(0.,dot(n,uSun))+hemi(n.y);col=col*L+glow*uOn;o=vec4(fin(haze(col,P),gl_FragCoord.xy),1.);}`);
+  vec3 L=sunCol()*max(0.,dot(n,uSun))+hemi(n.y);vec2 f=gl_FragCoord.xy;glow*=1.-uSoft.w*(1.-smoothstep(uSoft.x,uSoft.y,(f.x-uBox.x)/uBox.y))*(1.-smoothstep(.2,uSoft.z,max(f.y-uBox.z,uBox.w-f.y)/uBox.y));
+  col=col*L+glow*uOn;o=vec4(fin(haze(col,P),f),1.);}`);
   const treeP = prog(AIR + `in vec2 a0;in vec4 a1;in vec4 a2;out vec2 p;out vec4 s;out vec3 P;out float sh;void main(){float yr=smoothstep(.05,.80,uAge)*1.15;float g=smoothstep(a2.x+.10,a2.x+.42+a1.w*.12,yr);float h=(6.+9.*a2.y)*g;s=vec4(a1.w,a2.w,g,a2.y);sh=a2.z;p=vec2(a0.x*2.-1.,a0.y);
   float sway=sin(uTime*1.1+a1.x*.3+a1.w*9.)*.012*a0.y;P=a1.xyz+vec3((p.x*.52+sway)*h,p.y*h-h*.05,0.);gl_Position=g<.02?vec4(2,2,2,1):proj(P);}`,
     AIR + `in vec2 p;in vec4 s;in vec3 P;in float sh;out vec4 o;void main(){float tall=step(.74,s.y),ppm=uCam.x/-P.z*6.,px=1.1/ppm;vec3 base=mix(lin(vec3(.21,.285,.135)),lin(vec3(.42,.46,.21)),s.x);if(s.y<.03)base=lin(vec3(.84,.77,.74));
@@ -820,7 +822,7 @@ void main(){float l=length(P),k=air();vec3 n=normalize(N);float near=smoothstep(
   vec3 col=al*L;float a=uShow;o=vec4(fin(haze(col,P),gl_FragCoord.xy)*a,a);}`);
 
   // huts: barrel roofs made from the ship
-  let land = null, key = '', wide = true, line = null; const B = { v: gl.createBuffer(), i: gl.createBuffer(), t: gl.createBuffer(), y: gl.createBuffer(), h: gl.createBuffer(), p: gl.createBuffer(), sa: gl.createBuffer(), sb: gl.createBuffer(), si: gl.createBuffer() };
+  let land = null, key = '', wide = true, shape = 1.6, line = null; const B = { v: gl.createBuffer(), i: gl.createBuffer(), t: gl.createBuffer(), y: gl.createBuffer(), h: gl.createBuffer(), p: gl.createBuffer(), sa: gl.createBuffer(), sb: gl.createBuffer(), si: gl.createBuffer() };
   let door = [0, 0];
   function huts(spots) {
     const v = [], tri = (...a) => a.forEach(p => v.push(...p));
@@ -836,7 +838,7 @@ void main(){float l=length(P),k=air();vec3 n=normalize(N);float near=smoothstep(
   // the washing line
   const S = { nx: 32, ny: 22, w: 2.3, h: 1.56 };
   function rig() {
-    const x0 = wide ? 1.02 : -1.02, x1 = wide ? 4.35 : 1.86, z = wide ? -6.6 : -7.4, y = .335, sag = .075, v = [], cxm = (x0 + x1) / 2, Y = x => y - sag * (1 - Math.pow((x - cxm) / ((x1 - x0) / 2), 2));
+    const x1 = Math.min(4.35, shape * (wide ? 2.72 : 4.02)), x0 = x1 - (wide ? 3.33 : 2.88), z = wide ? -6.6 : -7.4, y = .335, sag = .075, v = [], cxm = (x0 + x1) / 2, Y = x => y - sag * (1 - Math.pow((x - cxm) / ((x1 - x0) / 2), 2));
     const post = (x, lean) => { const w = .036, top = y + .06; const P = [[x - w + lean * -2.2, -1.95, -1], [x + w + lean * -2.2, -1.95, 1], [x - w * .8, top, -1], [x + w * .8, top, 1]]; [0, 1, 2, 1, 3, 2].forEach(i => v.push(P[i][0], P[i][1], z, P[i][2])); };
     post(x0, .02); post(x1, -.03);
     for (let i = 0; i < 40; i++) { const a = x0 + (x1 - x0) * i / 40, b = x0 + (x1 - x0) * (i + 1) / 40, t = .0055; [[a, Y(a) - t], [b, Y(b) - t], [a, Y(a) + t], [b, Y(b) - t], [b, Y(b) + t], [a, Y(a) + t]].forEach(p => v.push(p[0], p[1], z + .012, 3)); }
@@ -897,8 +899,9 @@ void main(){float l=length(P),k=air();vec3 n=normalize(N);float near=smoothstep(
     const y = []; for (let i = 0; i < L.yard.length; i += 4) y.push([...L.yard.slice(i, i + 4)]); y.sort((a, b) => a[2] - b[2]); gl.bindBuffer(gl.ARRAY_BUFFER, B.y); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(y.flat()), gl.STATIC_DRAW); B.yn = y.length;
     huts(L.spots); rig();
   }
+  const suits = (w, h) => (upright(w, h) ? 'tall ' : 'wide ') + (w / h).toFixed(2);
   function grow(w, h, done) {
-    const k = (w / h).toFixed(2); if (k === key) return land && land.key === k && done && done(); key = k; wide = w > h * .9; if (grown && grown.key === k) { take(grown); return done && done(); }
+    const k = suits(w, h); if (k === key) return land && land.key === k && done && done(); key = k; wide = !upright(w, h); shape = w / h; if (grown && grown.key === k) { take(grown); return done && done(); }
     const a = [w / h, wide]; try { const url = URL.createObjectURL(new Blob([growLand.toString() + ';onmessage=e=>{const L=growLand(...e.data);postMessage({V:L.V,idx:L.idx,trees:L.trees,spots:L.spots,yard:L.yard},[L.V.buffer,L.idx.buffer,L.trees.buffer,L.yard.buffer])}'])), wk = new Worker(url); wk.onmessage = e => { if (key === k) { take(e.data); done && done(); } wk.terminate(); URL.revokeObjectURL(url); }; wk.onerror = () => { wk.terminate(); if (key === k) { take(growLand(...a)); done && done(); } }; wk.postMessage(a); }
     catch (e) { setTimeout(() => { take(growLand(...a)); done && done(); }, 50); }
   }
@@ -910,7 +913,8 @@ void main(){float l=length(P),k=air();vec3 n=normalize(N);float near=smoothstep(
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.useProgram(landP.p); common(landP, o); gl.uniform3f(landP.u.uDoor, door[0], door[1], (1 - .92 * e) * o.home); gl.uniform4f(landP.u.uSheet, line.mid - .5, line.z + .1, S.w * .55, o.sheet); attr(B.v, 0, 4, 48, 0, 0); attr(B.v, 1, 4, 48, 16, 0); attr(B.v, 2, 4, 48, 32, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, B.i); gl.drawElements(gl.TRIANGLES, B.n, gl.UNSIGNED_INT, 0);
-    gl.useProgram(hutP.p); common(hutP, o); home(); gl.uniform1i(hutP.u.uHer, 0); gl.uniform1f(hutP.u.uHome, Math.max(0, 1 - o.age * 14)); gl.uniform1f(hutP.u.uOn, o.home); attr(B.h, 0, 4, 32, 0, 0); attr(B.h, 1, 4, 32, 16, 0); gl.disableVertexAttribArray(2); gl.drawArrays(gl.TRIANGLES, 0, B.hn);
+    gl.useProgram(hutP.p); common(hutP, o); home(); gl.uniform1i(hutP.u.uHer, 0); gl.uniform1f(hutP.u.uHome, Math.max(0, 1 - o.age * 14)); gl.uniform1f(hutP.u.uOn, o.home); { const { H, scale: s } = World.lens(), [left, em, top, bottom, x0, x1, soft, k] = o.words; gl.uniform4f(hutP.u.uBox, left * s, em * s, H - top * s, H - bottom * s); gl.uniform4f(hutP.u.uSoft, x0, x1, soft, k); } // the lamp is low behind words that pass in front of it
+    attr(B.h, 0, 4, 32, 0, 0); attr(B.h, 1, 4, 32, 16, 0); gl.disableVertexAttribArray(2); gl.drawArrays(gl.TRIANGLES, 0, B.hn);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     if (o.age > .05) {
       gl.useProgram(treeP.p); common(treeP, o); attr(unit, 0, 2, 0, 0, 0); attr(B.t, 1, 4, 32, 0, 1); attr(B.t, 2, 4, 32, 16, 1); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, B.tn);
@@ -920,7 +924,7 @@ void main(){float l=length(P),k=air();vec3 n=normalize(N);float near=smoothstep(
     gl.depthMask(true); if (o.posts > 0) { gl.disableVertexAttribArray(1); gl.disableVertexAttribArray(2); gl.useProgram(postP.p); common(postP, o); gl.uniform1f(postP.u.uShow, o.posts); attr(B.p, 0, 4, 0, 0, 0); gl.drawArrays(gl.TRIANGLES, 0, o.sheet > 0 ? B.pn : B.pn - 24); if (o.sheet > 0) drawSheet(o); }
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
   }
-  return { grow, fits: (w, h) => land && land.key === key && key === (w / h).toFixed(2), draw, blow, unfold, settle() { hangOut(); for (let i = 0; i < 300; i++) blow(1 / 60, .5); }, get ready() { return !!land; } };
+  return { grow, fits: (w, h) => land && land.key === key && key === suits(w, h), draw, blow, unfold, settle() { hangOut(); for (let i = 0; i < 300; i++) blow(1 / 60, .5); }, get ready() { return !!land; } };
 }
 
 /* ---------- where the reader is ---------- */
@@ -1167,7 +1171,7 @@ function act(dt) {
   if (!A.down && d < .56) {
     if (!slow && d > -.3 && !A.pend) { World.hang(V.w / V.h, sheetNow()); A.pend = 1; A.cloth = 1e-3; hall(0); World.drawCloth(0); return true; } // drawn once behind the linen before the linen goes
     A.down = true; A.pend = 0; A.sped = !A.cloth && d < -.3; root.classList.add('dropped'); tint();
-  } else if (A.down && d > .80) { A = still(); root.classList.remove('dropped', 'bare'); tint(); shown = 0; return 2; }
+  } else if (A.down && d > .80) { A = still(); root.classList.remove('dropped', 'bare', 'veiled'); tint(); shown = 0; return 2; }
   if (!A.down) { A.pend = 0; return false; }
 
   const q36 = at(V.top[36]), q37 = at(V.top[37]), q38 = at(V.top[38]), quick = A.sped ? 1e4 : q37 < 0 ? 2.5 : 1, sum = () => [A.gap, A.wave, A.out, A.doze, A.lit, A.all, A.light, A.home].join(), before = sum();
@@ -1185,7 +1189,7 @@ function act(dt) {
   A.home = toward(A.home, A.light > .5 && (low < .54 || q37 < rest + .01) ? 1 : 0, dt / .9 * quick); A.sped = 0; // the lights come on once the words are out of the way
 
   // a thousand years
-  const there = q38 < .46 && A.light > .9 && Evens && Evens.ready;
+  const there = q38 < .46 && A.light > .9 && Evens && Evens.fits(V.w, V.h);
   if (there) { A.wait += dt; if (A.wait > 1.7) A.lapse = Math.min(1, A.lapse + dt / (slow ? 2.4 : 15)); }
   else if (q38 > .60) { A.wait = 0; if (A.sheet > 0) A.sheet -= dt * 5; else { A.lapse = Math.max(0, A.lapse - dt / 1.1); A.sheet = A.her = A.next = A.turn = 0; A.kid = null; } } // and back again
   const p = A.lapse, live = p > 0; if (live && !slow) A.cloud += dt * lerp(.62, .010, ss(.70, 1, p)) * ss(0, .12, p);
@@ -1200,18 +1204,25 @@ function act(dt) {
   if (A.all > 0 || A.light <= 0) {
     if (A.cloth) { A.cloth += dt; World.fall(dt); moving = true; }
     hall(A.lit); if (A.cloth) { World.drawCloth(cl((A.cloth - .15) * 1.3, 0, .75)); if (A.cloth > 1.9) { A.cloth = 0; World.away(); } }
-    A.sway = !slow && A.all > 0;
+    A.sway = !slow && A.all > 0; skyInk(0);
   } else if (Evens && Evens.ready) {
     A.cloth = 0; const e = A.light * A.light * (3 - 2 * A.light), age = lerp(p, ss(0, 1, p), .45);
     if (!slow && A.sheet) Evens.blow(dt);
-    Evens.draw({ age, t: A.t, cloud: A.cloud, light: e, home: ss(0, 1, A.home), horizon: lerp(.62, V.w > V.h ? .47 : .46, 1 - Math.pow(1 - A.light, 2.2)), sheet: Math.max(0, A.sheet), posts: ss(.86, .95, age), her: ss(0, 1, A.her), child: A.kid && [A.kid.x, A.kid.k[0], A.kid.k[1], A.kid.k[2]] });
-    World.lower([[V.tl, V.em, p37.top, p37.bottom, 15, 35, 5.2, (.22 + .78 * ss(.44, .52, low)) * (1 - ss(.26, .44, age))]]); // where the words would lie across the lit door
-    const k = ss(.445, .475, age), ink = `rgb(${[239, 234, 224].map((v, i) => Math.round(lerp(v, [24, 36, 48][i], k)))})`; A.sky = age;
-    if (ink !== A.ink) { A.ink = ink; root.style.setProperty('--sky-ink', ink); root.style.setProperty('--sky-dim', `rgba(13,10,9,${.55 * (1 - k)})`); } // pale by night, dark by day
+    const p38 = paras[38].getBoundingClientRect(); Evens.draw({ words: [V.tl, V.em, p38.top, p38.bottom, 10, 14, 2.2, .92], age, t: A.t, cloud: A.cloud, light: e, home: ss(0, 1, A.home), horizon: lerp(.62, V.w > V.h ? .47 : .46, 1 - Math.pow(1 - A.light, 2.2)), sheet: Math.max(0, A.sheet), posts: ss(.86, .95, age), her: ss(0, 1, A.her), child: A.kid && [A.kid.x, A.kid.k[0], A.kid.k[1], A.kid.k[2]] });
+    World.lower([[V.tl, V.em, p37.top, p37.bottom, 15, 35, 5.2, (.22 + .78 * ss(.44, .52, low)) * (1 - ss(.26, .44, age))]]); A.sky = age;
+    skyInk(ss(.445, .475, age), ss(.30, .42, q38));
     A.sway = false; moving = moving || live && !(slow && p >= 1 && A.her >= 1) || there && p < 1;
   }
+  root.classList.toggle('veiled', A.light > 0 && !(A.all > 0) && !(Evens && Evens.fits(V.w, V.h))); // no ground for a window of this shape yet: plain sky till it is there
   root.classList.toggle('bare', !A.cloth || World.edge(V.tl, V.tl + 9 * V.em) > V.top[32] - y + .7 * V.em); // the words change colour as the hem goes past them
   tint(); return moving ? 2 : A.sway ? 1 : false;
+}
+// the last words are pale by night and dark by day, and by day they carry a little light with them when they are taken back down across the valley
+let inked = '';
+function skyInk(k, low = 0) {
+  const a = k < .5 ? .55 * (1 - 2 * k) : low * (2 * k - 1), is = [k, a].map(v => v.toFixed(2)).join(); if (is === inked) return; inked = is;
+  root.style.setProperty('--sky-ink', `rgb(${[239, 234, 224].map((v, i) => Math.round(lerp(v, [24, 36, 48][i], k)))})`);
+  root.style.setProperty('--sky-shade', k < .5 ? `0 0 .5em rgba(13,10,9,${a})` : [.14, .34, .7].map(r => `0 0 ${r}em rgba(228,236,241,${a})`).join());
 }
 function hall(lit) {
   const y = scrollY, m = V.em, words = [[33, 33], [34, 35], [36, 36]].map(([a, b]) => [V.tl, m, V.top[a] - y, V.bot[b] - y, 15, 35, 5.2]); words.push([V.tl, m, V.top[32] - y, V.top[32] - y + 1.5 * m, 7, 17, 3.4], [V.tl, m, V.top[37] - y, V.top[37] - y + paras[37].offsetHeight, 15, 35, 5.2]);
@@ -1240,29 +1251,32 @@ function tick(t) {
   last = t; if (Math.abs(R - seen) > .0003 || busy === 2 || !shown) wake(); else if (busy && awake(t)) setTimeout(wake, 22);
 }
 // Is the machine keeping up? Try a coarser picture; if that is no quicker (a phone saving its battery, say), put the fine one back and leave it alone.
-let gaps = [], was = null, settled = 0, where = 0;
+let gaps = [], was = null, settled = 0, where = 0, good = 0, again = 1;
 function judge(gone) {
-  const scene = A.all > 0 ? 1 : 2; if (scene !== where) { where = scene; was = null; gaps = []; } // the hall and the planet each on their own
-  if (settled === scene || gaps.push(gone) < 20) return; const m = gaps.sort((a, b) => a - b)[10]; gaps = []; // the middle one: a passing hitch says nothing
-  if (was && m > was.m * .87) { fine = was.fine; must = true; settled = scene; was = null; return; }
-  was = null; if (m > .026 && fine > .7) { was = { m, fine }; fine *= .75; must = true; }
+  const scene = A.all > 0 ? 1 : 2, best = Math.min(1.5, window.devicePixelRatio || 1), set = v => { fine = v; must = true; };
+  if (scene !== where) { where = scene; was = null; gaps = []; good = 0; } // the hall and the planet each on their own
+  if (gaps.push(gone) < 20) return; const m = gaps.sort((a, b) => a - b)[10]; gaps = []; // the middle one: a passing hitch says nothing
+  if (was) { if (m > was.m * .87) { set(was.fine); settled = scene; } was = null; }
+  else if (m > .026) { good = 0; if (settled !== scene && fine > .7) { was = { m, fine }; set(fine * .75); } }
+  else if (fine < best && again && m < .019 && ++good > 8) { again = good = 0; set(Math.min(best, fine / .75)); } // perhaps it was only busy: one more try
 }
 function wake() { if (!frame && (awake(performance.now()) || !shown)) frame = requestAnimationFrame(tick); }
 // Where the reader's eye is, so as to be there still when the window has changed shape.
-let place = null, sent = -1;
+let place = null, sent = null;
 function note() {
-  if (root.clientWidth !== V.w || Math.abs(scrollY - sent) < 2) return; const line = scrollY + V.vh * .4, t = V.top; let i = 0; while (i < 38 && line >= t[i + 1]) i++;
-  place = { i, f: (line - t[i]) / (t[i + 1] - t[i]), end: scrollY + innerHeight > root.scrollHeight - 4 }; sent = -1;
+  if (root.clientWidth !== V.w || sent !== null && Math.abs(scrollY - sent) < 2) return; const line = scrollY + V.vh * .4, t = V.top; let i = 0; while (i < 38 && line >= t[i + 1]) i++;
+  sent = null; place = scrollY < t[0] ? null : { i, f: (line - t[i]) / (t[i + 1] - t[i]), end: scrollY + innerHeight > root.scrollHeight - 4 }; // nothing to keep while the title is still there
 }
 function arrange() {
   const w = V.w, h = V.h; measure(); R = reading();
   if (V.w !== w || V.h !== h) {
     sizeLight(); hem.width = Math.round(V.w * DPR); hem.height = Math.round(hem.offsetHeight * DPR); if (V.w !== w) sewTitle(w > 0 || scrollY > 200 || calm.matches);
-    measure(); if (w && place) { const t = V.top; scrollTo(0, place.end ? root.scrollHeight : lerp(t[place.i], t[place.i + 1], place.f) - V.vh * .4); sent = scrollY; }
+    measure(); if (w && place && (V.w !== w || place.i > 30)) { const t = V.top; // the lines only move if the width does, or down where the scenes are as tall as the window
+      scrollTo(0, place.end ? root.scrollHeight : lerp(t[place.i], t[place.i + 1], place.f) - V.vh * .4); sent = scrollY; }
     R = seen = reading(); drawLight(); drawHem(true);
     if (World) {
-      A.cloth = 0; must = true; clearTimeout(arrange.t); const fits = !Evens || Evens.fits(V.w, V.h); root.classList.toggle('veiled', !fits && A.light > 0);
-      if (!fits) arrange.t = setTimeout(() => Evens && Evens.grow(V.w, V.h, () => { root.classList.remove('veiled'); wake(); }), 250); // new ground for the new window
+      A.cloth = 0; must = true; clearTimeout(arrange.t);
+      if (Evens && !Evens.fits(V.w, V.h)) arrange.t = setTimeout(() => Evens && Evens.grow(V.w, V.h, wake), 250); // new ground for the new window
     }
   }
   nudge();
