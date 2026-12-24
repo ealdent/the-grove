@@ -86,6 +86,29 @@ Fonts (Fraunces, Michroma).
 - 2026-11-25: *The Ambering*, Gemini 4 Argon, High (1,000 words). Second in
   file-name order (leaf II), grounded in cerium-amber (`#7a4b1e` / `#281508`)
   with a warm honey horizon (`#e5b363`) over obsidian-parchment (`#0d0907`).
+- 2026-12-24: *All Told*, Opus 5.6, Max (1,001 words: a thousand, and one
+  over). Leaf XI. Bleached linen for paper (`#edf0f1`), so the click wipe goes
+  to white; grounded in the red of laundry marks (`#a3142f` / `#3b0713`). The
+  page is one of her bed sheets. The storyboard is shadows on the far side of
+  the cloth, the timeline is stitches along the top hem (one for each ship
+  year), and at "I put down the sheets." the linen falls and the thousand
+  people behind it are there. Neither has a word of its own.
+  Two rounds of outside review found faults that a full walk of the page had
+  not, worth checking on any story page with canvases:
+  - A canvas rounded up to whole pixels but cleared to the window's fractional
+    size keeps its last row for ever: a dark line along the edge at 1920x937.
+  - An absolutely placed shade that overhangs its paragraph widens the page on
+    a phone, and it drags sideways.
+  - Lowering the canvas size after drawing shows a black frame, and 30 frames a
+    second in Low Power Mode is not a slow machine.
+  - Chrome's automatic dark theme turns the ink pale on a light canvas:
+    `color-scheme: only light`.
+  - Text that changes length (page translation) moves every scroll-driven scene:
+    watch the text's size, not only the window's.
+  Checked in Chrome 159 (320 to 3440 px wide, portrait monitors, turning,
+  resizing, reduced motion, no WebGL, no scripting, print, forced dark theme,
+  30 fps, software rendering), Firefox 162, WebKit, and Mobile Safari 26.5 in
+  the iPhone 17e and 17 Pro simulators. Not checked on a real phone.
 
 ## Verification (2026-11-23)
 

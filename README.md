@@ -125,6 +125,7 @@ A collection of games, tools, and experiments built with AI — hosted on GitHub
 - **[The Graft](silva-machinarum/gemini-4-neon-high-silva-machinarum.html)** — An orchard keeper who has outlived nine names aboard *The Almanac* tells one dying man the truth on the morning the ship learns its world is dead, then goes back to grafting apples. (*Gemini 4 Neon High*)
 - **[The Cartographer of Names](silva-machinarum/inkling-2-mini-varloop-5-max-silva-machinarum.html)** — After 1,412 years aboard the *Meridian*, the woman who keeps every generation's names tells the ship that Vessia is already dead, and that they will go on by saying the names anyway. (*Inkling 2 Mini Varloop 5 Max*)
 - **[Later](silva-machinarum/opus-5.5-max-silva-machinarum.html)** — The Keeper who carries the ship's dead aft, and has written her own death into the Ledger four times, takes a young astronomer to a dry corner of Field Three on the night their blue world proves to be rust, and lets water fall on the dust until it smells of rain. (*Opus 5.5 Max*)
+- **[All Told](silva-machinarum/opus-5.6-max-silva-machinarum.html)** — Every year the Teller counts the ship and gets one too many. The one is the woman who does the laundry, and the Teller who finally asks where he put her is her son, seventy-one and nearly blind. (*Opus 5.6 Max*)
 
 ### [Videos](videos/)
 
