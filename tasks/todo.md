@@ -1590,3 +1590,17 @@ All 18 simulation and terrain tests and the Arcade search test passed. In local 
 Swimmers are 45% shorter in new and restored worlds. Compared the same day-36 save and camera in Chrome after four seconds. The group under a hollow log spread out while the journal retained full-size portraits. Desktop and touch selection, reload and 30× playback passed without console or request errors. All 20 Mosslight tests passed.
 
 Over 60 days each on MOSS-4821, Estuary and Fern, close pairs fell from 59.6 to 7.2 per 100 swimmers on average. Sampled every ten simulated seconds, counting pairs whose centers were closer than 39% of their combined lengths. All five forms and three diets survived in each run. No swimmer was motionless for two consecutive seconds.
+
+# Vanguard RTS — unlisted arcade game
+
+- [x] Implement the three-page Vanguard spec in arcade/vanguard with shared TypeScript rules, a 20 Hz authoritative LAN server and Vite client. Keep arcade/index.html unchanged.
+- [x] Build a readable desert battlefield, distinct articulated vehicles, selection and order feedback, directional combat, a working economy and a complete match and rematch flow.
+- [x] Give the static arcade build a playable solo skirmish with the same rules. Explain where two-player rooms run.
+- [x] Check simulation and protocol tests, strict types and production build. Exercise real browser matches, controls, armor effects, game over and rematch. Inspect screenshots, console and network.
+- [x] Review the scoped diff and prepare the unlisted build for origin/main. Verify the remote and the unlisted route after the push.
+
+## Vanguard review
+
+Local Chrome tested the Vite client with the Node WebSocket server at localhost:5173 and the host's LAN address, plus the static build at 127.0.0.1:5199. Blue and Red paired by room code. A Recon Buggy struck the back of a Heavy Tank for 14 damage with a red flash and FLANK! 2x text. Both clients agreed on a 53-second result and reset to 600 supplies and five vehicles in a rematch. Leaving returned the other client to the lobby. The static worker also completed a 50-second game and a rematch.
+
+The build passed strict TypeScript. All 12 game tests and seven Node gallery tests passed. Verified selection, camera, build cancellation, delivery, control groups, solo pause, keyboard help, saved mute and touch orders. Fixed a production-only background URL and a pause shortcut that immediately closed its dialog. Checked the HUD and lobby at 20 viewport sizes from 320×568 through 2560×1080. Final local browser passes showed no console or network errors. Tests used muted Chrome and emulated touch on one Mac. No physical second device or listening test.
