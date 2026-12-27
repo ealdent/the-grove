@@ -1,0 +1,326 @@
+namespace vanguard
+
+pub fn stats(kind: str) -> Stats {
+    match kind {
+        "tank" => Stats { hp: 330.0, r: 1.15, cost: 300, build: 7.0, speed: 5.0, range: 16.0, damage: 51.0, reload: 1.7 },
+        "buggy" => Stats { hp: 120.0, r: 0.8, cost: 150, build: 4.0, speed: 9.5, range: 12.0, damage: 7.0, reload: 0.3 },
+        "truck" => Stats { hp: 170.0, r: 1.0, cost: 200, build: 5.0, speed: 6.0, range: 0.0, damage: 0.0, reload: 0.0 },
+        _ => Stats { hp: 1600.0, r: 3.6, cost: 0, build: 0.0, speed: 0.0, range: 0.0, damage: 0.0, reload: 0.0 }
+    }
+}
+
+const HZ: u64 = 20
+const DT: f64 = 0.05
+const UNIT_CAP: u64 = 30
+const QUEUE_CAP: u64 = 6
+
+fn facing(team: u64) -> f64 { if team == 0 { PI * 0.75 } else { PI * -0.25 } }
+
+fn add_unit(mut m: Match, team: u64, kind: str, p: Point) {
+    m.serial += 1
+    let heading = facing(team)
+    m.units.push(Unit {
+        id: m.serial, team, kind: kind.clone(), x: p.x, z: p.z, hp: stats(kind).hp, heading, turret: heading,
+        order: if kind == "truck" { "harvest" } else { "idle" }
+    })
+}
+
+pub fn new_match() -> Match {
+    let m = Match { players: [Player {}, Player {}] }
+    for team in 0..2 {
+        let home = base(team)
+        let sign = if team == 0 { 1.0 } else { -1.0 }
+        add_unit(mut m, team, "hq", home)
+        add_unit(mut m, team, "tank", Point { x: home.x + sign * 5.0, z: home.z - sign * 7.0 })
+        add_unit(mut m, team, "tank", Point { x: home.x + sign * 8.0, z: home.z - sign * 4.0 })
+        add_unit(mut m, team, "buggy", Point { x: home.x + sign * 6.0, z: home.z - sign * 10.5 })
+        add_unit(mut m, team, "buggy", Point { x: home.x + sign * 11.5, z: home.z - sign * 5.0 })
+        add_unit(mut m, team, "truck", Point { x: home.x - sign * 2.0, z: home.z - sign * 6.0 })
+    }
+    m
+}
+
+fn unit_index(units: Vec<Unit>, id: u64) -> Option<u64> {
+    for i in 0..units.len() {
+        if units[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn queue_order(mut m: Match, team: u64, order: Order) -> str {
+    if order.action == "cancel" {
+        let .Ok(item) = try m.players[team].queue.remove(order.index) else { return "Production order already finished." }
+        m.players[team].supplies += stats(item.kind).cost
+        return ""
+    }
+    if order.kind != "tank" && order.kind != "buggy" && order.kind != "truck" { return "Unknown vehicle." }
+    let spec = stats(order.kind)
+    if m.players[team].supplies < spec.cost { return "Insufficient supplies." }
+    let count = m.players[team].queue.len()
+    if count >= QUEUE_CAP { return "Production queue full." }
+    for u in m.units {
+        if u.team == team && u.kind != "hq" { count += 1 }
+    }
+    if count >= UNIT_CAP { return "Unit limit reached." }
+    m.players[team].supplies -= spec.cost
+    m.players[team].queue.push(Production { kind: order.kind.clone(), remaining: spec.build })
+    ""
+}
+
+// Match the front of the column first, assigning the closest free slot.
+fn assign_formation(mut units: Vec<Unit>, selected: Vec<u64>, goal: Point) {
+    let seats = formation(goal, selected.len(), terrain().walls)
+    let center = seats[0]
+    let remaining = selected.clone()
+    while !remaining.is_empty() && !seats.is_empty() {
+        let front: u64 = 0
+        for i in 1..remaining.len() {
+            if distance(position(units[remaining[i]]), center) < distance(position(units[remaining[front]]), center) { front = i }
+        }
+        let .Ok(index) = try remaining.remove(front) else { break }
+        let at = position(units[index])
+        let best: u64 = 0
+        for i in 1..seats.len() {
+            if distance(at, seats[i]) <= distance(at, seats[best]) { best = i }
+        }
+        units[index].goal = (try seats.remove(best)).ok()
+    }
+}
+
+/// Both human and machine commanders enter here. Empty string means accepted.
+pub fn issue(mut m: Match, team: u64, order: Order) -> str {
+    if m.winner.is_some() { return "Match over." }
+    if team >= m.players.len() { return "Unknown team." }
+    if order.action == "build" || order.action == "cancel" { return queue_order(mut m, team, order) }
+    let travel = order.action == "move" || order.action == "advance"
+    if !travel && order.action != "attack" && order.action != "stop" && order.action != "harvest" { return "Invalid order." }
+    if order.ids.len() > UNIT_CAP + 1 { return "Selection too large." }
+    if travel && (!std.f64.is_finite(order.x) || !std.f64.is_finite(order.z)) { return "Invalid destination." }
+    let selected: Vec<u64> = []
+    for i in 0..m.units.len() {
+        let u = m.units[i]
+        if u.team != team || u.kind == "hq" || !order.ids.contains(u.id) { continue }
+        if order.action == "attack" && u.kind == "truck" { continue }
+        if order.action == "harvest" && u.kind != "truck" { continue }
+        selected.push(i)
+    }
+    if selected.is_empty() { return "Select eligible vehicles first." }
+    if order.action == "attack" {
+        let .Some(target) = unit_index(m.units, order.target) else { return "Target unavailable." }
+        if m.units[target].team == team { return "Target unavailable." }
+    }
+    for i in selected {
+        m.units[i].path.clear()
+        m.units[i].loading = 0
+        m.units[i].goal = .None
+        m.units[i].target = if order.action == "attack" { .Some(order.target) } else { .None }
+        m.units[i].order = if order.action == "stop" { "hold" } else { order.action.clone() }
+    }
+    if travel { assign_formation(mut m.units, selected, Point { x: order.x, z: order.z }) }
+    ""
+}
+
+fn spawn_point(units: Vec<Unit>, team: u64, kind: str, walls: Vec<Circle>) -> Option<Point> {
+    let r = stats(kind).r
+    for ring in 0..4 {
+        for n in 0..12 {
+            let p = offset(base(team), facing(team) + ring_angle(n, 12), 5.8 + 2.5 * ring.to_f64())
+            if !clear_segment(p, p, r, walls) { continue }
+            let free = for u in units {
+                if distance(position(u), p) <= stats(u.kind).r + r + 0.15 { break false }
+            } else { true }
+            if free { return .Some(p) }
+        }
+    }
+    .None
+}
+
+fn produce(mut m: Match, team: u64, walls: Vec<Circle>) {
+    if m.players[team].queue.is_empty() { return }
+    let left = std.f64.max(0.0, m.players[team].queue[0].remaining - DT)
+    m.players[team].queue[0].remaining = left
+    if left > 0.000001 { return }
+    let .Some(p) = spawn_point(m.units, team, m.players[team].queue[0].kind, walls) else { return }
+    let .Ok(item) = try m.players[team].queue.remove(0) else { return }
+    add_unit(mut m, team, item.kind, p)
+    m.events.push(Event { action: "spawn", team, id: m.serial, x: p.x, z: p.z, kind: item.kind })
+}
+
+fn harvest(mut u: Unit, mut player: Player, mut events: Vec<Event>, map: Terrain) {
+    if u.loading > 0 { u.loading -= 1; return }
+    let at = position(u)
+    let dock = base(u.team)
+    let radius = stats("hq").r + stats("truck").r
+    if !u.cargo {
+        let nearest = if distance(at, center_of(map.docks[0])) <= distance(at, center_of(map.docks[1])) { 0 } else { 1 }
+        dock = center_of(map.docks[nearest])
+        radius = map.docks[nearest].r + stats("truck").r
+    }
+    if distance(at, dock) <= radius + 1.1 {
+        if u.cargo {
+            player.supplies += 100
+            player.delivered += 100
+            events.push(Event { action: "deposit", team: u.team, id: u.id, x: u.x, z: u.z })
+        }
+        u.cargo = !u.cargo
+        u.loading = HZ / 2
+        u.path.clear()
+        u.goal = .None
+        return
+    }
+    // Keep the approach for the entire leg, even when another truck passes.
+    let goal = u.goal ?? offset(dock, bearing(dock, at), radius + 0.3)
+    u.goal = .Some(goal)
+    drive(mut u, goal, map.walls)
+}
+
+fn visible(u: Unit, enemy: Unit, cover: Vec<Circle>) -> bool {
+    let a = position(u)
+    let b = position(enemy)
+    distance(a, b) <= stats(u.kind).range + stats(enemy.kind).r && clear_segment(a, b, 0.0, cover)
+}
+
+fn acquire(units: Vec<Unit>, i: u64, cover: Vec<Circle>) -> Option<u64> {
+    let u = units[i]
+    if u.kind == "truck" { return .None }
+    if u.target is .Some(id) {
+        if unit_index(units, id) is .Some(j) {
+            if u.order == "attack" || visible(u, units[j], cover) { return .Some(j) }
+        }
+    }
+    let best = 1e9
+    let target: Option<u64> = .None
+    for j in 0..units.len() {
+        let enemy = units[j]
+        if enemy.team == u.team || !visible(u, enemy, cover) { continue }
+        let penalty = if enemy.kind == "hq" || enemy.kind == "truck" { 20.0 } else { 0.0 }
+        let score = distance(position(u), position(enemy)) + penalty
+        if score < best {
+            best = score
+            target = .Some(j)
+        }
+    }
+    target
+}
+
+fn maneuver(mut m: Match, i: u64, map: Terrain) {
+    if m.units[i].order == "attack" && unit_index(m.units, m.units[i].target ?? 0).is_none() {
+        m.units[i].order = "idle"
+        m.units[i].goal = .None
+        m.units[i].path.clear()
+    }
+    let target = acquire(m.units, i, map.cover)
+    let spec = stats(m.units[i].kind)
+    let in_range = false
+    m.units[i].target = .None
+    if target is .Some(j) {
+        let id = m.units[j].id
+        m.units[i].target = .Some(id)
+        in_range = visible(m.units[i], m.units[j], map.cover)
+        if m.units[i].order == "attack" {
+            let p = position(m.units[j])
+            let gap = stats(m.units[j].kind).r + spec.r + 0.3
+            let goal = offset(p, bearing(p, position(m.units[i])), gap)
+            m.units[i].goal = .Some(goal)
+            if !in_range { drive(mut m.units[i], goal, map.walls) }
+        }
+    }
+    if m.units[i].order != "attack" && (m.units[i].order == "move" || !in_range) {
+        if m.units[i].goal is .Some(goal) {
+            if distance(position(m.units[i]), goal) <= 0.24 {
+                m.units[i].order = "idle"
+                m.units[i].goal = .None
+                m.units[i].path.clear()
+            } else { drive(mut m.units[i], goal, map.walls) }
+        }
+    }
+    if m.units[i].kind == "truck" { return }
+    if m.units[i].cooldown > 0 { m.units[i].cooldown -= 1 }
+    let aim = m.units[i].heading
+    if target is .Some(j) { aim = bearing(position(m.units[i]), position(m.units[j])) }
+    let rate = if m.units[i].kind == "tank" { 3.1 } else { 7.5 }
+    m.units[i].turret = turn(m.units[i].turret, aim, rate)
+    if !in_range || m.units[i].cooldown > 0 || std.f64.abs(angle_diff(m.units[i].turret, aim)) > 0.075 { return }
+    let .Some(enemy) = m.units[i].target else { return }
+    m.units[i].cooldown = (spec.reload * HZ.to_f64() + 0.5).to_u64()
+    let u = m.units[i]
+    let muzzle = offset(position(u), aim, spec.r)
+    m.serial += 1
+    m.projectiles.push(Projectile { id: m.serial, team: u.team, kind: u.kind.clone(), x: muzzle.x, z: muzzle.z, target: enemy })
+    m.events.push(Event { action: "fire", id: u.id, team: u.team, kind: u.kind.clone(), x: muzzle.x, z: muzzle.z, heading: aim })
+}
+
+// Use the hull facing at impact. Exactly 45 degrees is front, 135 is side.
+fn impact_arc(target: Unit, incoming: Point) -> str {
+    if target.kind == "hq" { return "base" }
+    let dx = incoming.x - target.x
+    let dz = incoming.z - target.z
+    let length = std.f64.sqrt(dx * dx + dz * dz)
+    if length == 0.0 { return "side" }
+    let dot = (std.f64.sin(target.heading) * dx + std.f64.cos(target.heading) * dz) / length
+    if dot >= 0.7071067811865476 - 1e-9 { return "front" }
+    if dot < -0.7071067811865476 - 1e-9 { return "rear" }
+    "side"
+}
+
+fn resolve_shots(mut m: Match, cover: Vec<Circle>) {
+    if m.projectiles.is_empty() { return }
+    let shots = move m.projectiles
+    m.projectiles = []
+    for shot in move shots {
+        if m.winner.is_some() { break }
+        let .Some(i) = unit_index(m.units, shot.target) else { continue }
+        let at = Point { x: shot.x, z: shot.z }
+        let dest = position(m.units[i])
+        if m.units[i].hp <= 0.0 || !clear_segment(at, dest, 0.0, cover) { continue }
+        let travel = if shot.kind == "tank" { 44.0 * DT } else { 68.0 * DT }
+        let r = stats(m.units[i].kind).r
+        if distance(at, dest) - r > travel {
+            let p = offset(at, bearing(at, dest), travel)
+            shot.x = p.x
+            shot.z = p.z
+            m.projectiles.push(shot)
+            continue
+        }
+        let arc = impact_arc(m.units[i], at)
+        let multiplier = match arc { "front" => 0.5, "rear" => 2.0, _ => 1.0 }
+        let damage = stats(shot.kind).damage * multiplier
+        let p = offset(dest, bearing(dest, at), r)
+        let id = m.units[i].id
+        let team = m.units[i].team
+        m.units[i].hp = std.f64.max(0.0, m.units[i].hp - damage)
+        m.events.push(Event { action: "hit", id, team, x: p.x, z: p.z, arc, damage })
+        if m.units[i].hp <= 0.0 {
+            m.events.push(Event { action: "destroy", id, team, x: dest.x, z: dest.z, kind: m.units[i].kind.clone() })
+            if m.units[i].kind == "hq" { m.winner = .Some(shot.team) } else { m.players[shot.team].kills += 1 }
+        }
+    }
+    let i = m.units.len()
+    while i > 0 {
+        i -= 1
+        if m.units[i].hp <= 0.0 { let _dead = try m.units.remove(i) }
+    }
+}
+
+/// Exactly one 50 ms simulation step. LAN matches use an empty difficulty.
+pub fn advance(mut m: Match, difficulty: str) {
+    if m.winner.is_some() { return }
+    m.events.clear()
+    m.tick += 1
+    if !difficulty.is_empty() && m.tick % HZ == 0 { think(mut m, difficulty) }
+    let map = terrain()
+    produce(mut m, 0, map.walls)
+    produce(mut m, 1, map.walls)
+    for i in 0..m.units.len() {
+        if m.units[i].kind == "hq" { continue }
+        m.units[i].moving = false
+        if m.units[i].order == "harvest" {
+            let team = m.units[i].team
+            harvest(mut m.units[i], mut m.players[team], mut m.events, map)
+        } else {
+            maneuver(mut m, i, map)
+        }
+    }
+    separate(mut m.units, map.walls)
+    resolve_shots(mut m, map.cover)
+}

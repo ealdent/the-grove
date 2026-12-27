@@ -1,0 +1,302 @@
+namespace vanguard
+
+const INK: str = "#0b1217"
+const STEEL: str = "#17242c"
+const BORDER: str = "#465258"
+const TEXT: str = "#f9f4df"
+const SUB: str = "#b4c2c1"
+const GOLD: str = "#ffbb54"
+const BLUE: str = "#52c1ff"
+const RED: str = "#ff6759"
+const GREEN: str = "#82e6a9"
+
+fn team_color(team: u64) -> str { if team == 0 { BLUE } else { RED } }
+fn title(mut d: systole.Draw, text: str, x: f64, y: f64, size: f64, color: str) {
+    d.write(text, x, y, systole.Lettering { font: "display", size, weight: 700 }, color)
+}
+fn middle(mut d: systole.Draw, text: str, x: f64, y: f64, size: f64, color: str) {
+    let t = systole.Lettering { font: "display", size, weight: 700 }
+    let width = d.width_of(text, t)
+    d.write(text, x - width / 2.0, y, t, color)
+}
+fn panel(mut d: systole.Draw, x: f64, y: f64, w: f64, h: f64) {
+    d.box(x, y, w, h, "#0b1319f5")
+    d.frame(x, y, w, h, 1.0, BORDER)
+}
+fn button(mut d: systole.Draw, pointer: Point, text: str, x: f64, y: f64, w: f64, h: f64, active: bool = false) {
+    let over = inside(pointer, x, y, w, h)
+    let size: f64 = if h > 50.0 { 26.0 } else { 18.0 }
+    d.box(x, y, w, h, if active { if over { "#ffd37c" } else { GOLD } } else if over { "#32414a" } else { STEEL })
+    d.frame(x, y, w, h, 1.0, if over || active { GOLD } else { BORDER })
+    middle(mut d, text, x + w / 2.0, y + (h - size * 1.22) / 2.0, size, if active { INK } else if over { GOLD } else { TEXT })
+}
+fn emblem(mut d: systole.Draw, x: f64, y: f64, color: str) {
+    for i in 0..2 {
+        let top = y + i.to_f64() * 12.0
+        d.line(x, top, x + 14.0, top + 10.0, 5.0, color)
+        d.line(x + 14.0, top + 10.0, x + 28.0, top, 5.0, color)
+    }
+}
+fn utility(v: View, mut d: systole.Draw) {
+    button(mut d, v.p, if v.muted { "MUTED" } else { "AUDIO" }, 1008.0, 8.0, 82.0, 40.0)
+    button(mut d, v.p, "HELP", 1100.0, 8.0, 74.0, 40.0)
+}
+
+fn front(v: View, r: Radio, mut d: systole.Draw) {
+    d.picture("basin.png", 0.0, 0.0, 1280.0, 720.0)
+    for i in 0..60 {
+        d.box(0.0, 0.0, 580.0 - i.to_f64() * 6.0, 720.0, "#07101905")
+    }
+    d.box(0.0, 0.0, 1280.0, 4.0, GOLD)
+    emblem(mut d, 69.0, 81.0, GOLD)
+    d.text("D U S T   B A S I N    /    0 1", 115.0, 85.0, 15.0, GOLD)
+    title(mut d, "VANGUARD", 61.0, 107.0, 98.0, TEXT)
+    d.box(67.0, 247.0, 54.0, 4.0, GOLD)
+    d.text("1 V 1   /   REAL-TIME STRATEGY", 136.0, 240.0, 14.0, SUB)
+    if v.mode == "menu" {
+        d.text("Destroy their command center.", 66.0, 295.0, 18.0, TEXT)
+        d.text("Keep your supply route open.", 66.0, 322.0, 18.0, TEXT)
+        d.text("OPPONENT", 66.0, 367.0, 14.0, GOLD)
+        let names = ["RECRUIT", "VETERAN", "COMMANDER"]
+        let levels = ["easy", "normal", "hard"]
+        for i in 0..3 {
+            button(mut d, v.p, names[i], 66.0 + 128.0 * i.to_f64(), 394.0, 125.0, 46.0, v.difficulty == levels[i])
+        }
+        button(mut d, v.p, "SOLO SKIRMISH     >", 66.0, 456.0, 384.0, 64.0, true)
+        if r.endpoint != "" {
+            button(mut d, v.p, "LAN PLAY", 66.0, 534.0, 187.0, 56.0)
+            button(mut d, v.p, "FIELD MANUAL", 263.0, 534.0, 187.0, 56.0)
+        } else { button(mut d, v.p, "FIELD MANUAL", 66.0, 534.0, 384.0, 56.0) }
+        utility(v, mut d)
+    } else if v.mode == "lobby" {
+        d.text("HOST   /   ${r.endpoint}", 66.0, 301.0, 15.0, GOLD)
+        button(mut d, v.p, "CREATE ROOM", 66.0, 350.0, 384.0, 58.0, true)
+        d.text("OR TYPE A FOUR-CHARACTER CODE", 66.0, 425.0, 14.0, TEXT)
+        panel(mut d, 66.0, 456.0, 164.0, 56.0)
+        for i in 0..4 {
+            middle(mut d, if i < v.code.len() { v.code[i].clone() } else { "_" }, 94.0 + i.to_f64() * 36.0, 464.0, 29.0, GOLD)
+        }
+        button(mut d, v.p, "JOIN ROOM", 240.0, 456.0, 210.0, 56.0, v.code.len() == 4)
+        button(mut d, v.p, "BACK", 66.0, 534.0, 384.0, 56.0)
+    } else if v.mode == "connecting" {
+        title(mut d, "CONNECTING...", 66.0, 341.0, 55.0, TEXT)
+    } else {
+        let waiting = v.mode == "waiting"
+        d.text(if waiting { "LAN   /   SHARE THIS ROOM CODE" } else { "LAN   /   DISCONNECTED" }, 66.0, 309.0, 17.0, GOLD)
+        title(mut d, if waiting { r.code.clone() } else { "LINK CLOSED" }, 66.0, 341.0, 70.0, TEXT)
+        d.text(if waiting { "Waiting for a commander or agent..." } else { r.message.clone() }, 66.0, 451.0, 15.0, TEXT)
+        if waiting { d.text("npm run agent -- HOST ${r.code}", 66.0, 485.0, 15.0, GOLD) }
+        button(mut d, v.p, "LEAVE ROOM", 66.0, 534.0, 384.0, 56.0)
+    }
+    d.text("VANGUARD    /    SYSTOLE EDITION", 66.0, 661.0, 13.0, SUB)
+}
+
+
+fn label_for(kind: str) -> str {
+    match kind { "hq" => "COMMAND CENTER", "truck" => "SUPPLY TRUCK", "buggy" => "RECON BUGGY", _ => "HEAVY TANK" }
+}
+
+fn map_dot(mut d: systole.Draw, x: f64, z: f64, r: f64, color: str) {
+    d.rounded(MAP_X + x * MAP_SCALE - r, MAP_Y + z * MAP_SCALE - r, 2.0 * r, 2.0 * r, r, 0.0, color)
+}
+fn radar(v: View, m: Match, mut d: systole.Draw) {
+    panel(mut d, 12.0, 506.0, 202.0, 202.0)
+    d.box(MAP_X, MAP_Y, 182.0, 182.0, "#584736")
+    for i in 1..5 {
+        let step = i.to_f64() * 36.4
+        d.box(MAP_X + step, MAP_Y, 1.0, 182.0, "#726148")
+        d.box(MAP_X, MAP_Y + step, 182.0, 1.0, "#726148")
+    }
+    for c in rocks() { map_dot(mut d, c.x, c.z, c.r * MAP_SCALE, "#35291f") }
+    for c in depots() {
+        d.frame(MAP_X + c.x * MAP_SCALE - 5.0, MAP_Y + c.z * MAP_SCALE - 5.0, 10.0, 10.0, 2.0, GOLD)
+    }
+    for u in m.units {
+        if u.kind == "hq" { d.box(MAP_X + u.x * MAP_SCALE - 6.0, MAP_Y + u.z * MAP_SCALE - 6.0, 12.0, 12.0, team_color(u.team)) }
+        else { map_dot(mut d, u.x, u.z, 3.0, if v.selected.contains(u.id) { GREEN } else { team_color(u.team) }) }
+    }
+    let corners = [Point { x: 0.0, z: 56.0 }, Point { x: 1280.0, z: 56.0 }, Point { x: 1280.0, z: 572.0 }, Point { x: 0.0, z: 572.0 }]
+    for i in 0..4 {
+        let a = bounds(ground(d.sight, corners[i]))
+        let b = bounds(ground(d.sight, corners[(i + 1) % 4]))
+        d.line(MAP_X + a.x * MAP_SCALE, MAP_Y + a.z * MAP_SCALE, MAP_X + b.x * MAP_SCALE, MAP_Y + b.z * MAP_SCALE, 1.0, "#fff4d7bf")
+    }
+}
+
+fn overhead(v: View, m: Match, mut d: systole.Draw) {
+    for u in m.units {
+        let hq = u.kind == "hq"
+        let level: f64 = if hq { 4.2 } else { 1.85 }
+        let .Some(p) = d.on_screen(systole.vec3(u.x, level, u.z)) else { continue }
+        let w: f64 = if hq { 88.0 } else { 37.0 }
+        let x = p.x - w * 0.5
+        let y = p.y - (if hq { 35.0 } else { 13.0 }) * 34.0 / v.zoom
+        let ratio = std.f64.clamp(u.hp / stats(u.kind).hp, 0.0, 1.0)
+        let selected = v.selected.contains(u.id)
+        d.box(x - 1.0, y - 1.0, w + 2.0, 6.0, "#08101ce0")
+        d.box(x, y, w * ratio, 4.0, if ratio < 0.24 { RED } else if selected { GREEN } else { team_color(u.team) })
+        if u.cargo { d.box(x, y - 5.0, w, 3.0, GOLD) }
+    }
+    for f in v.effects {
+        let e = f.event
+        let flank = e.action == "hit" && e.arc == "rear"
+        if (!flank && e.action != "deposit") || f.age > 0.9 { continue }
+        if d.on_screen(systole.vec3(e.x, 3.2 + 2.6 * f.age, e.z)) is .Some(p) {
+            let text = if flank { "FLANK!  2x" } else { "+100" }
+            let w: f64 = if flank { 108.0 } else { 61.0 }
+            d.box(p.x - w / 2.0, p.y - 34.0, w, 27.0, INK)
+            middle(mut d, text, p.x, p.y - 34.0, 21.0, if flank { RED } else { GOLD })
+        }
+    }
+    if v.countdown > 0 && v.mark is .Some(to) && d.on_screen(systole.vec3(to.x, 0.2, to.z)) is .Some(p) {
+        let r = 4.0 + v.countdown.to_f64() * 0.45
+        d.rounded(p.x - r, p.y - r, 2.0 * r, 2.0 * r, r, 2.0, GREEN)
+        d.box(p.x - 2.0, p.y - 2.0, 4.0, 4.0, GREEN)
+    }
+    if v.drag == "box" && distance(v.origin, v.p) > 5.0 {
+        let x = std.f64.min(v.origin.x, v.p.x)
+        let y = std.f64.min(v.origin.z, v.p.z)
+        let w = std.f64.abs(v.origin.x - v.p.x)
+        let h = std.f64.abs(v.origin.z - v.p.z)
+        d.box(x, y, w, h, "#74f7ad32")
+        d.frame(x, y, w, h, 1.5, GREEN)
+    }
+}
+
+fn elapsed(tick: u64) -> str {
+    let sec = tick / 20 % 60
+    if sec < 10 { "${tick / 1200}:0$sec" } else { "${tick / 1200}:$sec" }
+}
+fn header(v: View, m: Match, r: Radio, mut d: systole.Draw) {
+    d.box(0.0, 0.0, 1280.0, 56.0, "#0a1015f5")
+    let color = team_color(v.team)
+    d.box(0.0, 0.0, 6.0, 56.0, color)
+    emblem(mut d, 25.0, 17.0, color)
+    title(mut d, if v.team == 0 { "BLUE COMMAND" } else { "RED COMMAND" }, 73.0, 11.0, 26.0, TEXT)
+    let player = m.players[v.team]
+    let n: u64 = 0
+    for u in m.units {
+        if u.kind != "hq" && u.team == v.team { n += 1 }
+        if u.kind != "hq" { continue }
+        let x: f64 = if u.team == v.team { 578.0 } else { 815.0 }
+        d.text(if u.team == v.team { "ALLIED HQ" } else { "HOSTILE HQ" }, x, 10.0, 13.0, TEXT)
+        d.box(x, 34.0, 112.0, 6.0, BORDER)
+        d.box(x, 34.0, 112.0 * u.hp / stats("hq").hp, 6.0, team_color(u.team))
+    }
+    d.text("SUPPLIES", 253.0, 20.0, 14.0, SUB)
+    title(mut d, "${player.supplies}", 332.0, 8.0, 31.0, GOLD)
+    d.text("UNITS", 424.0, 20.0, 14.0, SUB)
+    title(mut d, "$n / 30", 477.0, 12.0, 23.0, TEXT)
+    middle(mut d, elapsed(m.tick), 752.0, 10.0, 28.0, TEXT)
+    if v.mode == "online" { d.text(r.code, 947.0, 20.0, 14.0, GOLD) }
+    utility(v, mut d)
+    button(mut d, v.p, "MENU", 1184.0, 8.0, 80.0, 40.0)
+}
+
+fn orders_panel(v: View, m: Match, mut d: systole.Draw) {
+    panel(mut d, 224.0, 572.0, 530.0, 136.0)
+    let n = v.selected.len()
+    let text = if n == 0 { "NO SELECTION" } else { "$n VEHICLES" }
+    let tip = if n == 0 { "Click or drag to select.  G selects your army." } else { "Right-click to move or target a hostile unit." }
+    if n == 1 && unit_index(m.units, v.selected[0]) is .Some(i) {
+        let u = m.units[i]
+        text = label_for(u.kind)
+        tip = "${u.hp.to_u64()} / ${stats(u.kind).hp.to_u64()} HP    ${std.text.upper(u.order)}"
+        if u.kind == "hq" { tip = "Queue vehicles with Q / E / R.  Click to refund." }
+    }
+    title(mut d, text, 240.0, 579.0, 26.0, TEXT)
+    d.text(if v.attack_move { "Click ground to advance.  Esc cancels." } else { tip.clone() }, 240.0, 616.0, 15.0, if v.attack_move { GOLD } else { SUB })
+    button(mut d, v.p, "G   ARMY", 240.0, 648.0, 114.0, 43.0)
+    button(mut d, v.p, "F   ADVANCE", 365.0, 648.0, 118.0, 43.0, v.attack_move)
+    button(mut d, v.p, "X   HOLD", 494.0, 648.0, 116.0, 43.0)
+    button(mut d, v.p, "T   SUPPLY", 620.0, 648.0, 116.0, 43.0)
+    factory(v, m.players[v.team], mut d)
+}
+
+fn factory(v: View, player: Player, mut d: systole.Draw) {
+    panel(mut d, 764.0, 572.0, 504.0, 136.0)
+    let kinds = ["tank", "buggy", "truck"]
+    let keys = ["Q", "E", "R"]
+    for i in 0..3 {
+        let x = 780.0 + i.to_f64() * 160.0
+        let spec = stats(kinds[i])
+        let over = inside(v.p, x, 588.0, 152.0, 62.0)
+        d.box(x, 588.0, 152.0, 62.0, if over { "#33454e" } else { STEEL })
+        d.frame(x, 588.0, 152.0, 62.0, 1.0, if over { GOLD } else { BORDER })
+        title(mut d, label_for(kinds[i]), x + 10.0, 593.0, 19.0, TEXT)
+        d.text(keys[i], x + 128.0, 597.0, 14.0, SUB)
+        d.text("${spec.cost}   /   ${spec.build.to_u64()}s", x + 10.0, 623.0, 15.0, if player.supplies < spec.cost { RED } else { GOLD })
+    }
+    if player.queue.is_empty() { d.text("PRODUCTION IDLE", 780.0, 669.0, 14.0, SUB) }
+    for i in 0..player.queue.len() {
+        let job = player.queue[i]
+        let x = 780.0 + i.to_f64() * 80.0
+        let over = inside(v.p, x, 660.0, 72.0, 31.0)
+        d.box(x, 660.0, 72.0, 31.0, STEEL)
+        d.box(x, 687.0, 72.0 * (1.0 - job.remaining / stats(job.kind).build), 4.0, GOLD)
+        middle(mut d, if over { "CANCEL" } else { std.text.upper(job.kind) }, x + 36.0, 663.0, 17.0, if over { RED } else { TEXT })
+    }
+}
+
+fn interface(v: View, m: Match, r: Radio, mut d: systole.Draw) {
+    if v.mode != "online" && v.mode != "solo" {
+        front(v, r, mut d)
+        if v.help { manual(v, mut d) }
+        return
+    }
+    overhead(v, m, mut d)
+    header(v, m, r, mut d)
+    radar(v, m, mut d)
+    orders_panel(v, m, mut d)
+    if v.paused || m.winner is .Some(_) { results(v, m, mut d) }
+    if v.help { manual(v, mut d) }
+    if v.ttl > 0 {
+        d.box(390.0, 79.0, 500.0, 39.0, "#081219e0")
+        middle(mut d, v.feedback, 640.0, 84.0, 21.0, GOLD)
+    }
+}
+
+fn manual(v: View, mut d: systole.Draw) {
+    d.box(0.0, 0.0, 1280.0, 720.0, "#040b12af")
+    panel(mut d, 180.0, 71.0, 920.0, 578.0)
+    d.box(180.0, 71.0, 920.0, 4.0, GOLD)
+    title(mut d, "FIELD MANUAL", 218.0, 94.0, 38.0, TEXT)
+    d.text("DUST BASIN    /    COMMAND", 796.0, 109.0, 16.0, GOLD)
+    let keys = ["CLICK / DRAG", "RIGHT CLICK", "G / SPACE", "F / X", "Q / E / R", "T", "WASD / ALT + DRAG", "CTRL + 1 ... 9"]
+    let actions = ["Select units. Shift toggles. Double-click selects a type.", "Move or focus fire. Right-click the map to move.", "Select combat units / center on your command center.", "Advance and engage / hold position.", "Build tank / buggy / truck. Click a queued job to refund.", "Resume supply runs. Each drop delivers 100 supplies.", "Pan the camera. Scroll to zoom. Click the map to jump.", "Store selected units. Press a number to recall them."]
+    for i in 0..8 {
+        let y = 165.0 + i.to_f64() * 34.0
+        d.text(keys[i], 218.0, y, 16.0, GOLD)
+        d.text(actions[i], 454.0, y, 16.0, TEXT)
+    }
+    d.box(218.0, 446.0, 844.0, 1.0, BORDER)
+    d.text("ARMOR", 218.0, 466.0, 16.0, GREEN)
+    d.text("Tank damage   /   front 0.5x    side 1x    rear 2x", 454.0, 466.0, 16.0, TEXT)
+    d.text("LAN HOST", 218.0, 500.0, 16.0, BLUE)
+    d.text("npm run lan      (in arcade/vanguard)", 454.0, 500.0, 16.0, TEXT)
+    d.text("PLAY / AGENT", 218.0, 534.0, 16.0, BLUE)
+    d.text("npm run native -- URL CODE    /    npm run agent -- URL CODE", 454.0, 534.0, 15.0, TEXT)
+    button(mut d, v.p, "CLOSE   /   ESC", 506.0, 583.0, 268.0, 42.0)
+}
+fn results(v: View, m: Match, mut d: systole.Draw) {
+    let p = m.players[v.team]
+    let online = v.mode == "online"
+    let heading = if online { "MATCH LIVE" } else { "PAUSED" }
+    let color = GOLD.clone()
+    let primary = "RESUME"
+    let text = if online { "The battle continues while this menu is open." } else { "Protect your supply route and take their HQ." }
+    if m.winner is .Some(team) {
+        heading = if team == v.team { "VICTORY" } else { "DEFEAT" }
+        color = if team == v.team { GREEN.clone() } else { RED.clone() }
+        primary = if !online { "PLAY AGAIN" } else if v.voted { "WAITING FOR RIVAL" } else { "REQUEST REMATCH" }
+        text = "${elapsed(m.tick)}    /    ${p.kills} kills    /    ${p.delivered} supplies"
+    }
+    d.box(0.0, 0.0, 1280.0, 720.0, "#03090d88")
+    panel(mut d, 385.0, 182.0, 510.0, 346.0)
+    d.box(385.0, 182.0, 510.0, 4.0, color)
+    middle(mut d, "DUST BASIN", 640.0, 208.0, 18.0, SUB)
+    middle(mut d, heading, 640.0, 231.0, 62.0, color)
+    middle(mut d, text, 640.0, 321.0, 19.0, TEXT)
+    button(mut d, v.p, primary, 460.0, 378.0, 360.0, 54.0, !v.voted)
+    button(mut d, v.p, if online { "LEAVE ROOM" } else { "MAIN MENU" }, 460.0, 446.0, 360.0, 46.0)
+}

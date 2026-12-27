@@ -1,0 +1,139 @@
+namespace vanguard
+
+fn begin(mut v: View, m: Match, mode: str, team: u64, round: u64) {
+    let muted = v.muted
+    let difficulty = v.difficulty.clone()
+    v = View { mode: mode.clone(), difficulty, muted, team, round }
+    for _i in 0..9 { v.groups.push(Group {}) }
+    focus_base(mut v, m)
+}
+
+fn play_events(mut v: View, m: Match, mut cmd: systole.Commands) {
+    let played: Vec<str> = []
+    for e in m.events {
+        v.effects.push(Flash { event: e.clone() })
+        if e.action == "destroy" && e.kind == "hq" { v.center = Point { x: e.x, z: e.z } }
+        if v.muted { continue }
+        let file = match e.action {
+            "fire" => if e.kind == "tank" { "cannon.wav" } else { "shot.wav" },
+            "destroy" => "blast.wav",
+            "hit" => "hit.wav",
+            _ => if e.team == v.team { "ready.wav" } else { "" }
+        }
+        if file == "" || played.contains(file) { continue }
+        played.push(file.clone())
+        let dist = distance(v.center, Point { x: e.x, z: e.z })
+        cmd.play_sound(file, if file == "ready.wav" { 0.35 } else { 0.5 / (1.0 + dist * 0.04) })
+    }
+    v.selected = [u.id for u in m.units if v.selected.contains(u.id)]
+}
+
+fn incoming(mut v: View, mut m: Match, mut r: Radio, mut cmd: systole.Commands) {
+    r.outbox = [o.clone() for o in r.outbox if o.seq > r.ack]
+    if r.status == "idle" && (v.mode == "waiting" || v.mode == "left" || v.mode == "online") {
+        v.mode = "menu"
+        v.paused = false
+        v.help = false
+    }
+    if r.status == "waiting" || r.status == "left" { v.mode = r.status.clone(); return }
+    if r.status != "online" { return }
+    for frame in r.frames {
+        if frame.players.len() != 2 || r.team > 1 { continue }
+        if v.mode != "online" || v.round != r.round {
+            begin(mut v, frame, "online", r.team, r.round)
+        } else if frame.tick <= m.tick { continue }
+        m = frame.clone()
+        play_events(mut v, m, mut cmd)
+        if m.winner is .Some(_) { v.paused = false; v.help = false }
+    }
+    if r.notice > v.notice { feedback(mut v, r.message); v.notice = r.notice }
+}
+
+fn play_tick(mut v: View, mut m: Match, mut r: Radio, s: systole.Sight, input: systole.Input, mut cmd: systole.Commands) {
+    if r.status != "" { incoming(mut v, mut m, mut r, mut cmd) }
+    v.clock += 1
+    if v.ttl > 0 { v.ttl -= 1 }
+    if v.countdown > 0 { v.countdown -= 1 }
+    for i in 0..v.effects.len() { v.effects[i].age += 1.0 / 60.0 }
+    while !v.effects.is_empty() && v.effects[0].age > 1.3 { let _gone = v.effects.try_remove(0) }
+
+    let previous = v.p
+    v.p = Point { x: input.pointer.x, z: input.pointer.y }
+    let p = v.p
+    let click = input.pointer.pressed
+    let esc = input.was_pressed("menu")
+    let enter = input.was_pressed("start")
+    if input.was_pressed("audio") || (click && inside(p, 1008.0, 8.0, 82.0, 40.0)) { v.muted = !v.muted }
+    if v.mode == "lobby" {
+        for key in input.typed {
+            if key == "backspace" { let _key = v.code.try_pop() }
+            let upper = std.text.ascii_upper_str(key)
+            if upper.len() == 1 && "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(upper) && v.code.len() < 4 {
+                v.code.push(upper)
+            }
+        }
+        if esc || (click && inside(p, 66.0, 534.0, 384.0, 56.0)) { v.mode = "menu"; return }
+        if click && inside(p, 66.0, 350.0, 384.0, 58.0) { r.request = "create" }
+        if (enter || (click && inside(p, 240.0, 456.0, 210.0, 56.0))) && v.code.len() == 4 {
+            r.request = std.text.join(v.code, "")
+        }
+        if r.request != "" { v.mode = "connecting" }
+        return
+    }
+    if v.mode == "connecting" { return }
+    if v.mode == "waiting" || v.mode == "left" {
+        v.help = false
+        if esc || (click && inside(p, 66.0, 534.0, 384.0, 56.0)) { dispatch(mut v, mut m, mut r, Order { action: "leave" }, mut cmd) }
+        return
+    }
+    if v.help {
+        if esc || input.was_pressed("help") || click { v.help = false }
+        if v.mode != "online" { return }
+    } else if input.was_pressed("help") || (click && inside(p, 1100.0, 8.0, 74.0, 40.0)) {
+        v.help = true
+        v.drag = ""
+        return
+    } else if v.mode == "menu" {
+        if click && inside(p, 66.0, 394.0, 384.0, 46.0) {
+            v.difficulty = if p.x < 194.0 { "easy" } else if p.x < 322.0 { "normal" } else { "hard" }
+        }
+        if click && inside(p, 66.0, 534.0, 384.0, 56.0) {
+            if r.endpoint != "" && p.x < 255.0 { v.mode = "lobby"; v.code = [] }
+            else { v.help = true }
+        }
+        if enter || (click && inside(p, 66.0, 456.0, 384.0, 64.0)) {
+            m = new_match()
+            begin(mut v, m, "solo", 0, 0)
+            if !v.muted { cmd.play_sound("ready.wav", 0.4) }
+        }
+        return
+    } else if m.winner is .Some(_) || v.paused {
+        if (click && inside(p, 460.0, 446.0, 360.0, 46.0)) || (esc && m.winner.is_some()) {
+            if v.mode == "online" { dispatch(mut v, mut m, mut r, Order { action: "leave" }, mut cmd) }
+            else { v.mode = "menu"; v.paused = false }
+            return
+        }
+        if enter || esc || (v.paused && input.was_pressed("pause")) || (click && inside(p, 460.0, 378.0, 360.0, 54.0)) {
+            if m.winner is .Some(_) {
+                if v.mode == "online" {
+                    if !v.voted { dispatch(mut v, mut m, mut r, Order { action: "rematch" }, mut cmd); v.voted = true }
+                } else { m = new_match(); begin(mut v, m, "solo", 0, 0) }
+            } else { v.paused = false }
+        }
+        return
+    } else if esc || input.was_pressed("pause") || (click && inside(p, 1184.0, 8.0, 80.0, 40.0)) {
+        if v.attack_move { v.attack_move = false }
+        else { v.paused = true; v.drag = "" }
+        return
+    } else {
+        controls(mut v, mut m, mut r, s, input, previous, mut cmd)
+    }
+    if v.mode == "solo" {
+        v.phase = (v.phase + 1) % 3
+        if v.phase == 0 {
+            let difficulty = v.difficulty.clone()
+            advance(mut m, difficulty)
+            play_events(mut v, m, mut cmd)
+        }
+    }
+}

@@ -1,0 +1,233 @@
+namespace vanguard
+
+const PI: f64 = 3.141592653589793
+const FIELD: f64 = 100.0
+
+fn base(team: u64) -> Point {
+    if team == 0 { Point { x: 14.0, z: 86.0 } } else { Point { x: 86.0, z: 14.0 } }
+}
+
+pub fn depots() -> Vec<Circle> {
+    [Circle { x: 11.0, z: 57.0, r: 3.2 }, Circle { x: 89.0, z: 43.0, r: 3.2 }]
+}
+
+pub fn rocks() -> Vec<Circle> {
+    let outcrops = [
+        Circle { x: 24.0, z: 57.0, r: 4.4 }, Circle { x: 27.0, z: 61.0, r: 2.3 },
+        Circle { x: 46.0, z: 81.0, r: 4.8 }, Circle { x: 50.0, z: 79.0, r: 2.5 },
+        Circle { x: 41.0, z: 43.0, r: 4.4 }, Circle { x: 37.0, z: 41.0, r: 2.5 },
+        Circle { x: 17.0, z: 24.0, r: 5.8 }, Circle { x: 19.0, z: 19.0, r: 3.7 },
+        Circle { x: 8.0, z: 34.0, r: 2.8 }, Circle { x: 65.0, z: 91.0, r: 2.6 }
+    ]
+    let result: Vec<Circle> = []
+    for c in outcrops { result.push(c) }
+    for c in outcrops { result.push(Circle { x: FIELD - c.x, z: FIELD - c.z, r: c.r }) }
+    result
+}
+
+struct Terrain { cover: Vec<Circle>, docks: Vec<Circle>, walls: Vec<Circle> }
+
+fn terrain() -> Terrain {
+    let cover = rocks()
+    let docks = depots()
+    let walls = cover.clone()
+    for c in docks { walls.push(c) }
+    for team in 0..2 {
+        let p = base(team)
+        walls.push(Circle { x: p.x, z: p.z, r: stats("hq").r })
+    }
+    Terrain { cover, docks, walls }
+}
+
+fn position(u: Unit) -> Point { Point { x: u.x, z: u.z } }
+fn center_of(c: Circle) -> Point { Point { x: c.x, z: c.z } }
+
+fn distance(a: Point, b: Point) -> f64 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    std.f64.sqrt(dx * dx + dz * dz)
+}
+
+fn bearing(a: Point, b: Point) -> f64 { std.f64.atan2(b.x - a.x, b.z - a.z) }
+
+fn offset(a: Point, angle: f64, length: f64) -> Point {
+    Point { x: a.x + std.f64.sin(angle) * length, z: a.z + std.f64.cos(angle) * length }
+}
+
+// Swept hull against circles. Shots use zero radius and only terrain cover.
+fn clear_segment(a: Point, b: Point, r: f64, walls: Vec<Circle>) -> bool {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    let d2 = dx * dx + dz * dz
+    for c in walls {
+        let t = if d2 == 0.0 { 0.0 } else { std.f64.clamp(((c.x - a.x) * dx + (c.z - a.z) * dz) / d2, 0.0, 1.0) }
+        let x = a.x + dx * t - c.x
+        let z = a.z + dz * t - c.z
+        if x * x + z * z < (c.r + r) * (c.r + r) - 0.000001 { return false }
+    }
+    true
+}
+
+fn constrain(p: Point, r: f64, walls: Vec<Circle>) -> Point {
+    let at = Point { x: std.f64.clamp(p.x, r, FIELD - r), z: std.f64.clamp(p.z, r, FIELD - r) }
+    // Resolving contact with one rock can push a hull into its neighbor.
+    for _ in 0..10 {
+        let overlap = false
+        for c in walls {
+            let dx = at.x - c.x
+            let dz = at.z - c.z
+            let min = r + c.r
+            if dx * dx + dz * dz >= min * min { continue }
+            if dx == 0.0 && dz == 0.0 { dx = 1.0 }
+            let scale = (min + 0.001) / std.f64.sqrt(dx * dx + dz * dz)
+            at.x = c.x + dx * scale
+            at.z = c.z + dz * scale
+            overlap = true
+        }
+        if !overlap { break }
+    }
+    at
+}
+
+@derive(Copy)
+struct Waypoint {
+    pos: Point, cost: f64, estimate: f64, via: Option<u64> = .None, closed: bool = false
+}
+
+// A* on circumscribed polygons. Test edges lazily, only for nodes expanded by
+// this search. The path is a stack with the next turn at the end.
+fn route(start: Point, goal: Point, r: f64, walls: Vec<Circle>) -> Vec<Point> {
+    if clear_segment(start, goal, r, walls) { return [goal] }
+    let nodes = Vec.with_capacity<Waypoint>(walls.len() * 16)
+    for c in walls {
+        let radius = (c.r + r + 0.18) / std.f64.cos(PI / 16.0)
+        for i in 0..16 {
+            let p = offset(center_of(c), i.to_f64() * PI / 8.0, radius)
+            if p.x < r || p.x > FIELD - r || p.z < r || p.z > FIELD - r { continue }
+            if !clear_segment(p, p, r, walls) { continue }
+            let cost = if clear_segment(start, p, r, walls) { distance(start, p) } else { 1e9 }
+            nodes.push(Waypoint { pos: p, cost, estimate: distance(p, goal) })
+        }
+    }
+    while true {
+        let next = nodes.len()
+        let best = 1e9
+        for i in 0..nodes.len() {
+            let n = nodes[i]
+            if !n.closed && n.cost + n.estimate < best {
+                best = n.cost + n.estimate
+                next = i
+            }
+        }
+        if next == nodes.len() { break }
+        let here = nodes[next].pos
+        if clear_segment(here, goal, r, walls) {
+            let path: Vec<Point> = [goal, here]
+            while nodes[next].via is .Some(parent) {
+                path.push(nodes[parent].pos)
+                next = parent
+            }
+            return path
+        }
+        nodes[next].closed = true
+        let cost = nodes[next].cost
+        for other in mut nodes {
+            if other.closed || other.cost <= cost { continue }
+            let through = cost + distance(here, other.pos)
+            if through < other.cost && clear_segment(here, other.pos, r, walls) {
+                other.cost = through
+                other.via = .Some(next)
+            }
+        }
+    }
+    []
+}
+
+// Search both sides of the forward axis before trying the back of a ring.
+fn ring_angle(i: u64, count: u64) -> f64 {
+    let sign = if i % 2 == 0 { -1.0 } else { 1.0 }
+    sign * ((i + 1) / 2).to_f64() * 2.0 * PI / count.to_f64()
+}
+
+fn formation(goal: Point, count: u64, walls: Vec<Circle>) -> Vec<Point> {
+    let seats: Vec<Point> = []
+    let r = stats("tank").r
+    let center = constrain(goal, r, walls)
+    for ring in 0..11 {
+        let n = std.num.max(1, ring * 6)
+        for i in 0..n {
+            if seats.len() == count { return seats }
+            let p = constrain(offset(center, ring_angle(i, n), 2.7 * ring.to_f64()), r, walls)
+            let open = for placed in seats {
+                if distance(p, placed) <= 2.35 { break false }
+            } else { true }
+            if open { seats.push(p) }
+        }
+    }
+    seats
+}
+
+fn angle_diff(from: f64, to: f64) -> f64 {
+    std.f64.atan2(std.f64.sin(to - from), std.f64.cos(to - from))
+}
+
+fn turn(from: f64, to: f64, rate: f64) -> f64 {
+    from + std.f64.clamp(angle_diff(from, to), 0.0 - rate * DT, rate * DT)
+}
+
+fn drive(mut u: Unit, goal: Point, walls: Vec<Circle>) {
+    let spec = stats(u.kind)
+    let at = position(u)
+    let dest = constrain(goal, spec.r, walls)
+    if u.path.is_empty() || distance(u.path[0], dest) > 1.0 || !clear_segment(at, u.path[u.path.len() - 1], spec.r, walls) {
+        u.path = route(at, dest, spec.r, walls)
+    }
+    while u.path.len() > 1 && clear_segment(at, u.path[u.path.len() - 2], spec.r, walls) {
+        let _discard = try u.path.pop()
+    }
+    if u.path.is_empty() { return }
+    let waypoint = u.path[u.path.len() - 1]
+    let angle = bearing(at, waypoint)
+    u.heading = turn(u.heading, angle, if u.kind == "tank" { 2.6 } else { 4.8 })
+    if std.f64.abs(angle_diff(u.heading, angle)) > 0.24 { return }
+    let remaining = distance(at, waypoint)
+    let travel = std.f64.min(remaining, spec.speed * DT)
+    let p = offset(at, angle, travel)
+    u.x = p.x
+    u.z = p.z
+    u.moving = travel > 0.01
+    if remaining <= travel { let _reached = try u.path.pop() }
+}
+
+fn separate(mut units: Vec<Unit>, walls: Vec<Circle>) {
+    for _ in 0..2 {
+        for i in 0..units.len() {
+            if units[i].kind == "hq" { continue }
+            let r = stats(units[i].kind).r
+            for j in (i + 1)..units.len() {
+                if units[j].kind == "hq" { continue }
+                let dx = units[j].x - units[i].x
+                let dz = units[j].z - units[i].z
+                let min = r + stats(units[j].kind).r + 0.08
+                if dx * dx + dz * dz >= min * min { continue }
+                let length = std.f64.sqrt(dx * dx + dz * dz)
+                let x = if length == 0.0 { 1.0 } else { dx / length }
+                let z = if length == 0.0 { 0.0 } else { dz / length }
+                let push = (min - length) / 2.0
+                // Yield to the right on head-on contact, especially at the docks.
+                let head_on = units[i].moving && units[j].moving && std.f64.cos(units[i].heading - units[j].heading) < -0.7
+                let slip = if head_on { 0.12 } else { 0.0 }
+                units[i].x -= x * push - z * slip
+                units[i].z -= z * push + x * slip
+                units[j].x += x * push - z * slip
+                units[j].z += z * push + x * slip
+            }
+        }
+        for u in mut units {
+            if u.kind == "hq" { continue }
+            let p = constrain(position(u), stats(u.kind).r, walls)
+            u.x = p.x
+            u.z = p.z
+        }
+    }
+}

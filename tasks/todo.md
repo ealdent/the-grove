@@ -1604,3 +1604,15 @@ Over 60 days each on MOSS-4821, Estuary and Fern, close pairs fell from 59.6 to 
 Local Chrome tested the Vite client with the Node WebSocket server at localhost:5173 and the host's LAN address, plus the static build at 127.0.0.1:5199. Blue and Red paired by room code. A Recon Buggy struck the back of a Heavy Tank for 14 damage with a red flash and FLANK! 2x text. Both clients agreed on a 53-second result and reset to 600 supplies and five vehicles in a rematch. Leaving returned the other client to the lobby. The static worker also completed a 50-second game and a rematch.
 
 The build passed strict TypeScript. All 12 game tests and seven Node gallery tests passed. Verified selection, camera, build cancellation, delivery, control groups, solo pause, keyboard help, saved mute and touch orders. Fixed a production-only background URL and a pause shortcut that immediately closed its dialog. Checked the HUD and lobby at 20 viewport sizes from 320×568 through 2560×1080. Final local browser passes showed no console or network errors. Tests used muted Chrome and emulated touch on one Mac. No physical second device or listening test.
+
+# Vanguard in Blood and Systole
+
+- [x] Port the battlefield, controls, combat, economy, AI and match lifecycle to a native Systole game in arcade/vanguard/native. Preserve the unlisted browser edition.
+- [x] Connect native matches to the same room protocol, with a playable LAN agent client and interactive observation and orders for external agents.
+- [x] Compile with pinned Blood and Systole, run simulation and UI checks, inspect native screenshots and play through actual LAN matches. Check the diff and document how to launch each mode.
+
+## Native Vanguard review
+
+Blood 0.0.23 and Systole 0.2.0 run the native game and LAN simulation. The browser game stays unlisted. The local Apple silicon standalone export launched with sound off. The Node launcher adds LAN rooms to the native client. The LAN agent accepts a room URL, supports autonomous play and can take JSON lines from an external controller.
+
+The Blood suite passed 17 checks. Three native integration tests passed, including real Systole mouse and keyboard input, plus 16 TypeScript tests and seven gallery checks. The browser build passed strict TypeScript and Vite. Muted Chrome completed a 53-second static game, rematch and disconnect without console or network errors. Chrome and Systole also exchanged orders through the Blood host on the Mac’s LAN address. A native player and an agent agreed on Red’s victory at tick 1656, rematched and exited. Verified the printed invitation in a live native window. All network tests used one Mac. Physical cross-device play, other operating systems and listening quality remain unverified.

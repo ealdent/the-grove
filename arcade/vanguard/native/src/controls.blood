@@ -1,0 +1,184 @@
+namespace vanguard
+
+const MAP_X: f64 = 22.0
+const MAP_Y: f64 = 516.0
+const MAP_SCALE: f64 = 1.82
+
+fn inside(p: Point, x: f64, y: f64, w: f64, h: f64) -> bool {
+    p.x >= x && p.x < x + w && p.z >= y && p.z < y + h
+}
+
+fn bounds(p: Point) -> Point {
+    Point { x: std.f64.clamp(p.x, 0.0, 100.0), z: std.f64.clamp(p.z, 0.0, 100.0) }
+}
+
+fn ground(s: systole.Sight, p: Point) -> Point {
+    let ray = s.ray(p.x, p.z)
+    let hit = ray.from_.add(ray.along.times(-ray.from_.y / ray.along.y))
+    Point { x: hit.x, z: hit.z }
+}
+
+fn under_cursor(m: Match, s: systole.Sight, p: Point) -> Option<u64> {
+    let best: f64 = 1.0
+    let result: Option<u64> = .None
+    for i in 0..m.units.len() {
+        let u = m.units[i]
+        let height: f64 = if u.kind == "hq" { 2.0 } else { 0.72 }
+        if s.point(systole.vec3(u.x, height, u.z)) is .Some(a) && s.point(systole.vec3(u.x + stats(u.kind).r, height, u.z)) is .Some(b) {
+            let delta = distance(p, Point { x: a.x, z: a.y }) / std.f64.max(12.0, (b.x - a.x) * 1.26)
+            if delta < best { best = delta; result = .Some(i) }
+        }
+    }
+    result
+}
+
+fn feedback(mut v: View, line: str) { v.feedback = line.clone(); v.ttl = 120 }
+
+fn dispatch(mut v: View, mut m: Match, mut r: Radio, order: Order, mut cmd: systole.Commands) {
+    if v.mode == "online" || order.action == "leave" {
+        if r.outbox.len() >= 32 { feedback(mut v, "Waiting for the host"); return }
+        r.seq += 1
+        r.outbox.push(Transmission { seq: r.seq, order: order.clone() })
+    } else {
+        let why = issue(mut m, v.team, order)
+        if why != "" { feedback(mut v, why); return }
+    }
+    if !v.muted { cmd.play_sound("click.wav", 0.28) }
+    if order.action == "move" || order.action == "advance" {
+        v.mark = .Some(Point { x: order.x, z: order.z })
+        v.countdown = 44
+    }
+}
+
+fn select_box(mut v: View, m: Match, s: systole.Sight, add: bool) {
+    if !add { v.selected = [] }
+    let left = std.f64.min(v.p.x, v.origin.x)
+    let top = std.f64.min(v.p.z, v.origin.z)
+    for u in m.units {
+        if u.team != v.team || u.kind == "hq" || v.selected.contains(u.id) { continue }
+        if s.point(systole.vec3(u.x, 0.7, u.z)) is .Some(p) && inside(Point { x: p.x, z: p.y }, left, top, std.f64.abs(v.p.x - v.origin.x), std.f64.abs(v.p.z - v.origin.z)) { v.selected.push(u.id) }
+    }
+}
+
+fn select_one(mut v: View, m: Match, s: systole.Sight, add: bool) {
+    let .Some(i) = under_cursor(m, s, v.p) else { if !add { v.selected = [] }; return }
+    let u = m.units[i]
+    if u.team != v.team { return }
+    if !add { v.selected = [] }
+    if v.last_id == u.id && v.clock - v.last_press <= 18 {
+        for other in m.units {
+            if other.team == v.team && other.kind == u.kind && !v.selected.contains(other.id) { v.selected.push(other.id) }
+        }
+    } else if v.selected.contains(u.id) {
+        v.selected = [id for id in v.selected if id != u.id]
+    } else { v.selected.push(u.id) }
+    v.last_id = u.id
+    v.last_press = v.clock
+}
+
+fn focus_base(mut v: View, m: Match) {
+    v.center = if v.team == 0 { Point { x: 20.0, z: 82.0 } } else { Point { x: 80.0, z: 18.0 } }
+    v.selected = [u.id for u in m.units if u.team == v.team && u.kind == "hq"]
+}
+
+fn map_point(p: Point) -> Point {
+    bounds(Point { x: (p.x - MAP_X) / MAP_SCALE, z: (p.z - MAP_Y) / MAP_SCALE })
+}
+
+fn drive_camera(mut v: View, s: systole.Sight, input: systole.Input, previous: Point) {
+    let speed = v.zoom * 0.016
+    if input.is_held("left") { v.center.x -= speed }
+    if input.is_held("right") { v.center.x += speed }
+    if input.is_held("up") { v.center.z -= speed }
+    if input.is_held("down") { v.center.z += speed }
+    v.zoom -= std.f64.clamp(input.pointer.scroll, -3.0, 3.0) * 2.3
+    if input.is_held("in") { v.zoom -= 0.48 }
+    if input.is_held("out") { v.zoom += 0.48 }
+    v.zoom = std.f64.clamp(v.zoom, 14.0, 74.0)
+    if v.drag == "pan" && !input.pointer.pressed {
+        let a = ground(s, previous)
+        let b = ground(s, v.p)
+        v.center.x += a.x - b.x
+        v.center.z += a.z - b.z
+    }
+    if v.drag == "map" { v.center = map_point(v.p) }
+    v.center = bounds(v.center)
+}
+
+fn controls(mut v: View, mut m: Match, mut r: Radio, s: systole.Sight, input: systole.Input, previous: Point, mut cmd: systole.Commands) {
+    let keys = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+    for i in 0..keys.len() {
+        if !input.was_pressed(keys[i]) { continue }
+        if input.is_held("assign") {
+            v.groups[i].ids = v.selected.clone()
+            feedback(mut v, "Group ${i + 1} stored")
+        } else {
+            v.selected = [u.id for u in m.units if v.groups[i].ids.contains(u.id)]
+        }
+    }
+    let p = v.p
+    let click = input.pointer.pressed
+    let on_map = inside(p, MAP_X, MAP_Y, 182.0, 182.0)
+    let panel = p.z < 56.0 || inside(p, 12.0, 506.0, 202.0, 202.0) || inside(p, 224.0, 572.0, 530.0, 136.0) || inside(p, 764.0, 572.0, 504.0, 136.0)
+    if input.was_pressed("center") || input.was_pressed("home") || (click && inside(p, 20.0, 0.0, 220.0, 55.0)) { focus_base(mut v, m) }
+    if input.was_pressed("all") || (click && inside(p, 240.0, 648.0, 114.0, 43.0)) {
+        v.selected = [u.id for u in m.units if u.team == v.team && (u.kind == "tank" || u.kind == "buggy")]
+    }
+    if input.was_pressed("advance") || (click && inside(p, 365.0, 648.0, 118.0, 43.0)) { v.attack_move = !v.attack_move }
+    for i in 0..2 {
+        let action = if i == 0 { "stop" } else { "harvest" }
+        if input.was_pressed(action) || (click && inside(p, 494.0 + i.to_f64() * 126.0, 648.0, 116.0, 43.0)) {
+            dispatch(mut v, mut m, mut r, Order { action, ids: v.selected.clone() }, mut cmd)
+            v.attack_move = false
+        }
+    }
+    let catalog = ["tank", "buggy", "truck"]
+    for i in 0..3 {
+        if input.was_pressed(catalog[i]) || (click && inside(p, 780.0 + i.to_f64() * 160.0, 588.0, 152.0, 62.0)) {
+            dispatch(mut v, mut m, mut r, Order { action: "build", kind: catalog[i].clone() }, mut cmd)
+        }
+    }
+    for i in 0..m.players[v.team].queue.len() {
+        if click && inside(p, 780.0 + i.to_f64() * 80.0, 660.0, 72.0, 31.0) {
+            dispatch(mut v, mut m, mut r, Order { action: "cancel", index: i }, mut cmd)
+            break
+        }
+    }
+    let order_click = (input.pointer.right && !v.right) || (click && v.attack_move)
+    if order_click && (on_map || !panel) {
+        let dest = if on_map { map_point(p) } else { bounds(ground(s, p)) }
+        let order = Order { action: if v.attack_move { "advance" } else { "move" }, x: dest.x, z: dest.z, ids: v.selected.clone() }
+        if !on_map && under_cursor(m, s, p) is .Some(i) && m.units[i].team != v.team {
+            order.action = "attack"
+            order.target = m.units[i].id
+        }
+        if on_map {
+            for u in m.units {
+                if u.team != v.team && distance(dest, position(u)) < stats(u.kind).r + 1.4 {
+                    order.action = "attack"
+                    order.target = u.id
+                    break
+                }
+            }
+        }
+        for depot in depots() {
+            if order.action != "attack" && distance(dest, Point { x: depot.x, z: depot.z }) <= depot.r {
+                for u in m.units { if u.kind == "truck" && v.selected.contains(u.id) { order.action = "harvest" } }
+            }
+        }
+        dispatch(mut v, mut m, mut r, order, mut cmd)
+        v.attack_move = false
+    } else if click {
+        v.origin = p
+        v.drag = if on_map { "map" } else if panel { "" } else if input.is_held("pan") { "pan" } else { "box" }
+    }
+    drive_camera(mut v, s, input, previous)
+    if input.pointer.released {
+        if v.drag == "box" {
+            if distance(v.origin, p) > 6.0 { select_box(mut v, m, s, input.is_held("add")) }
+            else { select_one(mut v, m, s, input.is_held("add")) }
+        }
+        v.drag = ""
+    }
+    v.right = input.pointer.right
+}

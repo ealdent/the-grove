@@ -1,0 +1,241 @@
+namespace vanguard
+
+fn play_ticks(mut m: Match, n: u64) {
+    for _ in 0..n { advance(mut m, "") }
+}
+
+test "all three solo commanders can win, then the authority freezes" {
+    for difficulty in ["easy", "normal", "hard"] {
+        let m = new_match()
+        for _ in 0..4800 {
+            advance(mut m, difficulty)
+            if m.winner.is_some() { break }
+        }
+        assert (m.winner ?? 2) == 1
+        let destroyed = false
+        for event in m.events {
+            if event.action == "destroy" && event.kind == "hq" && event.team == 0 { destroyed = true }
+        }
+        assert destroyed
+        let tick = m.tick
+        assert issue(mut m, 0, Order { action: "build", kind: "buggy" }) == "Match over."
+        advance(mut m, difficulty)
+        assert m.tick == tick
+    }
+}
+
+test "a player can beat normal by expanding supply and staging waves" {
+    let m = new_match()
+    for i in 0..4800 {
+        if i % 10 == 0 {
+            let trucks: u64 = 0
+            let ready: Vec<u64> = []
+            for u in m.units {
+                if u.team != 0 || u.kind == "hq" { continue }
+                if u.kind == "truck" { trucks += 1 }
+                if u.order == "idle" { ready.push(u.id) }
+            }
+            if m.players[0].queue.is_empty() {
+                let kind = if trucks < 4 { "truck" } else { "tank" }
+                let _reply = issue(mut m, 0, Order { action: "build", kind })
+            }
+            if ready.len() >= 8 {
+                assert issue(mut m, 0, Order { action: "advance", ids: ready, x: 82.0, z: 18.0 }) == ""
+            }
+        }
+        advance(mut m, "normal")
+        if m.winner.is_some() { break }
+    }
+    assert (m.winner ?? 2) == 0
+}
+
+test "orders respect seats, unit ownership, and capabilities" {
+    let m = new_match()
+    assert issue(mut m, 0, Order { action: "build", kind: "hq" }) != ""
+    assert issue(mut m, 2, Order { action: "build", kind: "tank" }) != ""
+    assert issue(mut m, 0, Order { action: "stop", ids: [1, 8] }) != ""
+    assert issue(mut m, 0, Order { action: "harvest", ids: [2] }) != ""
+    assert issue(mut m, 0, Order { action: "attack", ids: [6], target: 7 }) != ""
+    assert issue(mut m, 0, Order { action: "attack", ids: [2], target: 1 }) != ""
+    assert issue(mut m, 0, Order { action: "stop", ids: [2, 2, 8] }) == ""
+    assert m.units[1].order == "hold"
+    assert m.units[7].order == "idle"
+    play_ticks(mut m, 200)
+    assert m.players[1].queue.is_empty()
+    assert m.produced == 0
+}
+
+test "production debits on order, refunds once, and deploys in FIFO order" {
+    let m = new_match()
+    assert issue(mut m, 0, Order { action: "build", kind: "buggy" }) == ""
+    assert issue(mut m, 0, Order { action: "build", kind: "tank" }) == ""
+    assert m.players[0].supplies == 150
+    assert issue(mut m, 0, Order { action: "build", kind: "truck" }) != ""
+    assert issue(mut m, 0, Order { action: "cancel", index: 1 }) == ""
+    assert issue(mut m, 0, Order { action: "cancel", index: 1 }) != ""
+    assert m.players[0].supplies == 450
+    assert issue(mut m, 0, Order { action: "build", kind: "truck" }) == ""
+    assert m.players[0].supplies == 250
+    play_ticks(mut m, 79)
+    assert m.units.len() == 12
+    advance(mut m, "")
+    assert m.units[12].kind == "buggy"
+    assert m.events[0].action == "spawn"
+    assert m.players[0].queue.len() == 1
+    play_ticks(mut m, 100)
+    assert m.units[13].kind == "truck"
+    assert m.units[13].order == "harvest"
+    assert m.players[0].queue.is_empty()
+}
+
+test "queue and army caps include pending units" {
+    let m = new_match()
+    m.players[0].supplies = 2000
+    for _ in 0..6 { assert issue(mut m, 0, Order { action: "build", kind: "buggy" }) == "" }
+    assert issue(mut m, 0, Order { action: "build", kind: "tank" }) == "Production queue full."
+    assert issue(mut m, 0, Order { action: "cancel", index: 0 }) == ""
+    for _ in 0..20 { add_unit(mut m, 0, "tank", base(0)) }
+    assert issue(mut m, 0, Order { action: "build", kind: "tank" }) == "Unit limit reached."
+}
+
+test "a loaded truck can hold and resume, depositing exactly 100 each trip" {
+    let m = new_match()
+    play_ticks(mut m, 80)
+    assert m.units[5].cargo
+    let at = position(m.units[5])
+    assert issue(mut m, 0, Order { action: "stop", ids: [6] }) == ""
+    play_ticks(mut m, 200)
+    assert distance(position(m.units[5]), at) == 0.0
+    assert m.players[0].supplies == 600
+    assert issue(mut m, 0, Order { action: "harvest", ids: [6] }) == ""
+    let deposits: u64 = 0
+    for _ in 0..1200 {
+        advance(mut m, "")
+        for e in m.events {
+            if e.action == "deposit" && e.team == 0 { deposits += 1 }
+        }
+        assert m.players[0].supplies == 600 + deposits * 100
+        assert m.players[0].delivered == deposits * 100
+    }
+    assert deposits >= 5
+}
+
+test "front and side arcs include the 45 and 135 degree boundaries" {
+    let headings: Vec<f64> = [0.0, PI, -0.97]
+    let signs: Vec<f64> = [1.0, -1.0]
+    for heading in headings {
+        let hull = Unit { id: 1, team: 0, kind: "tank", x: 21.0, z: 43.0, heading, hp: 330.0 }
+        for sign in signs {
+            let degree = sign * PI / 180.0
+            assert impact_arc(hull, offset(position(hull), heading + 45.0 * degree, 2.0)) == "front"
+            assert impact_arc(hull, offset(position(hull), heading + 45.1 * degree, 2.0)) == "side"
+            assert impact_arc(hull, offset(position(hull), heading + 135.0 * degree, 2.0)) == "side"
+            assert impact_arc(hull, offset(position(hull), heading + 135.1 * degree, 2.0)) == "rear"
+        }
+    }
+}
+
+test "a live round checks hull facing at impact independently of the turret" {
+    for n in 0..3 {
+        let m = new_match()
+        m.units[3].x = 50.0
+        m.units[3].z = 61.0
+        m.units[3].heading = PI
+        m.units[3].turret = PI
+        m.units[7].x = 50.0
+        m.units[7].z = 50.0
+        m.units[7].heading = 0.0
+        m.units[7].turret = 0.0
+        assert issue(mut m, 0, Order { action: "attack", ids: [4], target: 8 }) == ""
+        advance(mut m, "")
+        assert m.projectiles[0].target == 8
+        m.units[7].heading = n.to_f64() * PI / 2.0
+        for _ in 0..5 {
+            advance(mut m, "")
+            if m.units[7].hp < 330.0 { break }
+        }
+        let expected = if n == 0 { 3.5 } else if n == 1 { 7.0 } else { 14.0 }
+        assert m.units[7].hp == 330.0 - expected
+        let hit = false
+        for e in m.events {
+            if e.action == "hit" && e.id == 8 && e.damage == expected { hit = true }
+        }
+        assert hit
+    }
+}
+
+test "cover blocks auto fire and a direct attack routes around it" {
+    let m = new_match()
+    let map = terrain()
+    m.units[1].x = 41.0
+    m.units[1].z = 36.0
+    m.units[1].turret = 0.0
+    m.units[7].x = 41.0
+    m.units[7].z = 50.0
+    m.units[7].turret = PI
+    play_ticks(mut m, 60)
+    assert m.units[1].target.is_none()
+    assert m.units[7].target.is_none()
+    assert m.units[1].hp == 330.0
+    assert issue(mut m, 0, Order { action: "attack", ids: [2], target: 8 }) == ""
+    for _ in 0..120 {
+        advance(mut m, "")
+        let at = position(m.units[1])
+        assert clear_segment(at, at, stats("tank").r, map.walls)
+        if m.units[7].hp < 330.0 { break }
+    }
+    assert m.units[7].hp < 330.0
+}
+
+test "mixed formations clear terrain and arrive without stacking" {
+    let m = new_match()
+    let map = terrain()
+    let dest = Point { x: 28.0, z: 22.0 }
+    assert issue(mut m, 0, Order { action: "move", ids: [2, 3, 4, 5], x: dest.x, z: dest.z }) == ""
+    for _ in 0..480 {
+        advance(mut m, "")
+        for i in 1..5 {
+            let at = position(m.units[i])
+            assert clear_segment(at, at, stats(m.units[i].kind).r, map.walls)
+        }
+    }
+    for i in 1..5 {
+        let a = m.units[i]
+        assert a.order == "idle"
+        assert distance(position(a), dest) < 3.5
+        for j in (i + 1)..5 {
+            let b = m.units[j]
+            assert distance(position(a), position(b)) >= stats(a.kind).r + stats(b.kind).r
+        }
+    }
+}
+
+test "a moving buggy can flank a tank and score a rear hit" {
+    let m = new_match()
+    assert issue(mut m, 1, Order { action: "move", ids: [8], x: 49.0, z: 51.0 }) == ""
+    assert issue(mut m, 0, Order { action: "move", ids: [4], x: 50.0, z: 25.0 }) == ""
+    play_ticks(mut m, 150)
+    assert issue(mut m, 0, Order { action: "move", ids: [4], x: 56.0, z: 45.0 }) == ""
+    let flanked = false
+    for _ in 0..100 {
+        advance(mut m, "")
+        for event in m.events {
+            if event.action == "hit" && event.id == 8 && event.arc == "rear" {
+                assert event.damage == 14.0
+                flanked = true
+            }
+        }
+    }
+    assert flanked
+}
+
+test "an in-progress snapshot resumes the same paths, economy, and combat" {
+    let m = new_match()
+    assert issue(mut m, 0, Order { action: "advance", ids: [2, 3, 4, 5], x: 82.0, z: 18.0 }) == ""
+    assert issue(mut m, 1, Order { action: "build", kind: "tank" }) == ""
+    play_ticks(mut m, 50)
+    let resumed = std.json.decode<Match>(std.json.encode(m))?
+    play_ticks(mut m, 270)
+    play_ticks(mut resumed, 270)
+    assert std.json.encode(resumed) == std.json.encode(m)
+}

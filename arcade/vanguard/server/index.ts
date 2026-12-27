@@ -6,7 +6,8 @@ import { TICK_RATE } from '../shared/types.ts'
 const port = Number(process.env.PORT ?? 8787)
 const host = process.env.HOST ?? '127.0.0.1'
 const server = new WebSocketServer({ host, port, path: '/ws', maxPayload: 4096 })
-const rooms = new Rooms()
+const rooms = new Rooms(process.argv.includes('--blood')
+  ? (await import('../native/engine.ts')).bloodEngine : undefined)
 const awaitingPong = new Set<WebSocket>()
 
 server.on('listening', () => console.log(`Vanguard room server ready at ws://${host}:${port}/ws`))

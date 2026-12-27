@@ -1,0 +1,55 @@
+namespace vanguard
+
+@derive(Copy)
+struct Doctrine { first: u64, interval: u64, trucks: u64, reserve: u64, wave: u64 }
+
+fn doctrine(difficulty: str) -> Doctrine {
+    match difficulty {
+        "easy" => Doctrine { first: 55, interval: 44, trucks: 1, reserve: 2, wave: 4 },
+        "hard" => Doctrine { first: 23, interval: 24, trucks: 3, reserve: 1, wave: 9 },
+        _ => Doctrine { first: 38, interval: 33, trucks: 2, reserve: 2, wave: 6 }
+    }
+}
+
+fn threat_at_home(units: Vec<Unit>, trucks: Vec<Point>) -> Option<u64> {
+    for u in units {
+        if u.team != 0 || u.kind == "truck" { continue }
+        if distance(position(u), base(1)) < 26.0 { return .Some(u.id) }
+        for truck in trucks {
+            if distance(position(u), truck) < 14.0 { return .Some(u.id) }
+        }
+    }
+    .None
+}
+
+// Once per second. Red issues ordinary orders and spends only its own supplies.
+fn think(mut m: Match, difficulty: str) {
+    let plan = doctrine(difficulty)
+    let now = m.tick / HZ
+    if m.next_wave == 0 { m.next_wave = plan.first }
+    let trucks: Vec<Point> = []
+    let guards: Vec<u64> = []
+    let ready: Vec<u64> = []
+    for u in m.units {
+        if u.team != 1 || u.kind == "hq" { continue }
+        if u.kind == "truck" { trucks.push(position(u)); continue }
+        if u.target.is_none() && distance(position(u), base(1)) < 35.0 { guards.push(u.id) }
+        if u.order == "idle" || u.order == "hold" { ready.push(u.id) }
+    }
+    if m.players[1].queue.is_empty() {
+        let kind = if trucks.len() < plan.trucks { "truck" } else if m.produced % 3 == 0 { "buggy" } else { "tank" }
+        if issue(mut m, 1, Order { action: "build", kind }) == "" { m.produced += 1 }
+    }
+    if threat_at_home(m.units, trucks) is .Some(id) {
+        if !guards.is_empty() { let _reply = issue(mut m, 1, Order { action: "attack", ids: guards, target: id }) }
+        return
+    }
+    if now < m.next_wave || ready.is_empty() { return }
+    if !trucks.is_empty() && ready.len() < plan.reserve + 2 { return }
+    let count = if trucks.is_empty() { ready.len() } else { std.num.min(plan.wave, ready.len() - plan.reserve) }
+    m.next_wave = now + plan.interval
+    m.wave += 1
+    let raid = difficulty == "hard" && m.wave % 2 == 0
+    let objective = if raid { center_of(depots()[0]) } else { base(0) }
+    let _reply = issue(mut m, 1, Order { action: "advance", ids: ready.slice(0, count), x: objective.x + 4.0, z: objective.z - 4.0 })
+}

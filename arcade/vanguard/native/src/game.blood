@@ -1,0 +1,89 @@
+namespace vanguard
+
+@derive(std.Json, systole.Part)
+pub struct Submission { team: u64, order: Order }
+@derive(std.Json, systole.Part)
+pub struct Rejection { team: u64, message: str }
+
+/// A dedicated host has just this component. Each external step is one game tick.
+@derive(std.Json, systole.Part)
+pub struct Arena { battle: Match = Match {}, orders: Vec<Submission> = [], errors: Vec<Rejection> = [] }
+
+@derive(std.Json, systole.Part)
+pub struct Transmission { seq: u64, order: Order }
+
+/// Snapshots and acknowledgments enter together. The launcher only ever patches
+/// this mailbox. Its local sequence numbers survive rematches.
+@derive(std.Json, systole.Part)
+pub struct Radio {
+    endpoint: str = "", request: str = "",
+    status: str = "", code: str = "", team: u64 = 0, frames: Vec<Match> = [],
+    message: str = "", notice: u64 = 0, round: u64 = 0,
+    ack: u64 = 0, seq: u64 = 0, outbox: Vec<Transmission> = []
+}
+
+@derive(std.Json, systole.Part)
+pub struct Group { ids: Vec<u64> = [] }
+
+@derive(std.Json, systole.Part)
+pub struct View {
+    mode: str = "menu", difficulty: str = "normal", team: u64 = 0, round: u64 = 0, notice: u64 = 0,
+    phase: u64 = 0, clock: u64 = 0, paused: bool = false, muted: bool = false, help: bool = false,
+    center: Point = Point { x: 20.0, z: 79.0 }, zoom: f64 = 35.0, selected: Vec<u64> = [],
+    groups: Vec<Group> = [], effects: Vec<Flash> = [], feedback: str = "", ttl: u64 = 0,
+    p: Point = Point { x: 0.0, z: 0.0 }, drag: str = "", origin: Point = Point { x: 0.0, z: 0.0 },
+    right: bool = false, attack_move: bool = false, mark: Option<Point> = .None, countdown: u64 = 0,
+    code: Vec<str> = [], voted: bool = false, last_id: u64 = 0, last_press: u64 = 0
+}
+
+@derive(std.Json, systole.Part) @std.Json(deny_unknown_fields)
+pub struct Parts {
+    @std.Json(omit_empty) arena: Option<Arena> = .None
+    @std.Json(omit_empty) view: Option<View> = .None
+    @std.Json(omit_empty) battle: Option<Match> = .None
+    @std.Json(omit_empty) radio: Option<Radio> = .None
+}
+
+fn host_tick(mut a: Arena) {
+    if a.battle.players.len() == 0 { a.battle = new_match(); return }
+    a.errors = []
+    for o in a.orders {
+        let why = issue(mut a.battle, o.team, o.order)
+        if why != "" { a.errors.push(Rejection { team: o.team, message: why }) }
+    }
+    a.orders = []
+    advance(mut a.battle, "")
+}
+
+pub fn tick(mut w: systole.World<Parts>, input: systole.Input, mut cmd: systole.Commands) {
+    if w.entities[0].game.arena is .Some(existing) {
+        let a = existing.clone()
+        host_tick(mut a)
+        w.entities[0].game.arena = .Some(a)
+        return
+    }
+    let .Some(v) = w.entities[0].game.view.clone() else { return }
+    let .Some(m) = w.entities[0].game.battle.clone() else { return }
+    let .Some(r) = w.entities[1].game.radio.clone() else { return }
+    if (try w.sight(1280, 720)).ok() is .Some(s) {
+        play_tick(mut v, mut m, mut r, s, input, mut cmd)
+    }
+    w.entities[2].set_pos(systole.vec3(v.center.x, v.zoom, v.center.z + v.zoom * 0.72))
+    w.entities[3].set_pos(systole.vec3(v.center.x, 0.0, v.center.z))
+    systole.change(mut w.entities[4].sound) { audio => audio.playing = !v.muted }
+    w.entities[0].game.view = .Some(v)
+    w.entities[0].game.battle = .Some(m)
+    w.entities[1].game.radio = .Some(r)
+}
+
+pub fn draw(w: systole.World<Parts>, mut d: systole.Draw) {
+    let .Some(v) = w.entities[0].game.view else { return }
+    let .Some(m) = w.entities[0].game.battle else { return }
+    let .Some(r) = w.entities[1].game.radio else { return }
+    if v.mode == "solo" || v.mode == "online" {
+        field(m, v.selected, v.clock.to_f64() / 60.0, v.effects, mut d)
+    }
+    interface(v, m, r, mut d)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } { systole.run_drawn<Parts>(tick, draw) }

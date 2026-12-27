@@ -1,0 +1,267 @@
+namespace vanguard
+
+// Spawning simulation entities for every wheel or cloud would couple art and game
+// state. Submit the same model instances Systole uses for scene entities directly
+// to the frame. The renderer batches repeated rigid parts by file.
+fn mesh_part(mut d: systole.Draw, name: str, p: systole.Place, lit: bool = true,
+             color: str = "white", alpha: f64 = 1.0, glow: bool = false) {
+    let c = systole.color_of(color)
+    d.shown.push(systole.ModelShown {
+        file: "terrain/${name}.glb",
+        place: [p.x.x, p.y.x, p.z.x, p.at.x, p.x.y, p.y.y, p.z.y, p.at.y, p.x.z, p.y.z, p.z.z, p.at.z],
+        color: [c.r, c.g, c.b, c.a * alpha.to_f32()], lit, glows: glow,
+        shadows: if lit { .Full } else { .Off },
+        clip: "", time: 0.0, before: "", before_time: 0.0, mix: 0.0
+    })
+}
+
+fn rig(at: systole.Vec3, yaw: f64 = 0.0, roll: f64 = 0.0) -> systole.Place {
+    let p = systole.turned(systole.vec3(roll * 180.0 / PI, yaw * 180.0 / PI, 0.0))
+    p.at = at
+    p
+}
+
+fn ground_mark(at: systole.Vec3, r: f64, yaw: f64 = 0.0) -> systole.Place {
+    let p = rig(at, yaw)
+    p.x = p.x.times(r)
+    p.z = p.z.times(r)
+    p
+}
+
+// Smoke drifts with the desert wind. Flares use additive light on the same
+// camera-facing plane, with a second, smaller hot core for shell detonations.
+fn cloud(mut d: systole.Draw, at: systole.Vec3, size: f64, color: str, alpha: f64, glow: bool = false) {
+    if alpha <= 0.0 || size <= 0.0 { return }
+    let p = systole.Place {
+        at, x: d.sight.eye.right.times(size), y: d.sight.eye.up.times(size),
+        z: d.sight.eye.forward.times(-1.0)
+    }
+    mesh_part(mut d, if glow { "flare" } else { "cloud" }, p, false, color, alpha, glow)
+}
+
+fn cycle(t: f64) -> f64 { t - std.f64.floor(t) }
+
+fn exhaust(mut d: systole.Draw, u: Unit, hull: systole.Place, t: f64, spec: Stats) {
+    let phase = t + u.id.to_f64() * 0.387
+    if u.moving {
+        for i in 0..6u64 {
+            let a = cycle(phase * 1.8 + i.to_f64() / 6.0)
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 }
+            let pos = hull.point(systole.vec3(side * spec.r * 0.65, 0.15 + 0.35 * a, -spec.r - a * spec.speed * 0.55))
+            cloud(mut d, pos, (0.56 + 2.2 * a) * spec.r, "#ffd59e", 0.46 * (1.0 - a))
+        }
+    }
+    if u.hp >= spec.hp * 0.55 { return }
+    let s = if u.kind == "hq" { 2.7 } else { 1.0 }
+    let vent = hull.point(systole.vec3(0.3 * s, 0.85 * s, -0.49 * s))
+    let low = u.hp < spec.hp * 0.23
+    for i in 0..5u64 {
+        let a = cycle(phase * 0.64 + i.to_f64() * 0.2)
+        let drift = systole.vec3(a * (0.67 + a), a * 2.6, a * 0.19 * std.f64.sin(phase * 3.7))
+        cloud(mut d, vent.add(drift.times(s)), (0.64 + 1.48 * a) * s,
+              if low { "#271f1c" } else { "#655649" }, (1.0 - a) * 0.79)
+    }
+    if low { cloud(mut d, vent, s * (1.1 + 0.36 * std.f64.sin(t * 26.0)), "#ff6109", 1.0, true) }
+}
+
+fn vehicle(mut d: systole.Draw, u: Unit, selected: bool, time: f64, effects: Vec<Flash>) {
+    if u.team > 1 || (u.kind != "hq" && u.kind != "tank" && u.kind != "buggy" && u.kind != "truck") { return }
+    let spec = stats(u.kind)
+    let heading = if u.kind == "hq" { u.team.to_f64() * PI } else { u.heading }
+    let hull = rig(systole.vec3(u.x, 0.0, u.z), heading)
+    mesh_part(mut d, "${u.kind}${u.team}", hull)
+    if selected {
+        let ring = ground_mark(systole.vec3(u.x, 0.068, u.z), spec.r * 1.31, heading)
+        mesh_part(mut d, "selected", ring, false)
+        if u.kind == "tank" { mesh_part(mut d, "facing", ring, false) }
+    }
+    if u.kind == "hq" {
+        let mast = hull.point(systole.vec3(-0.734, 3.73, -0.329))
+        mesh_part(mut d, "dish", rig(mast, heading + 0.52 * time))
+        let beacon = hull.point(systole.vec3(1.891, 4.65, -1.77))
+        cloud(mut d, beacon, 0.82, "#ff7206", 0.5 + 0.5 * std.f64.sin(6.1 * time), true)
+    }
+    if u.kind == "tank" || u.kind == "buggy" {
+        let heavy = u.kind == "tank"
+        let pivot = if heavy { systole.vec3(0.0, 0.778, -0.086) } else { systole.vec3(0.0, 0.948, -0.097) }
+        let gun = rig(hull.point(pivot), u.turret)
+        if heavy { mesh_part(mut d, "turret${u.team}", gun) }
+        for f in effects {
+            if f.event.action == "fire" && f.event.id == u.id && f.age < 0.2 {
+                let kick = if heavy { 0.212 } else { 0.084 }
+                gun.at = gun.at.sub(gun.z.times(kick * (1.0 - 5.0 * f.age)))
+            }
+        }
+        mesh_part(mut d, if heavy { "barrel${u.team}" } else { "pod${u.team}" }, gun)
+    }
+    if u.kind == "truck" || u.kind == "buggy" {
+        let truck = u.kind == "truck"
+        let r = if truck { 0.254 } else { 0.239 }
+        let turn_angle = if u.moving { time * spec.speed / r } else { 0.0 }
+        let axles: Vec<f64> = if truck { [-0.775, -0.212, 0.708] } else { [-0.523, 0.537] }
+        for z in axles {
+            let hub = hull.point(systole.vec3(0.0, r, z))
+            mesh_part(mut d, "${u.kind}Axle${u.team}", rig(hub, heading, turn_angle))
+        }
+        if truck && u.cargo { mesh_part(mut d, "cargo", hull) }
+    }
+    exhaust(mut d, u, hull, time, spec)
+}
+
+// Orient the long axis along the shot and the short axis across the view.
+// Unlike a screen line, the glowing tracer passes behind tanks and ridges.
+fn streak(mut d: systole.Draw, tip: systole.Vec3, trail: systole.Vec3, width: f64, color: str, strength: f64) {
+    let across = d.sight.eye.forward.cross(trail).unit()
+    if across.length() < 0.01 { return }
+    let p = systole.Place {
+        at: tip.sub(trail.times(0.42)), x: across.times(width), y: trail.times(1.72),
+        z: across.cross(trail).unit()
+    }
+    mesh_part(mut d, "flare", p, false, color, strength, true)
+}
+
+fn tracer(mut d: systole.Draw, shot: Projectile, target: Unit) {
+    let tank = shot.kind == "tank"
+    let delta = systole.vec3(target.x - shot.x, 0.0, target.z - shot.z)
+    let tip = systole.vec3(shot.x, 1.045, shot.z)
+    let trail = delta.unit().times(if tank { 2.58 } else { 1.72 })
+    let width = if tank { 0.59 } else { 0.36 }
+    streak(mut d, tip, trail, width, "#ff7113", 1.0)
+    streak(mut d, tip, trail.times(0.88), width * 0.4, "#fff7be", 1.0)
+    cloud(mut d, tip, width * 1.6, "#ffbc34", 1.0, true)
+}
+
+fn muzzle_flash(mut d: systole.Draw, e: Event, a: f64) {
+    let tank = e.kind == "tank"
+    let axis = rig(systole.vec3(e.x, if tank { 1.021 } else { 1.057 }, e.z), e.heading)
+    // Fire events originate at the hull. Advance the light to the muzzle.
+    let tip = axis.at.add(axis.z.times(if tank { 0.96 } else { 0.12 }))
+    let s = if tank { 1.0 } else { 0.57 }
+    if a < 0.14 {
+        let fade = 1.0 - a / 0.14
+        cloud(mut d, tip, s * 4.2, "#ff8b21", fade, true)
+        cloud(mut d, tip.add(axis.z.times(a * 4.9)), s * 1.9, "#fffaca", fade, true)
+        streak(mut d, tip.add(axis.z.times(s * 1.2)), axis.z.times(s * 1.4), s * 0.6, "#fffca7", fade)
+    }
+    if tank && a < 0.53 {
+        for side in [-1.0f64, 1.0] {
+            let v = axis.direction(systole.vec3(side * 1.85, 1.17, 1.0))
+            cloud(mut d, tip.add(v.times(a)), 0.62 + a * 2.4, "#d1c2a8", (0.53 - a) * 0.92)
+        }
+    }
+}
+
+// Replayable bursts use a stable phase per fragment. No renderer call changes
+// simulation random state, including when the game is paused or off camera.
+fn fragments(mut d: systole.Draw, e: Event, at: systole.Vec3, a: f64, scale: f64, color: str, destroyed: bool) {
+    let count: u64 = if destroyed { 25 } else { 10 }
+    for i in 0..count {
+        let n = i.to_f64() + e.id.to_f64() * 2.21
+        let theta = n * 2.4
+        let speed = scale * (2.2 + 5.5 * cycle(n * 0.623))
+        let velocity = systole.vec3(std.f64.sin(theta) * speed, 1.8 + 7.0 * cycle(n * 0.387), std.f64.cos(theta) * speed)
+        let p = at.add(velocity.times(a))
+        p.y -= 9.81 * a * a
+        if p.y <= 0.04 { continue }
+        if destroyed && i % 4 == 0 {
+            let size = scale * (0.12 + 0.17 * cycle(n * 0.671))
+            d.shape(.Cube, rig(p, theta + 11.0 * a, n - 8.0 * a),
+                    systole.vec3(size, size * 0.4, size * 1.4), if i % 8 == 0 { "#383436" } else { "#79563a" })
+        } else {
+            let life = (if destroyed { 0.56 } else { 0.27 }) + 0.23 * cycle(n * 0.453)
+            if a >= life { continue }
+            let tail = velocity.sub(systole.vec3(0.0, 19.62 * a, 0.0)).times(0.114)
+            streak(mut d, p, tail, 0.235 * scale, if i % 3 == 0 { "#fff4a3" } else { color }, 1.0 - a / life)
+        }
+    }
+}
+
+fn blast(mut d: systole.Draw, e: Event, a: f64) {
+    let destroyed = e.action == "destroy"
+    let color = match e.arc { "front" => "#198aff", "side" => "#ffcc1a", "rear" => "#ff260e", _ => "#ff7113" }
+    let s: f64 = if destroyed {
+        if e.kind == "hq" { 3.1 } else { 1.45 }
+    } else { if e.damage >= 20.0 { 1.16 } else { 0.73 } }
+    let at = systole.vec3(e.x, if e.arc == "base" { 1.65 } else { 0.92 }, e.z)
+    let floor = systole.vec3(e.x, 0.056, e.z)
+    let duration = if destroyed { 0.65 } else { 0.32 }
+    if a < duration {
+        let f = a / duration
+        let r = s * (0.4 + f * (if destroyed { 3.1 } else { 1.34 }))
+        mesh_part(mut d, "wave", ground_mark(floor, r), false, color, 0.94 * (1.0 - f), true)
+        cloud(mut d, at, s * (4.5 + f), color, 1.0 - f, true)
+        cloud(mut d, at, 2.13 * s, "#fff6bd", 1.0 - f * 1.8, true)
+    }
+    if destroyed || a < 0.5 { fragments(mut d, e, at, a, s, color, destroyed) }
+    if !destroyed {
+        if e.damage >= 20.0 || e.arc == "rear" {
+            cloud(mut d, at.add(systole.vec3(a, a * 1.75, 0.0)), 0.35 + a * 2.16, "#604534", 0.52 - a * 0.74)
+        }
+        return
+    }
+    let scar = rig(floor, 0.0, -0.5 * PI)
+    scar.x = scar.x.times(s * 4.1)
+    scar.y = scar.y.times(s * 4.1)
+    mesh_part(mut d, "cloud", scar, false, "#281c19", 0.87 * (1.0 - a / 1.3))
+    for i in 0..7u64 {
+        let angle = i.to_f64() * 2.4
+        let age = a - i.to_f64() * 0.028
+        if age <= 0.0 { continue }
+        let side = systole.vec3(std.f64.cos(angle), 0.0, std.f64.sin(angle))
+        let pos = at.add(side.times((0.22 + age) * s))
+        let smoke = pos.add(systole.vec3(age * 0.72, age * (2.4 + std.f64.sin(angle)), 0.0))
+        cloud(mut d, smoke, s * (1.12 + age * 1.97), if i % 2 == 0 { "#382d28" } else { "#6f6153" },
+              std.f64.min(1.0, age * 4.0) * (1.0 - a / 1.3) * 0.88)
+        cloud(mut d, pos, s * (1.1 + age * 2.4), "#ff7517", 1.0 - age / 0.56, true)
+        let dust = floor.add(side.times(s * (0.48 + age * 3.12)))
+        dust.y = 0.29 + age * 0.48
+        cloud(mut d, dust, s * (0.74 + age * 2.5), "#e9b97d", 0.55 - age * 0.6)
+    }
+}
+
+// Leave a margin for shadows, dust and debris that can still cross the viewport
+// when their source is off camera. At close zoom this avoids sending hundreds
+// of individual transforms for battles happening elsewhere.
+fn near_camera(d: systole.Draw, x: f64, z: f64, reach: f64) -> bool {
+    let .Some(screen) = d.on_screen(systole.vec3(x, 0.0, z)) else { return false }
+    let margin = d.height * 0.75 * reach / (d.sight.half_high * std.f64.max(1.0, screen.z - reach))
+    screen.x + margin >= 0.0 && screen.x <= d.width + margin && screen.y + margin >= 0.0 && screen.y <= d.height + margin
+}
+
+// Thin ribbons pick up sand across the basin. Wrap each beyond the combat
+// boundary so that it enters from the west without popping into the play area.
+fn wind(mut d: systole.Draw, time: f64) {
+    for i in 0..24u64 {
+        let n = i.to_f64()
+        let x = 140.0 * cycle(n * 0.741 + time * (0.014 + 0.016 * cycle(n * 0.61))) - 20.0
+        let z = 110.0 * cycle(n * 0.373) - 5.0 - (x - 50.0) * 0.18
+        if !near_camera(d, x, z, 15.0) { continue }
+        let gust = rig(systole.vec3(x, 0.22, z), 0.18, -PI * 0.5)
+        gust.x = gust.x.times(14.0 + 15.0 * cycle(n * 0.637))
+        gust.y = gust.y.times(2.3 + 0.94 * std.f64.sin(n + time * 0.91))
+        mesh_part(mut d, "cloud", gust, false, "#ffe4b5", 0.093)
+    }
+}
+
+pub fn field(m: Match, selected: Vec<u64>, time: f64, effects: Vec<Flash>, mut d: systole.Draw) {
+    mesh_part(mut d, "basin", rig(systole.Vec3 {}))
+    wind(mut d, time)
+    for site in depots() {
+        mesh_part(mut d, "depot", rig(systole.vec3(site.x, 0.0, site.z)))
+        mesh_part(mut d, "winch", rig(systole.vec3(site.x + 0.994 * std.f64.sin(0.61 * time), 0.0, site.z)))
+    }
+    for u in m.units {
+        if near_camera(d, u.x, u.z, if u.kind == "hq" { 13.0 } else { 8.0 }) {
+            vehicle(mut d, u, selected.contains(u.id), time, effects)
+        }
+    }
+    for shot in m.projectiles {
+        if !near_camera(d, shot.x, shot.z, 4.0) { continue }
+        if unit_index(m.units, shot.target) is .Some(i) { tracer(mut d, shot, m.units[i]) }
+    }
+    for f in effects {
+        if !near_camera(d, f.event.x, f.event.z, if f.event.kind == "hq" { 27.0 } else { 11.0 }) { continue }
+        if f.event.action == "fire" { muzzle_flash(mut d, f.event, f.age) }
+        if f.event.action == "hit" || f.event.action == "destroy" { blast(mut d, f.event, f.age) }
+    }
+}
