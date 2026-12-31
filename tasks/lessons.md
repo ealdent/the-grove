@@ -471,3 +471,7 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
 
 ## Silent testing (2026-12-22, UNCIRCULATED demo video)
 - Jason asked me to mute while working: my headless Chrome was playing the game's sound through his speakers. Launch every test browser with `--mute-audio`; these games start their own audio on load. Check sound through an `OfflineAudioContext` or as files, never aloud, and leave the Mac's system volume alone.
+
+
+## Jumping jacks robot (2026-12-31)
+- For a feminine robot, check that the torso, waist and hips read as feminine in silhouette before relying on facial design or color.

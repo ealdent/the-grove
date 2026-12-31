@@ -1616,3 +1616,21 @@ The build passed strict TypeScript. All 12 game tests and seven Node gallery tes
 Blood 0.0.23 and Systole 0.2.0 run the native game and LAN simulation. The browser game stays unlisted. The local Apple silicon standalone export launched with sound off. The Node launcher adds LAN rooms to the native client. The LAN agent accepts a room URL, supports autonomous play and can take JSON lines from an external controller.
 
 The Blood suite passed 17 checks. Three native integration tests passed, including real Systole mouse and keyboard input, plus 16 TypeScript tests and seven gallery checks. The browser build passed strict TypeScript and Vite. Muted Chrome completed a 53-second static game, rematch and disconnect without console or network errors. Chrome and Systole also exchanged orders through the Blood host on the Mac’s LAN address. A native player and an agent agreed on Red’s victory at tick 1656, rematched and exited. Verified the printed invitation in a live native window. All network tests used one Mac. Physical cross-device play, other operating systems and listening quality remain unverified.
+
+
+## Jumping jacks robot asset (2026-12-31)
+- [x] Generate an editable female fitness robot in Thrixel.
+- [x] Check the GLB and limb articulation, save preview and model under utils/jumping-jacks/assets. Leave the demo for later.
+
+### Robot asset review
+Three.js loaded all 471 meshes with unchanged rest bounds to the millimeter after pivot adjustment. Blender rendered the rest pose and both workout poses. No utility or animation added.
+
+Reshaped Kora’s torso and hips locally for a more feminine silhouette. Verified the revised GLB in Three.js and rendered both poses again with extra hand clearance.
+
+## Kora jumping jacks page
+- [x] Animate Kora with grounded landings, studio lighting and an orbit camera.
+- [x] Add synchronized form cues, playback, rep count and a Utils gallery link.
+- [x] Check poses and interactions in muted desktop and mobile Chrome.
+
+### Jumping jacks review
+Local Chrome at http://127.0.0.1:8937/utils/ opened the new gallery tile. Checked four phases, orbit, zoom, camera reset, scrubbing, 2× playback, rep reset, reduced motion and autoplay. No console or request errors on the final run. Desktop 1280×800, 1024×640 and emulated 390×844 screenshots in /private/tmp/coach.ZgTbie. Physical mobile performance and deployment were not tested.
