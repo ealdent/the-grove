@@ -2,6 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {bindHuman} from './human.js';
 import {studio} from './studio.js';
 
 const $ = id => document.getElementById(id);
@@ -49,7 +50,26 @@ function consolidate(group){
   }
 }
 
-function bind(model, contact) {
+function motion(t){
+  // One flight per half-cycle. Keep the stance fixed during compression.
+  const opening=t<.5, u=(t*2)%1;
+  const spread=smooth(u,.25,.75);
+  const wide=opening?spread:1-spread;
+  const swing=smooth(u,.055,.945);
+  const raised=opening?swing:1-swing;
+  const flight=T.MathUtils.clamp((u-.25)*2,0,1);
+  const air=4*flight*(1-flight);
+  const compression=1-smooth(Math.min(u,1-u),0,.28);
+  const bend=(3+compression*14+air*2)*rad;
+  // Roll off the forefoot, then reverse the roll as the heel settles.
+  const toeRoll=rad*11*smooth(Math.min(u,1-u),.15,.30);
+  const tilt=toeRoll+rad*3*air;
+  const lift=.17*Math.sin(toeRoll)-.15*(1-Math.cos(toeRoll));
+  const jump=.5*9.81*(period/4)**2*flight*(1-flight);
+  return {air,wide,raised,bend,compression,tilt,lift,jump,toeRoll};
+}
+
+function bind(model, shadows) {
   consolidate(model);
   const waist=model.getObjectByName('Waist_Group');
   const neck=model.getObjectByName('Neck_Group');
@@ -58,33 +78,19 @@ function bind(model, contact) {
   hinge.position.y=.15;
   hinge.attach(waist);
   model.traverse(o=>{if(o.isMesh) o.castShadow=true;});
-  const sides=[1,-1].map(sign=>{
+  const sides=[1,-1].map((sign,index)=>{
     const joint = name => model.getObjectByName((sign===1?'Left_':'Right_')+name+'_Group');
     return {sign,arm:joint('Shoulder_Ball'),elbow:joint('Elbow_Ball'),hand:joint('Hand'),
-      hip:joint('Thigh'),knee:joint('Knee'),foot:joint('Foot'),shadow:contact()};
+      hip:joint('Thigh'),knee:joint('Knee'),foot:joint('Foot'),shadow:shadows[index]};
   });
   const ankle=new T.Vector3();
   return function pose(t){
-    // One flight per half-cycle. Keep the stance fixed during compression.
-    const opening=t<.5, u=(t*2)%1;
-    const spread=smooth(u,.25,.75);
-    const wide=opening?spread:1-spread;
-    const swing=smooth(u,.055,.945);
-    const raised=opening?swing:1-swing;
-    const flight=T.MathUtils.clamp((u-.25)*2,0,1);
-    const air=4*flight*(1-flight);
-    const compression=1-smooth(Math.min(u,1-u),0,.28);
-    const bend=(3+compression*14+air*2)*rad;
+    const {air,wide,raised,bend,compression,tilt,lift,jump,toeRoll}=motion(t);
     hinge.rotation.x=rad*(1+compression*5);
     neck.rotation.x=-hinge.rotation.x*.84;
     // Project the two measured shin and thigh offsets onto the leg axis.
     const length=.70*Math.cos(bend)-.015*Math.sin(bend);
     const angle=Math.asin(.70*Math.sin((-3+29*wide)*rad)/length);
-    // Roll off the forefoot, then reverse the roll as the heel settles.
-    const toeRoll=rad*11*smooth(Math.min(u,1-u),.15,.30);
-    const tilt=toeRoll+rad*3*air;
-    const lift=.17*Math.sin(toeRoll)-.15*(1-Math.cos(toeRoll));
-    const jump=.5*9.81*(period/4)**2*flight*(1-flight);
     model.position.set(0,0,0);
     for(const {sign,arm,elbow,hand,hip,knee,foot,shadow} of sides){
       arm.rotation.set(0,-sign*.09*air,sign*(-20+156*raised)*rad,'ZXY');
@@ -97,9 +103,7 @@ function bind(model, contact) {
       foot.rotateX(tilt);
       foot.rotateY(sign*.12*wide);
       // Measure the ankle from the actual chain and anchor the sole on contact.
-
       foot.getWorldPosition(ankle);
-
       shadow.position.set(ankle.x,.002,0);
       shadow.material.uniforms.strength.value=.84-.68*air;
     }
@@ -138,7 +142,7 @@ async function start(){
     renderer.setSize(w,h,false);
     camera.aspect=w/h;
     const mobile=matchMedia('(max-width:800px),(max-aspect-ratio:1/1)').matches;
-    const top=mobile?85:16, bottom=mobile?188:128;
+    const top=mobile?120:16, bottom=mobile?188:128;
     const height=Math.min(h-top-bottom,w*1.29);
     camera.setViewOffset(w,h,mobile?0:-w*.05,(bottom-top)/2,w,h);
     camera.zoom=height/h*(mobile?1:1.10);
@@ -151,7 +155,46 @@ async function start(){
     if(e.total) $('loading').textContent='Loading Kora · '+Math.round(100*e.loaded/e.total)+'%';
   });
   scene.add(model);
-  const pose=bind(model,contact);
+  const shadows=[contact(),contact()];
+  const koraPose=bind(model,shadows);
+  let pose=koraPose, human, humanPose, wantsHuman=false;
+  function selectHuman(active){
+    model.visible=!active;
+    if(human) human.visible=active;
+    pose=active?humanPose:koraPose;
+    $('kora').setAttribute('aria-pressed',String(!active));
+    $('human').setAttribute('aria-pressed',String(active));
+    canvas.setAttribute('aria-label',(active?'Human athlete':'Kora')+' demonstrating jumping jacks. Drag to orbit, scroll or pinch to zoom.');
+    $('loading').hidden=true;
+    dirty=true;
+  }
+  $('kora').disabled=$('human').disabled=false;
+  $('kora').onclick=()=>{
+    wantsHuman=false;
+    selectHuman(false);
+  };
+  $('human').onclick=async()=>{
+    wantsHuman=true;
+    if(!human){
+      $('human').disabled=true;
+      $('loading').textContent='Loading athlete…';
+      $('loading').hidden=false;
+      try{
+        const asset=await new GLTFLoader().loadAsync('assets/athlete.glb');
+        humanPose=bindHuman(asset.scene,shadows,motion);
+        human=asset.scene;
+        scene.add(human);
+      }catch(error){
+        console.error(error);
+        if(wantsHuman) $('loading').textContent='Athlete unavailable. Select Human to retry or Kora to dismiss.';
+        return;
+      }finally{
+        $('human').disabled=false;
+      }
+      if(!wantsHuman){human.visible=false;return;}
+    }
+    selectHuman(true);
+  };
   $('home').onclick=home;
   $('play').disabled=false;
   $('play').onclick=()=>setPlay(!playing);

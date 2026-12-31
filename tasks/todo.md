@@ -1634,3 +1634,11 @@ Reshaped Kora’s torso and hips locally for a more feminine silhouette. Verifie
 
 ### Jumping jacks review
 Local Chrome at http://127.0.0.1:8937/utils/ opened the new gallery tile. Checked four phases, orbit, zoom, camera reset, scrubbing, 2× playback, rep reset, reduced motion and autoplay. No console or request errors on the final run. Desktop 1280×800, 1024×640 and emulated 390×844 screenshots in /private/tmp/coach.ZgTbie. Physical mobile performance and deployment were not tested.
+
+## Human jumping jacks option
+- [x] Sculpt, rig and inspect an adult athlete in Thrixel.
+- [x] Add an optional human model sharing Kora's playback state.
+- [x] Verify both models, poses and switching in Chrome.
+
+### Human option review
+Muted Chrome on localhost:8937 at 1280×800 and 390×844 verified Kora default, lazy loading, cached switching, pose, speed and rep preservation. Normal run had no console or network failures. Separately aborted the GLB request and verified recovery and return to Kora while loading. Screens and tests are in /private/tmp/coach.ZgTbie. Face and fingers have limited close-up detail. No physical phone test.
