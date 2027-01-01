@@ -1642,3 +1642,23 @@ Local Chrome at http://127.0.0.1:8937/utils/ opened the new gallery tile. Checke
 
 ### Human option review
 Muted Chrome on localhost:8937 at 1280×800 and 390×844 verified Kora default, lazy loading, cached switching, pose, speed and rep preservation. Normal run had no console or network failures. Separately aborted the GLB request and verified recovery and return to Kora while loading. Screens and tests are in /private/tmp/coach.ZgTbie. Face and fingers have limited close-up detail. No physical phone test.
+
+# Carpet Burn: Schmutz Grand Prix (arcade/carpet-burn)
+
+- [x] Nine original vacuums in Thrixel, each with its own handling, cockpit view and glow.
+- [x] Driving, drafting, static drift, turbo that burns the dust bin, sneezing, breakages, rivals and grading.
+- [x] Five houses: shag split-level, porcelain parlour, nursery, haunted hotel, smart penthouse with a loop.
+- [x] Carpet you can see getting cleaner, house shells, light, post-processing, sound and music.
+- [x] Title, garage, house picker, results with energy-label grade and deposit receipt; keyboard, gamepad and touch.
+- [x] Furniture and dirt models for every house: 91 props and 22 kinds of dirt from Thrixel.
+- [x] Re-tune routes, par times and rivals with the furniture in; house thumbnails and share card.
+- [x] Independent code review, fixes and final browser checks.
+- [ ] Publish and check the live page.
+
+## Carpet Burn review
+
+Each house holds about 350 to 420 objects, most of them placed by a seeded dressing pass that always leaves a lane. `src/glow.js` adds the light the models came without: lampshades, candles, arcade screens, jellyfish tanks.
+
+An independent review found 25 bugs, all confirmed in the code and fixed. The last round also fixed trains and robot dogs that could pin a vacuum for good, and a missing variable in the cleaning target that only the real page showed, because the test page had a global of the same name.
+
+Checks: menu and loading races, driving rules at 30 to 144 Hz, lanes clear in all five houses, human-like and autopilot races for tuning, full real-time races by keyboard (Smart Home) and touch (Hotel Penumbra), Firefox, phone and desktop layouts. A full frame costs about 9 to 10 ms at 2560×1440 on the development Mac. Not tried: a real phone, a real gamepad.
