@@ -1724,7 +1724,7 @@ Jason: machines drive into each other, furniture barely reacts, races are too sh
 - [x] Fridge with about sixty magnets.
 - [x] Bots for balance, frame time and load.
 - [x] Independent review (nine defects, all fixed).
-- [ ] Publish and check the live page.
+- [x] Publish and check the live page (a4a90fe: all 551 published files match; the starter house and the casino both race on the live page).
 
 ## Review
 
