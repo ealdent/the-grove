@@ -477,3 +477,8 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
 
 ## Jumping jacks robot (2026-12-31)
 - For a feminine robot, check that the torso, waist and hips read as feminine in silhouette before relying on facial design or color.
+
+## Carpet Burn difficulty (2027-01-01)
+- Jason's first game was "basically just my getting destroyed". I had tuned the rivals against an autopilot that drove far better than a person does on a first try. A bot with a 0.3 s reaction, half the chairs unseen and no drifting finished last by 30 to 50 s in the released version.
+- Tune the opening against a weak novice first, then check that a good driver still has to work. Judge by places and gaps, not by whether the bot can finish.
+- Give opponents visible mistakes and a place they are content with. Making everybody slower only makes a race that is dull and still lost.

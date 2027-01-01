@@ -4,20 +4,26 @@ import { Track, Builder } from './track.js';
 import { drawPaper, drawPicture, fontsReady } from './walls.js';
 import { DirtMap, carpetMaterial, carpetMesh, drawPattern } from './carpet.js';
 import { House } from './house.js';
-import { Props, Schmutz } from './props.js';
-import { texture, loadManifest } from './assets.js';
+import { Props, Schmutz, furniture, crumbs } from './props.js';
+import { texture, loadManifest, manifest, now } from './assets.js';
 import { rng, fbm2, noise2, clamp, lerp, sstep, damp, calm } from './util.js';
 
+// every file a house is made of (the manifest has to be in first)
+const drawn = n => n.startsWith('draw:');
+export const files = L => [...new Set(['tex/pile_' + L.carpet.pile, 'art/wood', 'art/' + L.view, ...[L.carpet.pattern, L.paper, ...L.pics].filter(n => n && !drawn(n)).map(n => 'art/' + n)])].map(n => n + '.webp').concat(furniture(L).concat('sock').filter(n => manifest.props[n]).map(n => `props/${n}.glb`), crumbs(L).filter(n => manifest.schmutz[n]).map(n => `schmutz/${n}.glb`));
 export class Stage {
   constructor(renderer, L) { this.r = renderer; this.L = L; this.scene = new T.Scene(); this.R = rng(L.seed); this.time = 0; }
-  async load(progress = () => {}) {
-    const L = this.L; await loadManifest(); const parts = [0, 0, 0], say = (i, v) => { parts[i] = v; progress(parts[0] * .15 + parts[1] * .6 + parts[2] * .25); };
-    const c = L.carpet, tex = {}, drawn = n => n.startsWith('draw:'); await fontsReady(); const [pile, pat, paper, wood, view, ...pics] = await Promise.all([texture('tex/pile_' + c.pile, { srgb: false }), c.pattern.startsWith('draw:') ? drawPattern(c.pattern.slice(5)) : texture('art/' + c.pattern, { srgb: false, mirror: true }), L.paper ? drawn(L.paper) ? drawPaper(L.paper.slice(5)) : texture('art/' + L.paper, { mirror: true }) : null, texture('art/wood', { mirror: true }), texture('art/' + L.view, { mirror: true }), ...[...new Set(L.pics)].map(p => drawn(p) ? drawPicture(p.slice(5)) : texture('art/' + p, { repeat: false }))]); say(0, 1);
+  async load() {
+    const L = this.L; await loadManifest(); now(files(L));
+    let t = performance.now(); const breath = async () => { if (performance.now() - t < 7) return; await new Promise(r => setTimeout(r)); t = performance.now(); }; // somebody may be using a menu in front of this
+    const c = L.carpet, tex = {}; await fontsReady(); const [pile, pat, paper, wood, view, ...pics] = await Promise.all([texture('tex/pile_' + c.pile, { srgb: false }), c.pattern.startsWith('draw:') ? drawPattern(c.pattern.slice(5)) : texture('art/' + c.pattern, { srgb: false, mirror: true }), L.paper ? drawn(L.paper) ? drawPaper(L.paper.slice(5)) : texture('art/' + L.paper, { mirror: true }) : null, texture('art/wood', { mirror: true }), texture('art/' + L.view, { mirror: true }), ...[...new Set(L.pics)].map(p => drawn(p) ? drawPicture(p.slice(5)) : texture('art/' + p, { repeat: false }))]); t = performance.now();
     Object.assign(tex, { pile, pattern: pat, paper, wood, view, pics: pics.map(p => ({ mat: new T.MeshStandardMaterial({ map: p, roughness: .6 }), aspect: p.image.width / p.image.height })) }); this.tex = tex;
-    const track = this.track = new Track(L.zones); this.surface(); this.house = new House(track, L, tex, this.scene);
-    this.dirt = new DirtMap(track, this.r); this.carpet = carpetMaterial(c, tex, this.dirt); this.carpetG = new T.Group(); this.scene.add(this.carpetG); carpetMesh(track, this.carpet, this.carpetG);
-    this.props = new Props(this); this.schmutz = new Schmutz(this); await Promise.all([this.props.load(v => say(1, v)), this.schmutz.load(v => say(2, v))]); this.props.build(); this.surfaceMeshes();
-    this.lights(); if (L.id === 'smart') this.city(); this.start = 3.2; this.finish = track.length - 5; this.docks(); this.lines(); this.soil(); return this; }
+    const track = this.track = new Track(L.zones); this.surface(); await breath(); this.house = new House(track, L, tex, this.scene); await breath();
+    this.dirt = new DirtMap(track, this.r); this.carpet = carpetMaterial(c, tex, this.dirt); this.carpetG = new T.Group(); this.scene.add(this.carpetG); carpetMesh(track, this.carpet, this.carpetG); await breath();
+    this.props = new Props(this); this.schmutz = new Schmutz(this); await Promise.all([this.props.load(), this.schmutz.load()]); t = performance.now(); this.props.build(); await breath(); await this.props.crack(breath); this.surfaceMeshes();
+    this.lights(); await breath(); if (L.id === 'smart') this.city(); this.start = 3.2; this.finish = track.length - 5; this.docks(); await breath(); this.lines(); await breath(); this.soil(); await breath(); this.tune(); return this; }
+  // the picture quality main.js has settled on for this machine
+  tune() { const o = this.r.userData?.look; if (!o) return; this.carpet.userData.U.uQ.value = o.q; const s = this.sun.shadow; if (s.mapSize.x !== o.sh) { s.mapSize.setScalar(o.sh); s.map?.dispose(); s.map = null; } }
   // ramps, rucks, vents, boost strips, spills: things in the floor
   surface() { const tr = this.track; this.zaps = []; this.vents = []; this.spills = []; this.ramps = [];
     for (const z of tr.zones) { if (z.steps) { const a = z.s0 + 1.6, b = z.s1 - 1.8, run = (b - a) / z.steps, drop = Math.abs(z.path[1][2]) / (b - a) * run * .82; for (let i = 0; i < z.steps; i++) tr.addBump({ s0: a + i * run, s1: a + (i + 1) * run, t0: -9, t1: 9, f: u => drop * (u < .8 ? sstep(0, 1, u / .8) * .35 + u / .8 * .65 : sstep(1, .8, u)) - drop * .25 }); }
@@ -32,7 +38,7 @@ export class Stage {
   }
   lights() { const L = this.L, S = this.scene; S.fog = new T.FogExp2(L.fog, L.fogD); S.background = new T.Color(L.fog);
     this.hemi = new T.HemisphereLight(L.ambSky, new T.Color(L.ambGround).lerp(new T.Color(L.ambSky), .22), L.amb * 1.9); S.add(this.hemi);
-    const sun = this.sun = new T.DirectionalLight(L.sunCol, L.sunPow); sun.castShadow = true; sun.shadow.mapSize.set(3072, 3072); const c = sun.shadow.camera; c.left = c.bottom = -10; c.right = c.top = 10; c.near = 1; c.far = 44; sun.shadow.bias = -.00012; sun.shadow.normalBias = .01; sun.shadow.radius = 2.4; S.add(sun, sun.target); this.sunDir = new T.Vector3(0, 1, 0); this.sunFor = -1;
+    const sun = this.sun = new T.DirectionalLight(L.sunCol, L.sunPow); sun.castShadow = true; sun.shadow.mapSize.setScalar(this.r.userData?.look?.sh || 3072); const c = sun.shadow.camera; c.left = c.bottom = -10; c.right = c.top = 10; c.near = 1; c.far = 44; sun.shadow.bias = -.00012; sun.shadow.normalBias = .01; sun.shadow.radius = 2.4; S.add(sun, sun.target); this.sunDir = new T.Vector3(0, 1, 0); this.sunFor = -1;
     this.pool = Array.from({ length: this.r.userData?.lite ? 4 : 6 }, () => { const p = new T.PointLight(0xffffff, 0, 8, 1.6); S.add(p); return p; });
     // a small painted room stands in for bounced light
     const e = new T.Scene(), box = (w, h, d, x, y, z, col, k = 1) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), new T.MeshBasicMaterial({ color: new T.Color(col).multiplyScalar(k), side: T.DoubleSide })); m.position.set(x, y, z); e.add(m); }; const wallc = new T.Color(L.ambSky).lerp(new T.Color(L.panel), .45); const k = L.dark ? .32 : .62; box(12, .1, 12, 0, 4, 0, L.ceilCol, k * .9); box(12, .1, 12, 0, -2, 0, L.ambGround, k * .7); box(.1, 6, 12, -6, 1, 0, wallc, k * .7); box(.1, 6, 12, 6, 1, 0, wallc, k * .7); box(12, 6, .1, 0, 1, -6, wallc, k * .7); box(12, 6, .1, 0, 1, 6, wallc, k * .7); for (const z of [-3, 1.5]) box(.05, 2.6, 1.6, -5.8, 1.6, z, L.sunCol, L.dark ? 3 : 9); box(.05, 2.2, 1.4, 5.8, 1.6, 2, L.sunCol, L.dark ? 1.5 : 4); for (const [x, z] of [[-2, -2], [2.4, 2]]) box(.9, .05, .9, x, 3.8, z, L.lampCol, L.dark ? 7 : 5); if (L.neonA) { box(.06, .06, 11, -5.7, 3.4, 0, L.neonA, 14); box(.06, .06, 11, 5.7, 3.4, 0, L.neonB, 14); }

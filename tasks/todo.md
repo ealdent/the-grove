@@ -1689,3 +1689,24 @@ Each house holds about 350 to 420 objects, most of them placed by a seeded dress
 An independent review found 25 bugs, all confirmed in the code and fixed. The last round also fixed trains and robot dogs that could pin a vacuum for good, and a missing variable in the cleaning target that only the real page showed, because the test page had a global of the same name.
 
 Checks: menu and loading races, driving rules at 30 to 144 Hz, lanes clear in all five houses, human-like and autopilot races for tuning, full real-time races by keyboard (Smart Home) and touch (Hotel Penumbra), Firefox, phone and desktop layouts. A full frame costs about 9 to 10 ms at 2560×1440 on the development Mac. Not tried: a real phone, a real gamepad.
+
+# Carpet Burn: classes, garage and a faster start
+
+Jason: more machines in tiers, start with the worst hand-pushed ones, race only your own class, upgrades, no perfect rivals, ambitious Thrixel designs, good frame rate, quicker first load.
+
+- [x] Five classes of seven machines; same-class rivals only; podiums open the next class, cash buys machines and upgrades.
+- [x] Rivals that slip up and pace themselves, tuned with a first-timer bot instead of a good one.
+- [x] Garage by class, workshop, ladder, prizes, trophies, own motor sound per machine.
+- [x] 26 new machines in Thrixel, full and light copies, thumbnails; upgrade and trophy art.
+- [x] First load and frame time.
+- [ ] Integration pass, publish, live check.
+
+## Review
+
+- 35 machines, five classes, six parts in three grades, five trophies. Thrixel: about 1,060 cubes.
+- Difficulty (bots): a first-timer in the starter machine averages place 3.25 of 6 and reaches the podium in half the races, never last. Before, it finished last by 30 to 50 s. Later classes are harder on purpose.
+- First visit at 50 Mbps with uncached shaders: menu 9.0 s and 28.3 MB before, 0.6 s and 0.74 MB now. A race clicked at once: 4.1 to 5.9 s before, 3.3 to 3.6 s now; 1.6 s once the page has settled.
+- Frame work at 2560x1440: 6.7 to 6.9 ms before, 3.7 to 4.1 ms now. Worst freeze on a first visit: up to 3 s before, about 60 ms now.
+- A review found ten defects, all fixed (rivals ramming the same chair for a minute, a double click buying twice, no way to spin the turntable).
+- Checked: a whole career by script, all 35 machines in a race, memory over repeated races and garage visits, Chrome and Firefox, four screen sizes.
+- Not checked: Safari, real phones, weak graphics chips. Sounds were measured, not listened to.

@@ -47,24 +47,25 @@ export class DirtMap {
 const hex = c => new T.Color(c);
 export function carpetMaterial(def, tex, dirt) {
   const m = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, envMapIntensity: .7 });
-  const U = { uPile: { value: tex.pile }, uPat: { value: tex.pattern }, uMask: { value: dirt.rt.texture }, uTile: { value: def.tile }, uDepth: { value: def.depth }, uPS: { value: new T.Vector2(1 / def.rep[0], 1 / def.rep[1]) }, uRow: { value: new T.Vector2(1 / dirt.rowLen, 1 / TM) }, uDust: { value: hex(def.dust) }, uStain: { value: hex(def.stain) }, uGlow: { value: def.glow || 0 }, uSun: { value: new T.Vector3(0, 1, 0) }, uTime: { value: 0 }, uQ: { value: 1 }, uSat: { value: def.sat ?? 1 }, uSp: { value: Array.from({ length: 4 }, () => new T.Vector4(-99, 0, 0, 0)) }, uSpC: { value: Array.from({ length: 4 }, () => new T.Color()) } };
+  const U = { uPile: { value: tex.pile }, uPat: { value: tex.pattern }, uMask: { value: dirt.rt.texture }, uTile: { value: def.tile }, uDepth: { value: def.depth }, uPS: { value: new T.Vector2(1 / def.rep[0], 1 / def.rep[1]) }, uRow: { value: new T.Vector2(1 / dirt.rowLen, 1 / TM) }, uDust: { value: hex(def.dust) }, uStain: { value: hex(def.stain) }, uGlow: { value: def.glow || 0 }, uSun: { value: new T.Vector3(0, 1, 0) }, uTime: { value: 0 }, uQ: { value: 1 }, uTexel: { value: tex.pile.image?.width || 1024 }, uSat: { value: def.sat ?? 1 }, uSp: { value: Array.from({ length: 4 }, () => new T.Vector4(-99, 0, 0, 0)) }, uSpC: { value: Array.from({ length: 4 }, () => new T.Color()) } };
   m.userData.U = U; m.userData.noCast = true;
   m.onBeforeCompile = s => { Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aT;attribute vec3 aR;varying vec2 vST;varying vec3 vTv,vRv,vNv;varying vec3 vSunT;uniform vec3 uSun;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvST=uv;vTv=(viewMatrix*vec4(aT,0.)).xyz;vRv=(viewMatrix*vec4(aR,0.)).xyz;vNv=normalize((viewMatrix*vec4(normal,0.)).xyz);vSunT=vec3(dot(uSun,aT),dot(uSun,aR),dot(uSun,normal));');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec2 vST;varying vec3 vTv,vRv,vNv;varying vec3 vSunT;uniform sampler2D uPile,uPat,uMask;uniform float uTile,uDepth,uGlow,uTime,uQ,uSat;uniform vec2 uPS,uRow;uniform vec3 uDust,uStain;uniform mat4 projectionMatrix;uniform vec4 uSp[4];uniform vec3 uSpC[4];
+      varying vec2 vST;varying vec3 vTv,vRv,vNv;varying vec3 vSunT;uniform sampler2D uPile,uPat,uMask;uniform float uTile,uDepth,uGlow,uTime,uQ,uSat,uTexel;uniform vec2 uPS,uRow;uniform vec3 uDust,uStain;uniform mat4 projectionMatrix;uniform vec4 uSp[4];uniform vec3 uSpC[4];
       vec3 cbN;float cbAO,cbG,cbW;vec3 cbE;
       float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
       vec4 maskAt(vec2 st){float x=st.x*uRow.x;float r=clamp(floor(x),0.,${ROWS - 1}.);return texture2D(uMask,vec2(clamp(x-r,.0002,.9998),(r+clamp((st.y*uRow.y+1.)*.5,.003,.997))/${ROWS}.));}`)
       .replace('#include <map_fragment>', `
       vec3 tT=normalize(vTv),tR=normalize(vRv),tN=normalize(vNv);vec3 Vv=normalize(vViewPosition);float dist=length(vViewPosition);
-      vec3 vt=vec3(dot(Vv,tT),dot(Vv,tR),dot(Vv,tN));vec4 mk=maskAt(vST);float grime=mk.r;
+      vec3 vt=vec3(dot(Vv,tT),dot(Vv,tR),dot(Vv,tN));
       vec2 uv0=vST/uTile;vec2 gx=dFdx(uv0),gy=dFdy(uv0);float near=1.-smoothstep(2.6,6.5,dist);float dep=uDepth*near;
-      vec2 dir=-vt.xy/max(vt.z,.09)*dep/uTile;float N=floor(mix(34.,12.,clamp(vt.z*1.6,0.,1.))*uQ);float st=1./N,lay=1.;vec2 cur=uv0;vec4 px=textureGrad(uPile,cur,gx,gy);
-      if(near>.01){for(int i=0;i<36;i++){if(px.b>=lay||float(i)>=N)break;lay-=st;cur+=dir*st;px=textureGrad(uPile,cur,gx,gy);}
-        vec2 hi=cur-dir*st;float hl=lay+st;for(int i=0;i<5;i++){vec2 mc=(hi+cur)*.5;float ml=(hl+lay)*.5;vec4 mp=textureGrad(uPile,mc,gx,gy);if(mp.b>=ml){cur=mc;lay=ml;px=mp;}else{hi=mc;hl=ml;}}}
-      float H=px.b;vec2 stp=cur*uTile;mk=maskAt(stp);grime=mk.r;float nap=mk.g*2.-1.;
+      vec2 dir=-vt.xy/max(vt.z,.09)*dep/uTile;float N=floor(mix(34.,12.,clamp(vt.z*1.6,0.,1.))*uQ);float st=1./N,lay=1.;vec2 cur=uv0;float lod=log2(max(sqrt(length(gx)*length(gy))*uTexel,1.));
+      // walk down into the pile on plain height reads, close in on the strand, then read its colour properly once
+      if(near>.01){float h=textureLod(uPile,cur,lod).b,was=h;for(int i=0;i<36;i++){if(h>=lay||float(i)>=N)break;lay-=st;cur+=dir*st;was=h;h=textureLod(uPile,cur,lod).b;}
+        if(lay<1.){float a=st,ha=lay+st-was,hb=h-lay;for(int i=0;i<3;i++){float f=clamp(hb/max(ha+hb,1e-4),.1,.9);if(i==1)f=.5;vec2 mc=cur-dir*a*f;float ml=lay+a*f,mh=textureLod(uPile,mc,lod).b-ml;if(mh>=0.){cur=mc;lay=ml;a*=1.-f;hb=mh;}else{a*=f;ha=-mh;}}}}
+      vec4 px=textureGrad(uPile,cur,gx,gy);float H=px.b;vec2 stp=cur*uTile;vec4 mk=maskAt(stp);float grime=mk.r;float nap=mk.g*2.-1.;
       vec4 pat=texture2D(uPat,(stp+(px.a-.5)*.012)*uPS+vec2(0.,.5));vec3 col=pat.rgb*pat.rgb;
       float tone=mix(px.a,.55,smoothstep(3.,10.,dist));col*=.62+.78*tone;
       float lum=dot(col,vec3(.3,.59,.11));col=mix(vec3(lum),col,uSat);
@@ -78,7 +79,7 @@ export function carpetMaterial(def, tex, dirt) {
       cbW=0.;for(int k=0;k<4;k++){vec2 d=stp-uSp[k].xy;float R=uSp[k].z;if(R>0.&&dot(d,d)<R*R*2.){float a=atan(d.y,d.x);float r=length(d)/R+.13*sin(a*3.+uSp[k].w)+.08*sin(a*5.+uSp[k].w*2.)+.05*sin(a*11.);float w=smoothstep(1.04,.97,r+(H-.5)*.07);float rim=smoothstep(1.22,1.,r)*(1.-w);col=mix(col,col*mix(vec3(1.),uSpC[k]*1.6,.8)*.8,rim*.8);col=mix(col,mix(uSpC[k]*(.5+.5*tone),col*uSpC[k]*1.4,.3),w*.94);cbW=max(cbW,w);}}
       cbAO=mix(.2,1.,smoothstep(.08,.92,H));cbAO=mix(cbAO,.9,cbW*.8);cbAO=mix(cbAO,.86,smoothstep(2.,8.,dist));
       // the pile shades itself from the sun, close up
-      if(near>.05&&vSunT.z>.02){vec2 ld=vSunT.xy/max(vSunT.z,.25)*uDepth/uTile;float sh=0.;for(int i=1;i<=4;i++){float f=float(i)*.11;sh=max(sh,(textureGrad(uPile,cur+ld*f,gx,gy).b-H-f)*(1.-float(i)*.12));}cbAO*=1.-clamp(sh*2.6,0.,.6)*near;}
+      if(near>.05&&vSunT.z>.02){vec2 ld=vSunT.xy/max(vSunT.z,.25)*uDepth/uTile;float sh=0.;for(int i=1;i<=4;i++){float f=float(i)*.11;sh=max(sh,(textureLod(uPile,cur+ld*f,lod).b-H-f)*(1.-float(i)*.12));}cbAO*=1.-clamp(sh*2.6,0.,.6)*near;}
       diffuseColor.rgb=col*cbAO*(1.+.45*pow(1.-clamp(vt.z,0.,1.),4.));
       vec2 nxy=(px.rg*2.-1.)*mix(1.,.25,smoothstep(1.5,7.,dist));nxy*=1.-cbW*.93;cbN=normalize(tT*nxy.x+tR*nxy.y+tN*(sqrt(max(.05,1.-dot(nxy,nxy)))+.35)-tT*nap*(1.-grime)*.22);
       {float sat=max(pat.r,max(pat.g,pat.b))-min(pat.r,min(pat.g,pat.b));cbE=uGlow>0.?smoothstep(.3,.6,sat)*(1.-grime*.97)*uGlow*smoothstep(.4,.95,H)*pat.rgb*pat.rgb*(1.+.6*sin(uTime*2.4-stp.x*1.7)):vec3(0.);}cbG=grime;`)

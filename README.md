@@ -14,7 +14,7 @@ A collection of games, tools, and experiments built with AI — hosted on GitHub
 - **[Blightspore](arcade/gemini-3.6-flash-high-blightspore.html)** — Steer a multi-species cellular automaton on a 24x24 grid. Plant moss, dig firebreaks, and ignite controlled burns to clear the blight. (*Gemini 3.6 Flash High*)
 - **[Mother OS Defense](arcade/mother-os-defense/index.html)** — A green-screen tactical tower defense with unlimited waves, upgrades, and enemy intel. (*tower defense*)
 - **[Neon Ascent](arcade/neon-ascent.html)** — Bounce up an endless cyberpunk tower. Steer with mouse, arrows, or touch — collect shards, dodge drones. (*arcade*)
-- **[Carpet Burn](arcade/carpet-burn/index.html)** — Race a vacuum cleaner through five filthy houses, from the vacuum's point of view. Graded on how clean, how fast, and how much you broke. (*Opus 5.6*)
+- **[Carpet Burn](arcade/carpet-burn/index.html)** — Race a vacuum cleaner through five filthy houses, from the vacuum's point of view. Start with a wheezing bag upright from the attic and earn your way up through 35 machines. (*Opus 5.6*)
 - **[Genesis Colony](arcade/genesis-colony/index.html)** — Defend and grow an alien colony with orbital weapons, energy management, and prestige upgrades. (*strategy*)
 - **[Life Lab](arcade/life_lab.html)** — Explore cellular automata rule variants in an interactive Game of Life sandbox. (*simulation*)
 - **[Mosslight](arcade/mosslight.html)** — Explore five connected waters. Follow a creature’s descendants as they sprout wings, grow gills and adapt to a changing food web. (*simulation*)
