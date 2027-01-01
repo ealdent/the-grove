@@ -1,11 +1,11 @@
 // Thirty-five vacuums in five tiers, and the parts you can bolt to them. You only ever race your own kind.
 // Tier numbers run [worst, best] across its machines: metres a second, metres a second squared, radians a second, share of dirt lifted, bin size.
 export const LEAGUES = [
-  { id: 'attic', name: 'Hand-me-downs', line: 'Somebody used to push these. They were found in an attic, and there was a reason they were in the attic.', col: '#dd2c26', top: [2.7, 3.1], acc: [2.0, 2.8], yaw: [2.2, 2.8], suck: [.56, .8], bin: [.7, 1.35], pay: 100, want: .74, par: 1.38, held: 1.6, trophy: 'The Golden Dustpan' },
-  { id: 'mains', name: 'Mains power', line: 'Still pushed, but plugged in. Real motors, real headlamps, and a smell of hot dust.', col: '#ec6b21', top: [3.0, 3.45], acc: [2.3, 3.2], yaw: [2.25, 2.9], suck: [.62, .86], bin: [.75, 1.45], pay: 170, want: .84, par: 1.22, held: 1.35, trophy: 'The Chrome Plug' },
-  { id: 'cyclone', name: 'Cyclonic', line: 'No bag. The last of the push machines, and the first ones with something to prove.', col: '#f6b11b', top: [3.3, 3.8], acc: [2.6, 3.8], yaw: [2.3, 3.0], suck: [.7, .92], bin: [.75, 1.45], pay: 280, want: .93, par: 1.1, held: 1.15, trophy: 'The Captive Storm' },
-  { id: 'robot', name: 'Robots', line: 'Nobody pushes these. They map the house, learn your habits and start without you.', col: '#57b847', top: [3.5, 4.1], acc: [2.8, 4.3], yaw: [2.2, 3.15], suck: [.72, .95], bin: [.75, 1.45], pay: 450, want: 1, par: 1, held: 1, trophy: 'The Gilded Dust Bunny' },
-  { id: 'proto', name: 'Prototypes', line: 'Never went on sale. Two were recalled and one of them has not come back.', col: '#1e9e4a', top: [3.9, 4.6], acc: [3.2, 4.9], yaw: [2.35, 3.3], suck: [.78, .98], bin: [.8, 1.5], pay: 700, want: 1.05, par: .9, held: 1, trophy: 'The Last Crumb' },
+  { id: 'attic', name: 'Hand-me-downs', line: 'Somebody used to push these. They were found in an attic, and there was a reason they were in the attic.', col: '#dd2c26', top: [2.7, 3.1], acc: [2.0, 2.8], yaw: [2.2, 2.8], suck: [.56, .8], bin: [.7, 1.35], pay: 100, trophy: 'The Golden Dustpan' },
+  { id: 'mains', name: 'Mains power', line: 'Still pushed, but plugged in. Real motors, real headlamps, and a smell of hot dust.', col: '#ec6b21', top: [3.0, 3.45], acc: [2.3, 3.2], yaw: [2.25, 2.9], suck: [.62, .86], bin: [.75, 1.45], pay: 170, trophy: 'The Chrome Plug' },
+  { id: 'cyclone', name: 'Cyclonic', line: 'No bag. The last of the push machines, and the first ones with something to prove.', col: '#f6b11b', top: [3.3, 3.8], acc: [2.6, 3.8], yaw: [2.3, 3.0], suck: [.7, .92], bin: [.75, 1.45], pay: 280, trophy: 'The Captive Storm' },
+  { id: 'robot', name: 'Robots', line: 'Nobody pushes these. They map the house, learn your habits and start without you.', col: '#57b847', top: [3.5, 4.1], acc: [2.8, 4.3], yaw: [2.2, 3.15], suck: [.72, .95], bin: [.75, 1.45], pay: 450, trophy: 'The Gilded Dust Bunny' },
+  { id: 'proto', name: 'Prototypes', line: 'Never went on sale. Two were recalled and one of them has not come back.', col: '#1e9e4a', top: [3.9, 4.6], acc: [3.2, 4.9], yaw: [2.35, 3.3], suck: [.78, .98], bin: [.8, 1.5], pay: 700, trophy: 'The Last Crumb' },
 ];
 
 // Six parts, three grades each. One part per bar on the spec label.

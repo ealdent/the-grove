@@ -1710,3 +1710,27 @@ Jason: more machines in tiers, start with the worst hand-pushed ones, race only 
 - A review found ten defects, all fixed (rivals ramming the same chair for a minute, a double click buying twice, no way to spin the turntable).
 - Checked: a whole career by script, all 35 machines in a race, memory over repeated races and garage visits, Chrome and Firefox, four screen sizes.
 - Not checked: Safari, real phones, weak graphics chips. Sounds were measured, not listened to.
+
+# Carpet Burn: collisions, laps, more houses, a grade that explains itself
+
+Jason: machines drive into each other, furniture barely reacts, races are too short, more achievements and levels, and the grade makes no sense.
+
+- [x] Machine against machine: real outlines instead of one circle, with weight, spin and shunts.
+- [x] Furniture is a rigid body: slides, turns, tips, dents, spills what it holds, knocks the next thing over.
+- [x] Houses are circuits of two or three laps; dirt and damage stay; the house gets worse every lap.
+- [x] Grade: four jobs with printed targets, fair across houses, shown live and explained on the receipt.
+- [x] Three more houses: casino, bowling alley, airliner.
+- [x] Other jobs: last one unplugged, insurance job, alone against your ghost.
+- [x] Fridge with about sixty magnets.
+- [x] Bots for balance, frame time and load.
+- [x] Independent review (nine defects, all fixed).
+- [ ] Publish and check the live page.
+
+## Review
+
+- Collisions: in every house, at 7 and 14 m/s, no machine's centre stays inside furniture for more than two frames. Overlap in the three new houses peaks at 8 mm. Ramps used to trap a machine that came at the side (29 of 84 tries), now none.
+- Grade: a tidy, fast robot driver scores 851 to 969 in every house and class tried, so A+++ (900) is in reach everywhere. The receipt names the job that lost the most marks and what to do about it.
+- Difficulty: the first-timer robot places about third of six. A good driver who keeps winning easily meets faster rivals, and the winning margin falls from about 20 s to between 1 and 11 s in the four houses tried last.
+- Speed: 4.6 to 5.1 ms of frame work at 2560x1440, no shader built mid-race, menu 0.78 MB, memory level after all eight houses twice.
+- Checked: 557 unit checks, five menu and career scripts, all 35 machines over the eight houses, Chrome and Firefox.
+- Not checked: Safari, real phones, sounds by ear, a person playing it.

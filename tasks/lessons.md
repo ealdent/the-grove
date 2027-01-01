@@ -482,3 +482,11 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
 - Jason's first game was "basically just my getting destroyed". I had tuned the rivals against an autopilot that drove far better than a person does on a first try. A bot with a 0.3 s reaction, half the chairs unseen and no drifting finished last by 30 to 50 s in the released version.
 - Tune the opening against a weak novice first, then check that a good driver still has to work. Judge by places and gaps, not by whether the bot can finish.
 - Give opponents visible mistakes and a place they are content with. Making everybody slower only makes a race that is dull and still lost.
+
+## Carpet Burn collisions, grades and laps (2027-01-01)
+- Jason found himself inside another vacuum. One circle stood in for a half-metre machine, and the outline taken from the model had been cached before the model arrived. Fit the outline to the real model, and measure the overlap between models in a race, not the overlap between circles.
+- A collision shape needs an answer in speed and spin at every part of it. Circles ahead of the centre that only pushed out left long machines wedged behind door frames, facing the wrong way.
+- He could get A++ on one map and A+++ on others with no way to see why. The targets were typed by hand and a few dear objects made up most of the damage in one house. Measure targets with the same driver in every house and class, and compare the totals across houses before shipping.
+- A grade needs its reasons on the screen: the targets before the start, the grade you are on course for during, and every lost mark named after.
+- Things that only move near the camera jam opponents somewhere else. Test traffic where the player is not.
+- A `//` comment put in the middle of a long line swallows the rest of it and still parses. `tmp/carpet-burn/v3/scan.mjs` looks for that; run it after scripted edits, and suspect your own last edit before another agent's file.

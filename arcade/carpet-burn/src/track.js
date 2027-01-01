@@ -3,11 +3,14 @@
 import * as T from 'three';
 import { clamp, lerp, sstep, DEG } from './util.js';
 
-const DS = 0.1;
+const DS = 0.1, BACK = 1.8, DARK = .9;
 export class Track {
-  constructor(zones) {
-    this.zones = []; let L = 0;
-    for (const z of zones) { const len = z.path.reduce((a, p) => a + p[0], 0); this.zones.push({ ...z, s0: L, s1: L + len, len, i: this.zones.length }); L += len; }
+  // round: the last room opens into a short dark hatch with a rubber flap, and so does the first. Both flaps are the same flap: whoever pushes through one comes out of the other.
+  constructor(zones, round = false) {
+    this.zones = []; let L = 0; const H = { name: 'The hatch', shell: 'hatch', w: 1.2, ceil: 1.25, decor: [], hatch: 1, door: { w: 1.02, h: 1.1 } };
+    if (round) zones = [{ ...H, path: [[BACK + 1.6]] }, ...zones.slice(0, -1), { ...zones.at(-1), door: H.door }, { ...H, path: [[2 + DARK]], hatch: 2 }];
+    for (const z of zones) { const len = z.path.reduce((a, p) => a + p[0], 0); this.zones.push({ ...z, s0: L, s1: L + len, len, i: this.zones.length - (round ? 1 : 0) }); L += len; }
+    this.loop = round; this.s0 = round ? BACK + 1.6 : 0; this.s1 = round ? L - 2 - DARK : L; this.flapIn = BACK; this.flapOut = L - DARK; this.lap = round ? this.flapOut - this.flapIn : 1e9; // where the rooms begin and end; once round, in metres
     this.length = L; const n = this.n = Math.ceil(L / DS) + 1;
     const yawRate = new Float64Array(n), slope = new Float64Array(n), roll = new Float64Array(n);
     let rollAt = 0, seg0 = 0;
@@ -36,6 +39,8 @@ export class Track {
   }
   zoneAt(s) { const Z = this.zones; let a = 0, b = Z.length - 1; while (a < b) { const m = (a + b) >> 1; if (s >= Z[m].s1) a = m + 1; else b = m; } return Z[a]; }
   halfWidth(s) { return this.zoneAt(s).w; }
+  // the short way round from a to b, in metres, and the copy of s that is nearest to a
+  rel(a, b) { if (!this.loop) return b - a; const L = this.lap; let d = (b - a) % L; if (d > L / 2) d -= L; else if (d < -L / 2) d += L; return d; }
   _v(arr, s, out) { const x = clamp(s / DS, 0, this.n - 1.001), i = x | 0, f = x - i, k = i * 3; return out.set(lerp(arr[k], arr[k + 3], f), lerp(arr[k + 1], arr[k + 4], f), lerp(arr[k + 2], arr[k + 5], f)); }
   _s(arr, s) { const x = clamp(s / DS, 0, this.n - 1.001), i = x | 0; return lerp(arr[i], arr[i + 1], x - i); }
   curv(s) { return this._s(this.kt, s); }

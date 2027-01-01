@@ -1,6 +1,7 @@
 // Light the models came without: lampshades, candles, screens, jellyfish. One snippet of shader per prop, in the prop's own metres.
 import * as T from 'three';
 import { rng } from './util.js';
+import { join } from './houses/index.js';
 
 export const clock = { value: 0 };
 const HEAD = `varying vec3 gP;uniform float gT;uniform sampler2D gA,gB;float gMatte=0.;
@@ -51,12 +52,14 @@ function dial() { const [c, x] = canvas(384, 360); x.fillStyle = '#e9dfc4'; x.fi
   const d = new Date(), m = d.getMinutes() / 60, h = (d.getHours() % 12 + m) / 12, hand = (a, l, w) => { x.save(); x.rotate(a * Math.PI * 2); x.beginPath(); x.moveTo(-w, 18); x.lineTo(-w * .7, -l * .7); x.lineTo(0, -l); x.lineTo(w * .7, -l * .7); x.lineTo(w, 18); x.fill(); x.restore(); }; hand(h, 88, 8); hand(m, 132, 5.5); x.beginPath(); x.arc(0, 0, 12, 0, 7); x.fill(); return tex(c); }
 const PICS = { arcadecab: () => [crumbRunner(), marquee()], grandclock: () => [dial()] };
 
+join('glow', SNIP); join('light', LIGHT); join('pics', PICS);
 // One shader for all of them, told which it is by a number: a shader each was half a second more at the door of the smart home.
-const KINDS = Object.keys(SNIP), ALL = KINDS.map((k, i) => `if(gK==${i}){${SNIP[k]}}`).join('else ');
+// A house opened later adds to the end, so the numbers already given out still hold.
+const kinds = () => Object.keys(SNIP), every = () => kinds().map((k, i) => `if(gK==${i}){${SNIP[k]}}`).join('else ');
 // wire a prop's own material once; broken pieces use a plain copy, so the light goes out
 export function light(name, m) { const s = SNIP[name]; if (!s || !m || m.material.userData.lit) return m; const mat = m.material, [a, b] = PICS[name]?.() || []; mat.userData.lit = true; mat.userData.pics = [a, b];
-  mat.onBeforeCompile = S => { S.uniforms.gT = clock; S.uniforms.gK = { value: KINDS.indexOf(name) }; S.uniforms.gA = { value: a || null }; S.uniforms.gB = { value: b || null }; S.vertexShader = S.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 gP;').replace('#include <begin_vertex>', '#include <begin_vertex>\ngP=position;'); S.fragmentShader = S.fragmentShader.replace('#include <common>', '#include <common>\nuniform int gK;\n' + HEAD).replace('#include <color_fragment>', `#include <color_fragment>\nvec3 e=vec3(0.);{vec3 b=diffuseColor.rgb;${ALL}diffuseColor.rgb=b;}`).replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor*=1.-gMatte;roughnessFactor=mix(roughnessFactor,.5,gMatte);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=e;'); };
-  mat.customProgramCacheKey = () => 'glow'; mat.needsUpdate = true; return m; }
+  mat.onBeforeCompile = S => { S.uniforms.gT = clock; S.uniforms.gK = { value: kinds().indexOf(name) }; S.uniforms.gA = { value: a || null }; S.uniforms.gB = { value: b || null }; S.vertexShader = S.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 gP;').replace('#include <begin_vertex>', '#include <begin_vertex>\ngP=position;'); S.fragmentShader = S.fragmentShader.replace('#include <common>', '#include <common>\nuniform int gK;\n' + HEAD).replace('#include <color_fragment>', `#include <color_fragment>\nvec3 e=vec3(0.);{vec3 b=diffuseColor.rgb;${every()}diffuseColor.rgb=b;}`).replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor*=1.-gMatte;roughnessFactor=mix(roughnessFactor,.5,gMatte);').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance+=e;'); };
+  mat.customProgramCacheKey = () => 'glow' + kinds().length; mat.needsUpdate = true; return m; }
 export function tick(time) { clock.value = time; if (game.tex && Math.abs(time - game.t) > .11) { game.t = time; game.draw(); } }
 
 // five wicks, one mesh

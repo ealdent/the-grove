@@ -3,6 +3,7 @@ import * as T from 'three';
 import { Builder, newFrame } from './track.js';
 import { rng, lerp, clamp } from './util.js';
 import { screenMaterial, screenGeometry, SW, SH } from './walls.js';
+import { extra } from './houses/index.js';
 
 const std = (o) => new T.MeshStandardMaterial(o);
 export function houseMaterials(L, tex) {
@@ -17,8 +18,8 @@ export function houseMaterials(L, tex) {
 export class House {
   constructor(track, L, tex, scene) {
     this.track = track; this.L = L; this.g = new T.Group(); scene.add(this.g); this.M = houseMaterials(L, tex); this.B = new Builder(track); this.lamps = []; this.windows = []; this.colliders = []; this.pics = tex.pics || []; this.R = rng(L.seed + 5); this.halos = [];
-    track.zones.forEach((z, i) => { const f = this[z.shell || 'room']; f.call(this, z); if (i < track.zones.length - 1) this.doorway(z, track.zones[i + 1]); });
-    this.end(track.zones[0], 0, -1);  this.end(track.zones.at(-1), track.length, 1); this.B.build(this.g); this.bake(); this.glowMesh(); this.shaftMesh();
+    const own = extra(L.id)?.shells; track.zones.forEach((z, i) => { const f = own?.[z.shell] || this[z.shell || 'room']; f.call(this, z); if (i < track.zones.length - 1) this.doorway(z, track.zones[i + 1]); });
+    if (track.loop) for (const [s, d] of [[0, -1], [track.length, 1]]) this.wallAcross(s, d, 1.3, 1.3, null, this.M.dark); else { this.end(track.zones[0], 0, -1); this.end(track.zones.at(-1), track.length, 1); } this.B.build(this.g); this.bake(); this.glowMesh(); this.shaftMesh();
   }
   bake() { // frames, outlets, lamps: hundreds of little boxes become a handful of meshes
     this.g.updateMatrixWorld(true); const sets = new Map(), dead = [], v = new T.Vector3(); for (const c of [...this.g.children]) if (c.isGroup) { dead.push(c); c.traverse(o => { if (!o.isMesh) return; v.setFromMatrixPosition(o.matrixWorld); const k = o.material.uuid + '|' + Math.round(v.x / 9) + '|' + Math.round(v.z / 9) + '|' + Math.round(v.y / 9); if (!sets.has(k)) sets.set(k, { m: o.material, l: [] }); const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld); sets.get(k).l.push(g); }); }
@@ -72,7 +73,7 @@ export class House {
   doorway(a, b) { const s = a.s1, d = a.door; if (d === null) return; const bed = a.shell === 'under' ? -1 : b.shell === 'under' ? 1 : 0, o = bed ? { w: Math.min(a.w, b.w) - .14, h: Math.min(a.ceil, b.ceil) } : { w: d?.w ?? Math.min(a.w, b.w) * .62, h: d?.h ?? 2.15 }; const W = Math.max(a.w, b.w) + .2, th = .11, { B, M } = this;
     const cap = z => z.ceil || 3; if (a.shell !== 'open') this.wallAcross(s - th, 1, a.w, cap(a), o, M.paper); else this.wallAcross(s - th, 1, 5, 4, o, M.paper); if (b.shell !== 'open') this.wallAcross(s + th, -1, b.w, cap(b), o, M.paper); else this.wallAcross(s + th, -1, 5, 4, o, M.paper);
     for (const e of [-1, 1]) { B.box(M.trim, s, e * (o.w + .015), th + .03, .03, 0, o.h + .02, { uvScale: .9 }); for (const q of [-1, 1]) B.box(M.trim, s + q * (th + .012), e * (o.w + .06), .014, .055, 0, o.h + .11, { uvScale: .9 }); this.colliders.push({ s, t: e * (o.w + (W - o.w) / 2), hs: th + .03, ht: (W - o.w) / 2, top: 3, psi: 0, kind: 'wall', name: 'Door frame', cost: 35 }); }
-    if (bed) { this.bedFront(s, -bed, o, th); return; }
+    if (a.hatch) this.hatchDoor(s, 1, o); if (b.hatch) this.hatchDoor(s, -1, o); if (bed) { this.bedFront(s, -bed, o, th); return; }
     B.box(M.trim, s, 0, th + .03, o.w, o.h, o.h + .03, { uvScale: .9 }); for (const q of [-1, 1]) B.box(M.trim, s + q * (th + .012), 0, .014, o.w + .115, o.h, o.h + .11, { uvScale: .9 });
     // brass threshold strip
     B.sweep(M.brass, s - .025, s + .025, [[-o.w, .012], [o.w, .012]], { step: .05 }); }
@@ -88,6 +89,10 @@ export class House {
     for (let s = z.s0 + 2.5; s < z.s1 - 1; s += 4) for (const t of [-W * .5, W * .5]) { B.box(M.frame, s, t, .05, .05, 0, y); this.colliders.push({ s, t, hs: .05, ht: .05, top: 1, psi: 0, kind: 'solid', name: 'Bed leg', cost: 15 }); }
     for (let s = z.s0 + 1.5; s < z.s1; s += 4) this.lamp(s, (this.R() < .5 ? -1 : 1) * (W - .3), .2, this.L.sheer || 0xffe0b0, .35, 3); }
   duct(z) { const { B, M } = this, W = z.w, H = z.ceil; const pr = []; for (let i = 0; i <= 14; i++) { const a = Math.PI * i / 14; pr.push([Math.cos(a) * W, .12 + Math.sin(a) * (H - .12)]); } pr.unshift([W, 0]); pr.push([-W, 0]); B.sweep(M.metal, z.s0, z.s1, pr, { uvScale: 1, flip: false, step: .3 }); for (let s = z.s0 + .6; s < z.s1; s += 1.5) B.sweep(M.metal, s, s + .05, pr.map(([t, y]) => [t * .965, y * .965]), { step: .05 }); for (let s = z.s0 + 2, i = 0; s < z.s1; s += 4, i++) { B.sweep(i & 1 ? M.neonA : M.bulb, s, s + .06, pr.slice(3, -3).map(([t, y]) => [t * .955, y * .955]), { step: .06 }); this.lamp(s, 0, H * .7, i & 1 ? (this.L.neonA || this.L.lampCol) : this.L.lampCol, 1.4, 4); } }
+  hatch(z) { const { B, M } = this, W = z.w, H = z.ceil, at = z.hatch === 1 ? this.track.flapIn : this.track.flapOut; // ribs are counted from the curtain, so both hatches match
+    const pr = [[W, 0], [W, H * .62]]; for (let i = 1; i < 8; i++) { const a = i / 8 * Math.PI / 2; pr.push([W - .34 + Math.cos(a) * .34, H * .62 + Math.sin(a) * H * .38]); } const all = [...pr, [0, H], ...pr.slice().reverse().map(([t, y]) => [-t, y])]; B.sweep(M.iron, z.s0, z.s1, all, { step: .4 });
+    for (let k = -6; k < 7; k++) { const s = at + .28 + k * .56; if (s > z.s0 + .1 && s < z.s1 - .1) B.sweep(M.black, s - .03, s + .03, all.map(([t, y]) => [t * .972, Math.min(y, H - .03)]), { step: .06 }); } B.box(M.brass, at, 0, .02, W - .03, H - .075, H - .035); }
+  hatchDoor(s, dir, o) { const { B, M } = this; for (const e of [-1, 1]) B.box(M.bulb, s + dir * .145, e * (o.w + .135), .006, .012, .04, o.h + .14); B.box(M.bulb, s + dir * .145, 0, .006, o.w + .147, o.h + .128, o.h + .152); } // lit round the edge: this way
   open(z) { const { B, M } = this, W = z.w; // a ribbon of carpet through a hall: glowing kerbs and a solid underside
     for (const side of [-1, 1]) { B.sweep(M.black, z.s0, z.s1, [[W, -.16], [W + .1, -.12], [W + .1, .1], [W + .05, .13], [W, .1], [W, 0]], { side, step: .2, flip: true }); B.sweep(side > 0 ? M.neonA : M.neonB, z.s0, z.s1, [[W + .052, .131], [W + .028, .125]], { side, step: .2, flip: true }); B.sweep(side > 0 ? M.neonA : M.neonB, z.s0, z.s1, [[W + .104, -.03], [W + .104, .01]], { side, step: .2, flip: true }); }
     B.sweep(M.black, z.s0, z.s1, [[-W - .1, -.13], [W + .1, -.13]], { step: .2, flip: true }); for (let s = z.s0 + 2, i = 0; s < z.s1; s += 5, i++) this.lamp(s, 0, 1.6, i & 1 ? this.L.neonA : this.L.neonB, 2.6, 7); }

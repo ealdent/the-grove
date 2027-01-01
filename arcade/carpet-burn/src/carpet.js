@@ -2,6 +2,7 @@
 import * as T from 'three';
 import { clamp, lerp, sstep, fbm2, noise2, rng } from './util.js';
 import { newFrame } from './track.js';
+import { join } from './houses/index.js';
 
 const ROWS = 4, AW = 4096, AH = 2048, TM = 4.4; // atlas: 4 rows of track, each +-TM metres wide
 const CELL = 0.1, NT = Math.round(2 * TM / CELL);
@@ -101,8 +102,9 @@ export function carpetMesh(track, mat, parent) {
   return out; }
 
 // ---- carpet designs drawn in code (the florals and the play rug are pictures)
+const PATTERN = join('pattern');
 export function drawPattern(kind) {
-  const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); const R = rng(7);
+  const c = document.createElement('canvas'); c.width = c.height = 1024; const x = c.getContext('2d'); const R = rng(7); PATTERN[kind]?.(x, 1024, 1024);
   if (kind === 'shag') { x.fillStyle = '#c8541a'; x.fillRect(0, 0, 1024, 1024); // supergraphic runner: bands that swell into nested arches
     const cols = ['#5b2a12', '#e8a52c', '#f1e0bd', '#d9661f', '#7a3315']; for (let k = 0; k < 2; k++) for (let i = 0; i < 5; i++) { const r = 236 - i * 42; x.fillStyle = cols[i]; x.beginPath(); x.roundRect(256 + k * 512 - r, 512 - r * 1.55, r * 2, r * 3.1, r); x.fill(); }
     x.globalAlpha = .9; for (const [y, h, col] of [[24, 26, '#f1e0bd'], [62, 40, '#e8a52c'], [116, 18, '#5b2a12']]) { x.fillStyle = col; x.fillRect(0, y, 1024, h); x.fillRect(0, 1024 - y - h, 1024, h); } }

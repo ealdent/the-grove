@@ -1,12 +1,14 @@
 // Things that hang on walls or are walls: slatted panelling, nursery posters, and the Smart Home's screens, which watch you.
 import * as T from 'three';
 import { rng } from './util.js';
+import { join } from './houses/index.js';
 
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; };
 const tex = (c, rep = false) => { const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; if (rep) t.wrapS = t.wrapT = T.RepeatWrapping; return t; };
 export const fontsReady = () => Promise.all(['820 100px Archivo', '96px Receipt'].map(f => document.fonts.load(f).catch(() => 0)));
 
-export function drawPaper(kind) { // 'slat': one tile is 1.2 m wide, twelve slats
+const PAPER = join('paper'), PICTURE = join('picture');
+export function drawPaper(kind) { if (PAPER[kind]) { const [c, x] = canvas(1024, 1024); PAPER[kind](x, 1024, 1024); return tex(c, true); } // 'slat': one tile is 1.2 m wide, twelve slats
   const [c, x] = canvas(1024, 512), R = rng(5); x.fillStyle = '#07060b'; x.fillRect(0, 0, 1024, 512); const w = 1024 / 12;
   for (let i = 0; i < 12; i++) { const l = i * w + 9, r = (i + 1) * w - 9, g = x.createLinearGradient(l, 0, r, 0), k = 108 + R() * 26; const col = m => `rgb(${k * m | 0},${k * m * .95 | 0},${k * m * 1.1 | 0})`; g.addColorStop(0, col(.55)); g.addColorStop(.12, col(1.22)); g.addColorStop(.3, col(1)); g.addColorStop(.88, col(.86)); g.addColorStop(1, col(.4)); x.fillStyle = g; x.fillRect(l, 0, r - l, 512); for (let q = 0; q < 26; q++) { x.fillStyle = `rgba(${R() < .5 ? '255,240,255' : '10,0,20'},${.02 + R() * .05})`; x.fillRect(l + R() * (r - l - 3), 0, 1 + R() * 2.5, 512); } }
   return tex(c, true); }
@@ -18,7 +20,7 @@ const POST = {
   dust: ['#8fc7e8', '#27447c', (x, R) => { x.strokeStyle = '#6b6672'; x.lineWidth = 5; x.lineCap = 'round'; for (let i = 0; i < 420; i++) { const a = R() * 6.3, r = Math.sqrt(R()) * 124; x.strokeStyle = ['#6b6672', '#8b8692', '#a9a5b0', '#56525c'][i & 3]; x.beginPath(); const px = 300 + Math.cos(a) * r, py = 500 + Math.sin(a) * r; x.arc(px, py, 14 + R() * 20, a, a + 1.2 + R()); x.stroke(); } eyes(x, 300, 480, 40, 27); }],
   sock: ['#f2ead8', '#1f8f6a', (x) => { x.save(); x.beginPath(); x.moveTo(236, 372); x.lineTo(356, 372); x.lineTo(356, 520); x.quadraticCurveTo(372, 556, 444, 572); x.quadraticCurveTo(486, 606, 440, 632); x.lineTo(300, 632); x.quadraticCurveTo(232, 622, 236, 540); x.closePath(); x.clip(); x.fillStyle = '#e9573f'; x.fillRect(200, 360, 320, 300); x.fillStyle = '#fff6e4'; for (let y = 410; y < 640; y += 54) x.fillRect(200, y, 320, 26); x.fillStyle = '#27447c'; x.fillRect(200, 360, 320, 34); x.beginPath(); x.arc(452, 604, 46, 0, 7); x.fill(); x.restore(); eyes(x, 292, 470, 26, 18); }],
 };
-export function drawPicture(kind) { const [bg, ink, art] = POST[kind], [c, x] = canvas(600, 800), R = rng(kind.length * 31 + kind.charCodeAt(0)); x.fillStyle = bg; x.fillRect(0, 0, 600, 800); x.fillStyle = ink; x.textAlign = 'center'; x.font = '820 270px Archivo, sans-serif'; x.fillText(kind[0].toUpperCase() + kind[0], 300, 270); art(x, R); x.fillStyle = ink; x.font = '760 84px Archivo, sans-serif'; x.fillText(kind, 300, 738); return tex(c); }
+export function drawPicture(kind) { if (PICTURE[kind]) { const [c, x] = canvas(600, 800); PICTURE[kind](x, 600, 800); return tex(c); } const [bg, ink, art] = POST[kind], [c, x] = canvas(600, 800), R = rng(kind.length * 31 + kind.charCodeAt(0)); x.fillStyle = bg; x.fillRect(0, 0, 600, 800); x.fillStyle = ink; x.textAlign = 'center'; x.font = '820 270px Archivo, sans-serif'; x.fillText(kind[0].toUpperCase() + kind[0], 300, 270); art(x, R); x.fillStyle = ink; x.font = '760 84px Archivo, sans-serif'; x.fillText(kind, 300, 738); return tex(c); }
 
 export const SW = 1.9, SH = 1.07; const SAYS = ['SHOES OFF, PLEASE.   I HAVE NO FLOOR IN RESERVE.', 'I SAW THAT.   I SEE EVERYTHING BELOW KNEE HEIGHT.', 'FLOOR: DISAPPOINTED   CEILING: SMUG   FRIDGE: OPEN', 'AIR QUALITY: YOU   HUMIDITY: NO   CRUMBS: 4,112'];
 export function screenMaterial(L) {
