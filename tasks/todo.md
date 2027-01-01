@@ -1699,7 +1699,7 @@ Jason: more machines in tiers, start with the worst hand-pushed ones, race only 
 - [x] Garage by class, workshop, ladder, prizes, trophies, own motor sound per machine.
 - [x] 26 new machines in Thrixel, full and light copies, thumbnails; upgrade and trophy art.
 - [x] First load and frame time.
-- [ ] Integration pass, publish, live check.
+- [x] Integration pass, publish, live check (50449d8: all 345 published files match, a race runs on the live page).
 
 ## Review
 
