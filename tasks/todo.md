@@ -1743,4 +1743,4 @@ Jason: a cash and points bonus for Deep clean, a slightly smaller one for House 
 - [x] Six Deep clean magnets, 66 in all. The picker marks a house once it is beaten on Deep clean.
 - [x] Robot drivers: a first-timer places 2.2, 3.3 and 4.3 on the three settings for 643, 596 and 602 marks, so nobody has to pick one for the grade. More than 1,000 marks happened twice in 15 good Deep clean races.
 - [x] 609 unit checks and the five menu and career scripts.
-- [ ] Publish and check the live page.
+- [x] Publish and check the live page (061d85f: all 557 published files match; a Deep clean win on the live page scored 957 + 50 and earned its magnets).
