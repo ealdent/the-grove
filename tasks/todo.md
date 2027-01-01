@@ -1653,7 +1653,7 @@ Muted Chrome on localhost:8937 at 1280×800 and 390×844 verified Kora default, 
 - [x] Furniture and dirt models for every house: 91 props and 22 kinds of dirt from Thrixel.
 - [x] Re-tune routes, par times and rivals with the furniture in; house thumbnails and share card.
 - [x] Independent code review, fixes and final browser checks.
-- [ ] Publish and check the live page.
+- [x] Publish and check the live page.
 
 ## Carpet Burn review
 
