@@ -472,6 +472,8 @@ the view", at every scale, and hid them at ORBIT where that stopped making sense
 ## Silent testing (2026-12-22, UNCIRCULATED demo video)
 - Jason asked me to mute while working: my headless Chrome was playing the game's sound through his speakers. Launch every test browser with `--mute-audio`; these games start their own audio on load. Check sound through an `OfflineAudioContext` or as files, never aloud, and leave the Mac's system volume alone.
 
+## Vanguard RTS controls (2026-12-27)
+- A click test misses the main human RTS workflow. Exercise sustained edge and corner panning, box selection while the camera moves, selecting moving units, and directing groups with a drag before judging playability against a fast opponent.
 
 ## Jumping jacks robot (2026-12-31)
 - For a feminine robot, check that the torso, waist and hips read as feminine in silhouette before relying on facial design or color.

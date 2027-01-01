@@ -153,14 +153,74 @@ fn overhead(v: View, m: Match, mut d: systole.Draw) {
         d.rounded(p.x - r, p.y - r, 2.0 * r, 2.0 * r, r, 2.0, GREEN)
         d.box(p.x - 2.0, p.y - 2.0, 4.0, 4.0, GREEN)
     }
-    if v.drag == "box" && distance(v.origin, v.p) > 5.0 {
-        let x = std.f64.min(v.origin.x, v.p.x)
-        let y = std.f64.min(v.origin.z, v.p.z)
-        let w = std.f64.abs(v.origin.x - v.p.x)
-        let h = std.f64.abs(v.origin.z - v.p.z)
+    aim_feedback(v, m, mut d)
+}
+
+// Draw the same slots that the host will assign, plus an arrow pointing
+// from the vehicles to their destination or from the line toward its front.
+fn order_guide(v: View, m: Match, mut d: systole.Draw) {
+    if v.drag != "face" && v.drag != "carry" { return }
+    let n: u64 = 0
+    for u in m.units { if u.kind != "hq" && v.selected.contains(u.id) { n += 1 } }
+    if n == 0 { return }
+    let heading: Option<f64> = .None
+    let to = v.anchor
+    let color = if v.attack_move { GOLD } else { GREEN }
+    let slots = true
+    if v.drag == "face" {
+        heading = drag_heading(v, d.sight)
+    } else {
+        if panel_at(v.p) { return }
+        let order = context_order(v, m, d.sight, false)
+        to = Point { x: order.x, z: order.z }
+        if order.action == "attack" { color = RED; slots = false }
+        if order.action == "harvest" { color = GOLD; slots = false }
+    }
+    if slots {
+        for p in formation(to, n, terrain().walls, heading) {
+            let ring = ground_mark(systole.vec3(p.x, 0.08, p.z), 1.18, heading ?? 0.0)
+            mesh_part(mut d, "selected", ring, false, "white", 0.82)
+            if heading.is_some() { mesh_part(mut d, "facing", ring, false) }
+        }
+    }
+    let a = box_origin(v, d.sight)
+    let length = distance(a, v.p)
+    if length < 9.0 { return }
+    let dx = (v.p.x - a.x) / length
+    let dy = (v.p.z - a.z) / length
+    let px = v.p.x - 3.0 * dx
+    let py = v.p.z - 3.0 * dy
+    for i in 0..2 {
+        let ink = if i == 0 { "#0a1218bf" } else { color }
+        let w = if i == 0 { 6.0 } else { 3.0 }
+        d.line(a.x, a.z, px, py, w, ink)
+        d.line(px, py, px - 13.0 * dx - 7.0 * dy, py - 13.0 * dy + 7.0 * dx, w, ink)
+        d.line(px, py, px - 13.0 * dx + 7.0 * dy, py - 13.0 * dy - 7.0 * dx, w, ink)
+    }
+}
+
+fn aim_feedback(v: View, m: Match, mut d: systole.Draw) {
+    if v.help || v.paused || m.winner.is_some() { return }
+    if v.drag == "box" && distance(v.origin, v.p) > 6.0 {
+        let a = box_origin(v, d.sight)
+        let x = std.f64.min(a.x, v.p.x)
+        let y = std.f64.min(a.z, v.p.z)
+        let w = std.f64.abs(a.x - v.p.x)
+        let h = std.f64.abs(a.z - v.p.z)
         d.box(x, y, w, h, "#74f7ad32")
         d.frame(x, y, w, h, 1.5, GREEN)
+        for u in m.units {
+            if in_box(v, d.sight, u) {
+                let ring = ground_mark(systole.vec3(u.x, 0.08, u.z), stats(u.kind).r * 1.42)
+                mesh_part(mut d, "selected", ring, false)
+            }
+        }
+    } else if v.drag == "" && !panel_at(v.p) && under_cursor(m, d.sight, v.p) is .Some(i) {
+        let u = m.units[i]
+        let ring = ground_mark(systole.vec3(u.x, 0.08, u.z), stats(u.kind).r * 1.53)
+        mesh_part(mut d, "selected", ring, false, if u.team == v.team { "white" } else { "#ff514a" }, 0.74)
     }
+    order_guide(v, m, mut d)
 }
 
 fn elapsed(tick: u64) -> str {
@@ -197,15 +257,19 @@ fn orders_panel(v: View, m: Match, mut d: systole.Draw) {
     panel(mut d, 224.0, 572.0, 530.0, 136.0)
     let n = v.selected.len()
     let text = if n == 0 { "NO SELECTION" } else { "$n VEHICLES" }
-    let tip = if n == 0 { "Click or drag to select.  G selects your army." } else { "Right-click to move or target a hostile unit." }
+    let tip = if n == 0 { "Box-select or drag a vehicle.  G selects your army." } else { "Drag a unit to move. Right-drag to set facing." }
     if n == 1 && unit_index(m.units, v.selected[0]) is .Some(i) {
         let u = m.units[i]
         text = label_for(u.kind)
         tip = "${u.hp.to_u64()} / ${stats(u.kind).hp.to_u64()} HP    ${std.text.upper(u.order)}"
         if u.kind == "hq" { tip = "Queue vehicles with Q / E / R.  Click to refund." }
     }
+    if v.drag == "carry" {
+        tip = if panel_at(v.p) { "Drop on terrain or the map to issue orders." } else { "Release to move or target.  Esc cancels." }
+    }
+    if v.drag == "face" { tip = "Drag to set facing. Release to deploy. Esc cancels." }
     title(mut d, text, 240.0, 579.0, 26.0, TEXT)
-    d.text(if v.attack_move { "Click ground to advance.  Esc cancels." } else { tip.clone() }, 240.0, 616.0, 15.0, if v.attack_move { GOLD } else { SUB })
+    d.text(if v.attack_move && v.drag != "face" { "Click ground to advance.  Esc cancels." } else { tip.clone() }, 240.0, 616.0, 15.0, if v.attack_move { GOLD } else { SUB })
     button(mut d, v.p, "G   ARMY", 240.0, 648.0, 114.0, 43.0)
     button(mut d, v.p, "F   ADVANCE", 365.0, 648.0, 118.0, 43.0, v.attack_move)
     button(mut d, v.p, "X   HOLD", 494.0, 648.0, 116.0, 43.0)
@@ -248,6 +312,14 @@ fn interface(v: View, m: Match, r: Radio, mut d: systole.Draw) {
     header(v, m, r, mut d)
     radar(v, m, mut d)
     orders_panel(v, m, mut d)
+    if !v.paused && !v.help && m.winner.is_none() {
+        if v.edge.x != 0.0 {
+            d.box(if v.edge.x < 0.0 { 0.0 } else { 1276.0 }, std.f64.clamp(v.p.z - 36.0, 0.0, 648.0), 4.0, 72.0, GOLD)
+        }
+        if v.edge.z != 0.0 {
+            d.box(std.f64.clamp(v.p.x - 36.0, 0.0, 1208.0), if v.edge.z < 0.0 { 0.0 } else { 716.0 }, 72.0, 4.0, GOLD)
+        }
+    }
     if v.paused || m.winner is .Some(_) { results(v, m, mut d) }
     if v.help { manual(v, mut d) }
     if v.ttl > 0 {
@@ -262,20 +334,31 @@ fn manual(v: View, mut d: systole.Draw) {
     d.box(180.0, 71.0, 920.0, 4.0, GOLD)
     title(mut d, "FIELD MANUAL", 218.0, 94.0, 38.0, TEXT)
     d.text("DUST BASIN    /    COMMAND", 796.0, 109.0, 16.0, GOLD)
-    let keys = ["CLICK / DRAG", "RIGHT CLICK", "G / SPACE", "F / X", "Q / E / R", "T", "WASD / ALT + DRAG", "CTRL + 1 ... 9"]
-    let actions = ["Select units. Shift toggles. Double-click selects a type.", "Move or focus fire. Right-click the map to move.", "Select combat units / center on your command center.", "Advance and engage / hold position.", "Build tank / buggy / truck. Click a queued job to refund.", "Resume supply runs. Each drop delivers 100 supplies.", "Pan the camera. Scroll to zoom. Click the map to jump.", "Store selected units. Press a number to recall them."]
-    for i in 0..8 {
-        let y = 165.0 + i.to_f64() * 34.0
+    let keys = ["CLICK / BOX", "DRAG VEHICLE", "RIGHT CLICK", "RIGHT DRAG", "G / SPACE", "F / X / T", "Q / E / R", "EDGES / WASD", "ALT + DRAG", "CTRL + 1 ... 9"]
+    let actions = [
+        "Select. Shift adds. Double-click selects a type.",
+        "Move its group or drop on a hostile to attack.",
+        "Move or focus fire, including on the minimap.",
+        "Start at the destination. Drag to set the front.",
+        "Select combat units / center on your base.",
+        "Advance and engage / hold / resume supply runs.",
+        "Build tank / buggy / truck. Click queue to refund.",
+        "Pan the camera. Use corners for diagonal movement.",
+        "Pan. Wheel zooms. Click or drag the map to jump.",
+        "Store a group. Tap to recall, double-tap to center."
+    ]
+    for i in 0..keys.len() {
+        let y = 161.0 + i.to_f64() * 29.0
         d.text(keys[i], 218.0, y, 16.0, GOLD)
         d.text(actions[i], 454.0, y, 16.0, TEXT)
     }
-    d.box(218.0, 446.0, 844.0, 1.0, BORDER)
-    d.text("ARMOR", 218.0, 466.0, 16.0, GREEN)
-    d.text("Tank damage   /   front 0.5x    side 1x    rear 2x", 454.0, 466.0, 16.0, TEXT)
-    d.text("LAN HOST", 218.0, 500.0, 16.0, BLUE)
-    d.text("npm run lan      (in arcade/vanguard)", 454.0, 500.0, 16.0, TEXT)
-    d.text("PLAY / AGENT", 218.0, 534.0, 16.0, BLUE)
-    d.text("npm run native -- URL CODE    /    npm run agent -- URL CODE", 454.0, 534.0, 15.0, TEXT)
+    d.box(218.0, 462.0, 844.0, 1.0, BORDER)
+    d.text("ARMOR", 218.0, 477.0, 16.0, GREEN)
+    d.text("Tank damage   /   front 0.5x    side 1x    rear 2x", 454.0, 477.0, 16.0, TEXT)
+    d.text("LAN HOST", 218.0, 506.0, 16.0, BLUE)
+    d.text("npm run lan      (in arcade/vanguard)", 454.0, 506.0, 16.0, TEXT)
+    d.text("PLAY / AGENT", 218.0, 535.0, 16.0, BLUE)
+    d.text("npm run native -- URL CODE    /    npm run agent -- URL CODE", 454.0, 535.0, 15.0, TEXT)
     button(mut d, v.p, "CLOSE   /   ESC", 506.0, 583.0, 268.0, 42.0)
 }
 fn results(v: View, m: Match, mut d: systole.Draw) {

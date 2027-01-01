@@ -187,20 +187,70 @@ export class World {
       [0, innerHeight],
     ].map(([x, y]) => this.ground(x, y))
   }
+  // Pick the visible hull. Its interpolated position can be a full buggy
+  // length behind the latest network snapshot.
+  bounds(u: Unit) {
+    const center = this.actors.get(u.id)?.root.position ?? u
+    const h = u.kind === 'hq' ? 1.65 : 0.6
+    const p = this.project(center, h)
+    const radius = this.project({ x: center.x + STATS[u.kind].r, z: center.z }, h).x - p.x
+    return { ...p, radius }
+  }
   hit(x: number, y: number, units: Unit[], touch = false) {
     let closest: Unit | undefined,
       score = Infinity
     for (const u of units) {
-      const p = this.project(u, u.kind === 'hq' ? 1.65 : 0.6)
+      const p = this.bounds(u)
       if (!p.visible) continue
-      const radius = this.project({ x: u.x + STATS[u.kind].r, z: u.z }, u.kind === 'hq' ? 1.65 : 0.6).x - p.x
-      const d = Math.hypot(x - p.x, y - p.y) / Math.max(touch ? 20 : 11, radius * 1.22)
+      const padding = u.kind === 'hq' ? 0 : 5
+      const d = Math.hypot(x - p.x, y - p.y) / Math.max(touch ? 23 : 15, p.radius * 1.22 + padding)
       if (d <= 1 && d < score) {
         closest = u
         score = d
       }
     }
     return closest
+  }
+  preview(start: Point, end: Point, slots: Point[], attack: boolean) {
+    const ctx = this.overlay
+    const a = this.project(start), b = this.project(end)
+    const color = attack ? '#ffac67' : '#abffa1'
+    ctx.save()
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = color
+    ctx.fillStyle = attack ? '#54241957' : '#14392d57'
+    ctx.lineWidth = 2
+    ctx.shadowColor = '#18281fb8'
+    ctx.shadowBlur = 3
+    for (const p of slots) {
+      const s = this.project(p)
+      if (!s.visible) continue
+      const r = Math.max(5, this.project({ x: p.x + 0.86, z: p.z }).x - s.x)
+      ctx.beginPath()
+      ctx.ellipse(s.x, s.y, r, r * 0.78, 0, 0, tau)
+      ctx.fill()
+      ctx.stroke()
+    }
+    const length = Math.hypot(b.x - a.x, b.y - a.y)
+    if (length > 6 && a.visible && b.visible) {
+      ctx.translate(b.x, b.y)
+      ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x))
+      const size = Math.min(17, length * 0.6)
+      ctx.beginPath()
+      ctx.moveTo(-length, 0)
+      ctx.lineTo(-size * 0.5, 0)
+      ctx.lineWidth = 3
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.moveTo(0, 0)
+      ctx.lineTo(-size, size * 0.56)
+      ctx.lineTo(-size * 0.68, 0)
+      ctx.lineTo(-size, -size * 0.56)
+      ctx.closePath()
+      ctx.fillStyle = color
+      ctx.fill()
+    }
+    ctx.restore()
   }
   ping(p: Point, attack: boolean) {
     this.pulse = { x: p.x, z: p.z, age: 0, attack }

@@ -16,6 +16,8 @@ import {
   type Team,
 } from '../shared/types.ts'
 import { Commander } from './commander.ts'
+import { Feedback } from './feedback.ts'
+import { Orders } from './orders.ts'
 
 const usage = `Usage: npm run -s agent -- <URL> [CODE|--create] [--stdio] [--once]
 
@@ -84,6 +86,9 @@ function run({ url, code, stdio, once }: ReturnType<typeof options>) {
   let state: State | undefined
   let bot = new Commander()
   let auto = !stdio
+  const orders = new Orders()
+  let watching = false
+  let feedback = new Feedback()
   let leaving = false
   const send = (message: ClientMessage) => socket.send(JSON.stringify(message))
   function leave() {
@@ -123,8 +128,28 @@ function run({ url, code, stdio, once }: ReturnType<typeof options>) {
           queueCap: QUEUE_CAP,
           tickRate: TICK_RATE,
         })
+      case 'watch':
+        if (typeof action.enabled !== 'boolean') return error('Supply a boolean enabled field.')
+        watching = action.enabled
+        feedback = new Feedback()
+        return print({ type: 'watch', enabled: watching })
+      case 'arm': {
+        if (auto) return error('Disable auto before arming rules.')
+        if (state && state.winner !== null) return error('Wait for the next match.')
+        const { type, ...rule } = action
+        const reason = orders.arm(rule)
+        if (reason) return error(reason)
+        return print({ type: 'armed', name: rule.name })
+      }
+      case 'rules':
+        return print({ type: 'rules', rules: orders.list() })
+      case 'disarm':
+        if (action.name === '*') orders.clear()
+        else if (!orders.cancel(action.name)) return error('No rule with that name.')
+        return print({ type: 'disarmed', name: action.name })
       case 'auto':
         if (typeof action.enabled !== 'boolean') return error('Supply a boolean enabled field.')
+        if (action.enabled && orders.list().length) return error('Disarm manual rules before enabling auto.')
         auto = action.enabled
         return print({ type: 'auto', enabled: auto })
     }
@@ -190,14 +215,27 @@ function run({ url, code, stdio, once }: ReturnType<typeof options>) {
         state = msg.state
         if (msg.type === 'start') {
           bot = new Commander()
+          feedback = new Feedback()
           print({ type: 'start', team, ...(stdio && observe(state)) })
         }
+        if (watching) {
+          const update = feedback.step(state, team)
+          if (update) print(update)
+        }
         if (state.winner !== null) {
+          orders.clear()
           print({ type: 'result', team, winner: state.winner, tick: state.tick, players: state.players })
           if (once) leave()
           return
         }
-        if (auto) for (const command of bot.decide(state, team)) send({ type: 'command', command })
+        if (auto) {
+          for (const command of bot.decide(state, team)) send({ type: 'command', command })
+        } else {
+          for (const { name, command } of orders.step(state, team)) {
+            send({ type: 'command', command })
+            print({ type: 'fired', name, tick: state.tick, command })
+          }
+        }
         if (!stdio && state.tick && state.tick % (15 * TICK_RATE) === 0) {
           const army = state.units.filter((u) => u.team === team)
           print({

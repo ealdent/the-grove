@@ -9,6 +9,7 @@ export interface Circle extends Point { r: number }
 export const TICK_RATE = 20
 export const UNIT_CAP = 30
 export const QUEUE_CAP = 6
+export const validFacing = (value: unknown) => value == null || (typeof value === 'number' && Math.abs(value) <= Math.PI)
 // Seconds, world units and hit points. Heading zero looks along +Z.
 export const STATS = {
   hq:    { name: 'Command Center', hp: 1600, r: 3.6,  cost: 0,   build: 0, speed: 0,   range: 0,  damage: 0,  reload: 0 },
@@ -61,7 +62,7 @@ export interface State {
 export type Command =
   | { type: 'build'; kind: Vehicle }
   | { type: 'cancel'; index: number }
-  | { type: 'move' | 'advance'; ids: number[]; x: number; z: number }
+  | { type: 'move' | 'advance'; ids: number[]; x: number; z: number; facing?: number | null }
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'stop' | 'harvest'; ids: number[] }
 

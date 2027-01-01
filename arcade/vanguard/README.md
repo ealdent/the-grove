@@ -45,13 +45,16 @@ Blue creates the room and Red joins it. The battle starts when both players conn
 
 | Input | Action |
 | --- | --- |
-| Click or drag | Select a unit or a group. Shift changes the selection. Double-click selects the same vehicle type. |
+| Click a vehicle or drag from open ground | Pick a vehicle or box-select a group. Shift-click toggles a vehicle. Shift-drag adds to a group. Double-click selects the same vehicle type. |
+| Drag a friendly vehicle | Move it to the drop point or drop it on an enemy to attack. Dragging a selected vehicle moves the group. |
 | Right-click ground or enemy | Move or focus fire. Vehicles can fire while moving. |
+| Right-drag from a destination | Point the arrow toward the enemy to set the front of the formation. Release to deploy or press Escape to cancel. |
 | F then click / X | Advance and stop for enemies / hold position |
 | Space / G | Select and center the base / select combat vehicles |
 | Q / E / R at the base | Queue a heavy tank (300), recon buggy (150) or supply truck (200). Click a queued order to refund it. |
 | T | Resume supply runs for selected trucks. Each delivery earns 100 supplies. |
-| Ctrl + number / number | Store or recall a group, 1 through 9 |
+| Ctrl + number / number | Store or recall a group, 1 through 9. Double-tap its number to center the view. |
+| Screen edges and corners | Pan faster near the edge. Corners pan diagonally. Box selection stays anchored to the ground as the camera moves. |
 | WASD / middle drag / wheel | Pan / drag the view / zoom |
 | Minimap | Click or drag to move the camera. Right-click to issue an order. |
 | F1 / Esc | Field manual / match menu or cancel targeting |
@@ -61,6 +64,18 @@ On touchscreens, tap to select, then tap a destination or enemy. Drag to pan and
 The green arrow on a selected tank marks its hull facing. Incoming rounds within 45° of the front deal half damage and flash blue. Side hits through 135° deal normal damage and flash yellow. Rear hits deal double damage and flash red. Move a buggy past a tank and turn back to attack while its hull still faces away.
 
 The native game uses Alt + drag for camera movement and / for the field manual. Production shortcuts work without selecting the base.
+
+## Record five AI matches
+
+With the native toolchain installed, choose a fresh output directory and run this from `arcade/vanguard`.
+
+```sh
+npm run series -- /tmp/vanguard-series
+```
+
+Two independent commanders run against the Blood host. Each uses all five openings once against a different plan. Both act on the same snapshot before the next simulation tick. Conditional orders check every 50 ms of game time and target selection runs every half second. No network or rendering delays affect the decisions.
+
+The run saves each tick from deployment through victory in `match-1.jsonl` through `match-5.jsonl`. Each line is a public game state. `series.json` records the openings, orders and results. These are replay data files. The command does not encode video.
 
 ## Development
 

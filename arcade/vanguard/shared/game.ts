@@ -3,7 +3,7 @@ import { Bot } from './bot.ts'
 import { BASES, DEPOTS } from './map.ts'
 import { bearing, constrain, distance, formation, lineOfFire, offset, route, traversable } from './navigation.ts'
 import {
-  QUEUE_CAP, STATS, TICK_RATE, UNIT_CAP,
+  QUEUE_CAP, STATS, TICK_RATE, UNIT_CAP, validFacing,
   type Command, type Difficulty, type Kind, type Player, type Point, type State, type Team,
   type Unit, type Vehicle
 } from './types.ts'
@@ -20,6 +20,7 @@ interface Engine {
   path: Point[]
   reload: number
   loading: number
+  facing?: number | null
 }
 
 export class Game {
@@ -77,13 +78,14 @@ export class Game {
       return null
     }
 
+    if ((command.type === 'move' || command.type === 'advance') && !validFacing(command.facing)) return 'Invalid facing.'
     const selected = units.filter(u => u.team === team && u.kind !== 'hq' && command.ids.includes(u.id))
     if (!selected.length) return 'Select vehicles first.'
     if (command.type === 'attack' && !units.some(u => u.team !== team && u.id === command.target)) {
       return 'Target unavailable.'
     }
     const seats = command.type === 'move' || command.type === 'advance'
-      ? formation({ x: command.x, z: command.z }, selected.length) : []
+      ? formation({ x: command.x, z: command.z }, selected.length, command.facing) : []
     // Match from the front of the column to minimize crossing paths.
     if (seats.length) selected.sort((a, b) => distance(a, seats[0]) - distance(b, seats[0]))
     for (const u of selected) {
@@ -92,6 +94,7 @@ export class Game {
       const engine = this.engines.get(u.id)!
       engine.path = []
       engine.loading = 0
+      engine.facing = command.type === 'move' || command.type === 'advance' ? command.facing : null
       u.goal = null
       u.target = null
       u.order = command.type === 'stop' ? 'hold' : command.type
@@ -209,6 +212,10 @@ export class Game {
       } else this.drive(u, engine, u.goal)
     }
 
+    if (u.order === 'idle' && engine.facing != null) {
+      u.heading = turn(u.heading, engine.facing, u.kind === 'tank' ? 2.6 : 4.8)
+      if (Math.abs(angleDiff(u.heading, engine.facing)) < 1e-6) engine.facing = null
+    }
     if (u.kind !== 'tank' && u.kind !== 'buggy') return
     if (engine.reload > 0) engine.reload--
     const aim = target ? bearing(u, target) : u.heading

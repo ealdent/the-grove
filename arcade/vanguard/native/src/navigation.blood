@@ -149,19 +149,33 @@ fn ring_angle(i: u64, count: u64) -> f64 {
     sign * ((i + 1) / 2).to_f64() * 2.0 * PI / count.to_f64()
 }
 
-fn formation(goal: Point, count: u64, walls: Vec<Circle>) -> Vec<Point> {
+fn seat(mut seats: Vec<Point>, p: Point) {
+    for placed in seats { if distance(p, placed) <= 2.35 { return } }
+    seats.push(p)
+}
+
+// Right drag builds a line perpendicular to the arrow. Keep the front rank
+// on the anchor, then fill in behind it. Blocked slots use the usual rings.
+fn formation(goal: Point, count: u64, walls: Vec<Circle>, heading: Option<f64>) -> Vec<Point> {
     let seats: Vec<Point> = []
     let r = stats("tank").r
     let center = constrain(goal, r, walls)
+    if heading is .Some(angle) {
+        for row in 0..((count + 5) / 6) {
+            let cols = std.num.min(6, count - row * 6)
+            let front = offset(center, angle, -2.7 * row.to_f64())
+            for col in 0..cols {
+                let dx = (col.to_f64() - (cols - 1).to_f64() * 0.5) * 2.7
+                seat(mut seats, constrain(offset(front, angle + PI * 0.5, dx), r, walls))
+            }
+        }
+    }
     for ring in 0..11 {
         let n = std.num.max(1, ring * 6)
         for i in 0..n {
             if seats.len() == count { return seats }
             let p = constrain(offset(center, ring_angle(i, n), 2.7 * ring.to_f64()), r, walls)
-            let open = for placed in seats {
-                if distance(p, placed) <= 2.35 { break false }
-            } else { true }
-            if open { seats.push(p) }
+            seat(mut seats, p)
         }
     }
     seats
@@ -174,6 +188,8 @@ fn angle_diff(from: f64, to: f64) -> f64 {
 fn turn(from: f64, to: f64, rate: f64) -> f64 {
     from + std.f64.clamp(angle_diff(from, to), 0.0 - rate * DT, rate * DT)
 }
+
+fn hull_rate(kind: str) -> f64 { if kind == "tank" { 2.6 } else { 4.8 } }
 
 fn drive(mut u: Unit, goal: Point, walls: Vec<Circle>) {
     let spec = stats(u.kind)
@@ -188,7 +204,7 @@ fn drive(mut u: Unit, goal: Point, walls: Vec<Circle>) {
     if u.path.is_empty() { return }
     let waypoint = u.path[u.path.len() - 1]
     let angle = bearing(at, waypoint)
-    u.heading = turn(u.heading, angle, if u.kind == "tank" { 2.6 } else { 4.8 })
+    u.heading = turn(u.heading, angle, hull_rate(u.kind))
     if std.f64.abs(angle_diff(u.heading, angle)) > 0.24 { return }
     let remaining = distance(at, waypoint)
     let travel = std.f64.min(remaining, spec.speed * DT)

@@ -68,8 +68,8 @@ fn queue_order(mut m: Match, team: u64, order: Order) -> str {
 }
 
 // Match the front of the column first, assigning the closest free slot.
-fn assign_formation(mut units: Vec<Unit>, selected: Vec<u64>, goal: Point) {
-    let seats = formation(goal, selected.len(), terrain().walls)
+fn assign_formation(mut units: Vec<Unit>, selected: Vec<u64>, goal: Point, heading: Option<f64>) {
+    let seats = formation(goal, selected.len(), terrain().walls, heading)
     let center = seats[0]
     let remaining = selected.clone()
     while !remaining.is_empty() && !seats.is_empty() {
@@ -96,6 +96,7 @@ pub fn issue(mut m: Match, team: u64, order: Order) -> str {
     if !travel && order.action != "attack" && order.action != "stop" && order.action != "harvest" { return "Invalid order." }
     if order.ids.len() > UNIT_CAP + 1 { return "Selection too large." }
     if travel && (!std.f64.is_finite(order.x) || !std.f64.is_finite(order.z)) { return "Invalid destination." }
+    if travel && order.facing is .Some(angle) && (!std.f64.is_finite(angle) || std.f64.abs(angle) > PI) { return "Invalid facing." }
     let selected: Vec<u64> = []
     for i in 0..m.units.len() {
         let u = m.units[i]
@@ -112,11 +113,12 @@ pub fn issue(mut m: Match, team: u64, order: Order) -> str {
     for i in selected {
         m.units[i].path.clear()
         m.units[i].loading = 0
+        m.units[i].arrival = if travel { order.facing } else { .None }
         m.units[i].goal = .None
         m.units[i].target = if order.action == "attack" { .Some(order.target) } else { .None }
         m.units[i].order = if order.action == "stop" { "hold" } else { order.action.clone() }
     }
-    if travel { assign_formation(mut m.units, selected, Point { x: order.x, z: order.z }) }
+    if travel { assign_formation(mut m.units, selected, Point { x: order.x, z: order.z }, order.facing) }
     ""
 }
 
@@ -233,6 +235,11 @@ fn maneuver(mut m: Match, i: u64, map: Terrain) {
                 m.units[i].path.clear()
             } else { drive(mut m.units[i], goal, map.walls) }
         }
+    }
+    if m.units[i].order == "idle" && m.units[i].arrival is .Some(angle) {
+        let heading = turn(m.units[i].heading, angle, hull_rate(m.units[i].kind))
+        m.units[i].heading = heading
+        if std.f64.abs(angle_diff(heading, angle)) < 0.0001 { m.units[i].arrival = .None }
     }
     if m.units[i].kind == "truck" { return }
     if m.units[i].cooldown > 0 { m.units[i].cooldown -= 1 }

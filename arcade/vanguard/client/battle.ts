@@ -10,6 +10,7 @@ import {
   type Point,
 } from '../shared/types.ts'
 import { BASES, DEPOTS, SIZE } from '../shared/map.ts'
+import { bearing, formation } from '../shared/navigation.ts'
 import { World } from './world.ts'
 import { icon, type Icon } from './icons.ts'
 import { sound } from './sound.ts'
@@ -38,7 +39,9 @@ interface Drag {
   y: number
   lastX: number
   lastY: number
-  pan: boolean
+  mode: 'pan' | 'box' | 'move' | 'face'
+  anchor: Point
+  source?: number
   moved: boolean
 }
 
@@ -50,6 +53,8 @@ export class Battle {
   private groups = new Map<string, number[]>()
   private keys = new Set<string>()
   private drag?: Drag
+  private mouse?: { x: number; y: number }
+  private edgeTime = 0
   private box = false
   private advance = false
   private lastSelect = 0
@@ -154,6 +159,9 @@ export class Battle {
   }
   clearInput() {
     this.keys.clear()
+    this.mouse = undefined
+    this.world.hover = undefined
+    this.edgeTime = 0
     this.drag = undefined
     this.touches.clear()
     this.pinch = 0
@@ -230,7 +238,9 @@ export class Battle {
                 ? 'Returning with 100 supplies.'
                 : 'Collecting supplies.'
               : 'Supply run interrupted.'
-            : (touch ? 'Tap' : 'Right-click') + ' ground to move or an enemy to attack.'
+            : touch
+              ? 'Tap ground to move or an enemy to attack.'
+              : 'Drag units to move. Right-drag to set facing.'
     )
     const queue = player.queue,
       key = queue.map((q) => q.kind).join(',')
@@ -275,12 +285,12 @@ export class Battle {
     }
     this.canvas.style.cursor = on ? 'crosshair' : 'default'
   }
-  private select(units: Unit[], append = false) {
+  private select(units: Unit[], append = false, toggle = false) {
     const mixed = units.some((u) => u.kind !== 'hq')
     if (!append || !mixed || this.units[0]?.kind === 'hq') this.selection.clear()
     for (const u of units) {
       if (mixed && u.kind === 'hq') continue
-      if (append && this.selection.has(u.id) && units.length === 1) this.selection.delete(u.id)
+      if (append && toggle && this.selection.has(u.id)) this.selection.delete(u.id)
       else this.selection.add(u.id)
     }
     this.setAdvance(false)
@@ -291,7 +301,16 @@ export class Battle {
   }
   private home() {
     this.select(this.own.filter((u) => u.kind === 'hq'))
+    this.mouse = undefined
     this.world.center(BASES[this.team])
+  }
+  private centerGroup(units: Unit[]) {
+    // A stationary pointer on an edge should not undo the keyboard jump.
+    this.mouse = undefined
+    this.world.center({
+      x: units.reduce((n, u) => n + u.x, 0) / units.length,
+      z: units.reduce((n, u) => n + u.z, 0) / units.length,
+    })
   }
   private action(id: string) {
     const ids = this.ids
@@ -300,7 +319,7 @@ export class Battle {
       const army = this.own.filter((u) => u.kind === 'tank' || u.kind === 'buggy')
       if (!army.length) return toast('No combat vehicles')
       this.select(army)
-      if (this.double('army')) this.world.center(army[0])
+      if (this.double('army')) this.centerGroup(army)
     } else if (id === 'advance' && ids.length) this.setAdvance(!this.advance)
     else if (id === 'hold' || id === 'harvest') {
       if (!ids.length) return
@@ -316,7 +335,7 @@ export class Battle {
     this.lastKind = key
     return repeat
   }
-  private order(p: Point, enemy?: Unit) {
+  private order(p: Point, enemy?: Unit, facing?: number) {
     const ids = this.ids
     if (!ids.length) return toast('Select vehicles first')
     if (enemy && enemy.team !== this.team) {
@@ -326,27 +345,103 @@ export class Battle {
     } else {
       const x = clamp(p.x, 0, SIZE),
         z = clamp(p.z, 0, SIZE)
-      this.send({ type: this.advance ? 'advance' : 'move', ids, x, z })
+      this.send({ type: this.advance ? 'advance' : 'move', ids, x, z, facing })
       this.world.ping({ x, z }, this.advance)
     }
     sound.click(true)
     this.setAdvance(false)
   }
 
-  private tap(e: PointerEvent) {
-    const { clientX: x, clientY: y } = e,
-      finger = e.pointerType !== 'mouse'
-    const unit = this.world.hit(x, y, this.state.units, finger)
-    if (this.advance || e.button === 2 || (finger && this.ids.length && unit?.team !== this.team)) {
-      this.order(this.world.ground(x, y), unit)
+  private tap(e: PointerEvent, d: Drag) {
+    // Keep the vehicle picked on press even if it moved before release.
+    const unit = this.state.units.find((u) => u.id === d.source)
+    if (d.mode === 'face' || this.advance || (e.pointerType !== 'mouse' && this.ids.length && unit?.team !== this.team)) {
+      this.order(d.anchor, unit)
     } else if (unit?.team === this.team) {
       const all = this.double(String(unit.id)) && unit.kind !== 'hq'
-      this.select(all ? this.own.filter((u) => u.kind === unit.kind) : [unit], e.shiftKey)
-    } else this.select([])
+      this.select(all ? this.own.filter((u) => u.kind === unit.kind) : [unit], e.shiftKey, !all)
+    } else if (!e.shiftKey) this.select([])
   }
+
+  private boxUnits(d: Drag) {
+    // The anchor stays on the ground while the camera scrolls under the cursor.
+    const start = this.world.project(d.anchor)
+    if (!start.visible) {
+      start.x = d.anchor.x < this.world.focus.x ? -innerWidth : innerWidth * 2
+      start.y = innerHeight * 2
+    }
+    const left = Math.min(start.x, d.lastX), top = Math.min(start.y, d.lastY)
+    const width = Math.abs(start.x - d.lastX), height = Math.abs(start.y - d.lastY)
+    const rect = el('drag')
+    rect.hidden = false
+    Object.assign(rect.style, {
+      left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px',
+    })
+    return this.own.filter((u) => {
+      if (u.kind === 'hq') return false
+      const p = this.world.bounds(u)
+      const r = Math.max(6, p.radius * 0.66)
+      return p.visible && p.x + r >= left && p.x - r <= left + width && p.y + r >= top && p.y - r <= top + height
+    })
+  }
+
+  private mapPoint(x: number, y: number) {
+    const rect = this.map.getBoundingClientRect()
+    return { x: (SIZE * (x - rect.left)) / rect.width, z: (SIZE * (y - rect.top)) / rect.height }
+  }
+
+  private mapOrder(p: Point) {
+    const target = this.state.units.find(
+      (u) => u.team !== this.team && Math.hypot(u.x - p.x, u.z - p.z) < STATS[u.kind].r + 1.4
+    )
+    this.order(p, target)
+  }
+
+  private dragOrder(d: Drag) {
+    const end = this.world.ground(d.lastX, d.lastY)
+    const face = d.mode === 'face'
+    const point = face ? d.anchor : end
+    const goal = { x: clamp(point.x, 0, SIZE), z: clamp(point.z, 0, SIZE) }
+    const hit = !face && this.world.hit(d.lastX, d.lastY, this.state.units)
+    const enemy = hit && hit.team !== this.team ? hit : undefined
+    const facing = face && Math.hypot(d.x - d.lastX, d.y - d.lastY) >= 9 ? bearing(d.anchor, end) : undefined
+    return { end, goal, enemy, facing }
+  }
+
+  private edgePan(dt: number) {
+    const mouse = this.mouse
+    if (!mouse || this.drag?.mode === 'pan' || !this.playing) {
+      this.edgeTime = 0
+      return
+    }
+    const { x, y } = mouse
+    // The top strip covers the display, but its non-interactive margin
+    // still needs to scroll north. Respect buttons and the minimap even
+    // during a captured drag.
+    const axis = (v: number, size: number, band: number) =>
+      clamp((v + 1 - size + band) / band, 0, 1) - clamp((band - v) / band, 0, 1)
+    const dx = axis(x, innerWidth, 30), dz = axis(y, innerHeight, 12)
+    const hit = (dx || dz) && document.elementFromPoint(x, y)
+    if (!hit || (hit !== this.canvas && (!hit.closest('.topbar') || hit.closest('button')))) {
+      this.edgeTime = 0
+      return
+    }
+    this.world.hover = undefined
+    this.edgeTime = Math.min(1, this.edgeTime + dt / 0.14)
+    const speed = this.world.scale * 1.82 * this.edgeTime * dt / Math.max(1, Math.hypot(dx, dz))
+    this.world.pan(dx * speed, dz * speed)
+  }
+
   private bind() {
     const canvas = this.canvas
-    el('match').oncontextmenu = (e) => e.preventDefault()
+    const match = el('match')
+    match.oncontextmenu = (e) => e.preventDefault()
+    match.onpointermove = (e) => {
+      this.mouse = e.pointerType === 'mouse' && this.playing && !this.map.hasPointerCapture(e.pointerId)
+        ? { x: e.clientX, y: e.clientY }
+        : undefined
+    }
+    match.onpointerleave = () => (this.mouse = undefined)
     canvas.onwheel = (e) => {
       e.preventDefault()
       if (this.playing)
@@ -371,12 +466,18 @@ export class Battle {
           return
         }
       }
-      if (e.button === 2) {
-        this.tap(e)
+      const mouse = e.pointerType === 'mouse'
+      const unit = this.world.hit(x, y, this.state.units, !mouse)
+      const anchor = this.world.ground(x, y)
+      const pan = e.button === 1 || (!mouse && !this.box)
+      const face = e.button === 2 || (mouse && this.advance)
+      if (!pan && face && unit && unit.team !== this.team) {
+        this.order(anchor, unit)
         return
       }
-      const pan = e.button === 1 || (e.pointerType !== 'mouse' && !this.box)
-      this.drag = { x, y, lastX: x, lastY: y, pan, moved: false, id: e.pointerId }
+      const move = mouse && unit?.team === this.team && unit.kind !== 'hq' && !e.shiftKey && !this.box
+      const mode = pan ? 'pan' : face ? 'face' : move ? 'move' : 'box'
+      this.drag = { x, y, lastX: x, lastY: y, mode, moved: false, id: e.pointerId, anchor, source: unit?.id }
     }
     canvas.onpointermove = (e) => {
       if (!this.playing) return
@@ -405,62 +506,59 @@ export class Battle {
         return
       }
       if (d.id !== e.pointerId) return
-      if (!d.moved && Math.hypot(x - d.x, y - d.y) < (e.pointerType === 'mouse' ? 4 : 9)) return
-      d.moved = true
-      if (d.pan) {
+      if (!d.moved) {
+        if (Math.hypot(x - d.x, y - d.y) < (e.pointerType === 'mouse' && d.mode !== 'face' ? 7 : 9)) return
+        if (d.mode === 'move' && d.source != null && !this.selection.has(d.source)) {
+          this.select(this.own.filter((u) => u.id === d.source))
+        }
+        d.moved = true
+        this.world.hover = undefined
+      }
+      if (d.mode === 'pan') {
         const a = this.world.ground(d.lastX, d.lastY),
           b = this.world.ground(x, y)
         this.world.pan(a.x - b.x, a.z - b.z)
-        d.lastX = x
-        d.lastY = y
-      } else {
-        const rect = el('drag')
-        rect.hidden = false
-        Object.assign(rect.style, {
-          left: Math.min(x, d.x) + 'px',
-          top: Math.min(y, d.y) + 'px',
-          width: Math.abs(x - d.x) + 'px',
-          height: Math.abs(y - d.y) + 'px',
-        })
       }
+      d.lastX = x
+      d.lastY = y
     }
     canvas.onpointerup = (e) => {
       this.touches.delete(e.pointerId)
       const d = this.drag
       if (!d || d.id !== e.pointerId) return
       this.drag = undefined
-      el('drag').hidden = true
-      if (!this.playing) return
-      if (!d.moved && e.button !== 1) this.tap(e)
-      else if (!d.pan) {
-        const units = this.own.filter((u) => {
-          const p = this.world.project(u, u.kind === 'hq' ? 1.65 : 0.6)
-          return p.visible && (p.x - d.x) * (p.x - e.clientX) <= 0 && (p.y - d.y) * (p.y - e.clientY) <= 0
-        })
-        this.select(units, e.shiftKey)
+      if (this.playing && e.button !== 1) {
+        d.lastX = e.clientX
+        d.lastY = e.clientY
+        if (!d.moved) this.tap(e, d)
+        else if (d.mode === 'box') {
+          const units = this.boxUnits(d)
+          if (units.length || !e.shiftKey) this.select(units, e.shiftKey)
+        } else if (d.mode !== 'pan') {
+          const hit = document.elementFromPoint(d.lastX, d.lastY)
+          if (d.mode === 'move' && hit === this.map) this.mapOrder(this.mapPoint(d.lastX, d.lastY))
+          else if (hit && (d.mode === 'face' || hit === canvas)) {
+            const { goal, enemy, facing } = this.dragOrder(d)
+            this.order(goal, enemy, facing)
+          }
+        }
       }
+      el('drag').hidden = true
     }
     canvas.onpointercancel = () => this.clearInput()
     canvas.onpointerleave = () => (this.world.hover = undefined)
-    const locate = (e: PointerEvent) => {
-      const rect = this.map.getBoundingClientRect()
-      return { x: (SIZE * (e.clientX - rect.left)) / rect.width, z: (SIZE * (e.clientY - rect.top)) / rect.height }
-    }
     this.map.onpointerdown = (e) => {
       if (!this.playing) return
-      const p = locate(e)
+      const p = this.mapPoint(e.clientX, e.clientY)
       if (e.button === 2 || this.advance) {
-        const target = this.state.units.find(
-          (u) => u.team !== this.team && Math.hypot(u.x - p.x, u.z - p.z) < STATS[u.kind].r + 1.4
-        )
-        this.order(p, target)
+        this.mapOrder(p)
       } else {
         this.map.setPointerCapture(e.pointerId)
         this.world.center(p)
       }
     }
     this.map.onpointermove = (e) => {
-      if (this.map.hasPointerCapture(e.pointerId)) this.world.center(locate(e))
+      if (this.map.hasPointerCapture(e.pointerId)) this.world.center(this.mapPoint(e.clientX, e.clientY))
     }
     addEventListener('blur', () => this.clearInput())
     addEventListener('keyup', (e) => this.keys.delete(e.code))
@@ -470,7 +568,7 @@ export class Battle {
       if (e.repeat) return
       this.keys.add(e.code)
       if (e.code === 'Space') this.home()
-      if (e.code === 'Escape' && (this.advance || this.box)) {
+      if (e.code === 'Escape' && (this.advance || this.box || this.drag)) {
         this.clearInput()
         e.preventDefault()
       }
@@ -485,7 +583,7 @@ export class Battle {
           const units = this.own.filter((u) => this.groups.get(e.code)?.includes(u.id))
           if (units.length) {
             this.select(units)
-            if (this.double(e.code)) this.world.center(units[0])
+            if (this.double(e.code)) this.centerGroup(units)
           }
         }
       }
@@ -497,7 +595,20 @@ export class Battle {
     const dx = Number(k.has('KeyD') || k.has('ArrowRight')) - Number(k.has('KeyA') || k.has('ArrowLeft'))
     const dz = Number(k.has('KeyS') || k.has('ArrowDown')) - Number(k.has('KeyW') || k.has('ArrowUp'))
     if (dx || dz) this.world.pan(dx * speed, dz * speed)
-    this.world.render(this.state, this.selection, time, dt)
+    this.edgePan(dt)
+    const d = this.drag
+    const boxed = d?.moved && d.mode === 'box' ? this.boxUnits(d) : undefined
+    const visibleSelection = boxed ? new Set(boxed.map((u) => u.id)) : this.selection
+    if (boxed && (k.has('ShiftLeft') || k.has('ShiftRight'))) {
+      for (const id of this.ids) visibleSelection.add(id)
+    }
+    this.world.render(this.state, visibleSelection, time, dt)
+    if (d?.moved && (d.mode === 'face' ||
+        (d.mode === 'move' && document.elementFromPoint(d.lastX, d.lastY) === this.canvas)) && this.ids.length) {
+      const { goal, end, enemy, facing } = this.dragOrder(d)
+      const slots = enemy ? [enemy] : formation(goal, this.ids.length, facing)
+      this.world.preview(d.anchor, enemy ?? end, slots, this.advance || !!enemy)
+    }
     this.radar()
   }
   private radar() {

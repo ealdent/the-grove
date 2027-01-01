@@ -121,11 +121,13 @@ function manual() {
     <div>
       <h3>Maneuver</h3>
       <samp><span>Select / add</span>Click / Shift + click</samp>
-      <samp><span>Group / same type</span>Drag / double-click</samp>
+      <samp><span>Group / same type</span>Box drag / double-click</samp>
       <samp><span>Move / attack</span>Right-click ground / enemy</samp>
+      <samp><span>Direct move</span>Drag a vehicle to its goal</samp>
+      <samp><span>Set formation</span>Right-drag from destination</samp>
       <samp><span>Attack move</span>F then click</samp>
       <samp><span>Hold / supply run</span>X / T</samp>
-      <samp><span>Pan / zoom</span>WASD or middle drag / wheel</samp>
+      <samp><span>Pan / zoom</span>Edges, WASD, middle drag / wheel</samp>
       <samp><span>Base / all combat units</span>Space / G</samp>
       <samp><span>Save / recall group</span>Ctrl + 1–9 / 1–9</samp>
       <samp><span>Build tank / buggy / truck</span>Q / E / R at base</samp>

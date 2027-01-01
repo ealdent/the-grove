@@ -104,15 +104,29 @@ export function route(start: Point, goal: Point, r: number): Point[] {
 }
 
 // Units spread around obstructions instead of piling up on their rims.
-export function formation(goal: Point, count: number) {
+export function formation(goal: Point, count: number, facing?: number | null) {
   const seats: Point[] = []
   const center = constrain({ ...goal }, STATS.tank.r)
+  const place = (point: Point) => {
+    const p = constrain(point, STATS.tank.r)
+    if (seats.every(s => distance(p, s) > 2.35)) seats.push(p)
+  }
+  // The drag starts at the front rank's center. Backfill obstructed slots
+  // with the same ring search as a normal move.
+  if (facing != null) {
+    for (let row = 0; row * 6 < count; row++) {
+      const mid = offset(center, facing, -row * 2.7)
+      const width = Math.min(6, count - row * 6)
+      for (let col = 0; col < width; col++) {
+        place(offset(mid, facing + Math.PI / 2, (col - (width - 1) / 2) * 2.7))
+      }
+    }
+  }
   for (let ring = 0; ring <= 10 && seats.length < count; ring++) {
     const n = Math.max(1, 6 * ring)
     for (let i = 0; i < n && seats.length < count; i++) {
       const angle = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI * 2 / n
-      const p = constrain(offset(center, angle, 2.7 * ring), STATS.tank.r)
-      if (seats.every(s => distance(p, s) > 2.35)) seats.push(p)
+      place(offset(center, angle, 2.7 * ring))
     }
   }
   return seats

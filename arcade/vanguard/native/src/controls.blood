@@ -25,7 +25,7 @@ fn under_cursor(m: Match, s: systole.Sight, p: Point) -> Option<u64> {
         let u = m.units[i]
         let height: f64 = if u.kind == "hq" { 2.0 } else { 0.72 }
         if s.point(systole.vec3(u.x, height, u.z)) is .Some(a) && s.point(systole.vec3(u.x + stats(u.kind).r, height, u.z)) is .Some(b) {
-            let delta = distance(p, Point { x: a.x, z: a.y }) / std.f64.max(12.0, (b.x - a.x) * 1.26)
+            let delta = distance(p, Point { x: a.x, z: a.y }) / std.f64.max(17.0, (b.x - a.x) * 1.4)
             if delta < best { best = delta; result = .Some(i) }
         }
     }
@@ -50,18 +50,33 @@ fn dispatch(mut v: View, mut m: Match, mut r: Radio, order: Order, mut cmd: syst
     }
 }
 
+// Keep the first corner pinned to the ground as the camera scrolls.
+fn box_origin(v: View, s: systole.Sight) -> Point {
+    let .Some(p) = s.point(systole.vec3(v.anchor.x, 0.0, v.anchor.z)) else {
+        return Point { x: if v.anchor.x < v.center.x { -1280.0 } else { 2560.0 }, z: 1440.0 }
+    }
+    Point { x: std.f64.clamp(p.x, -1280.0, 2560.0), z: std.f64.clamp(p.y, -720.0, 1440.0) }
+}
+
+fn in_box(v: View, s: systole.Sight, u: Unit) -> bool {
+    if u.team != v.team || u.kind == "hq" { return false }
+    let .Some(p) = s.point(systole.vec3(u.x, 0.7, u.z)) else { return false }
+    let a = box_origin(v, s)
+    let r = std.f64.max(6.0, stats(u.kind).r * 240.0 / (p.z * s.half_high))
+    inside(Point { x: p.x, z: p.y }, std.f64.min(v.p.x, a.x) - r, std.f64.min(v.p.z, a.z) - r,
+           std.f64.abs(v.p.x - a.x) + r * 2.0, std.f64.abs(v.p.z - a.z) + r * 2.0)
+}
+
 fn select_box(mut v: View, m: Match, s: systole.Sight, add: bool) {
     if !add { v.selected = [] }
-    let left = std.f64.min(v.p.x, v.origin.x)
-    let top = std.f64.min(v.p.z, v.origin.z)
     for u in m.units {
-        if u.team != v.team || u.kind == "hq" || v.selected.contains(u.id) { continue }
-        if s.point(systole.vec3(u.x, 0.7, u.z)) is .Some(p) && inside(Point { x: p.x, z: p.y }, left, top, std.f64.abs(v.p.x - v.origin.x), std.f64.abs(v.p.z - v.origin.z)) { v.selected.push(u.id) }
+        if !v.selected.contains(u.id) && in_box(v, s, u) { v.selected.push(u.id) }
     }
 }
 
-fn select_one(mut v: View, m: Match, s: systole.Sight, add: bool) {
-    let .Some(i) = under_cursor(m, s, v.p) else { if !add { v.selected = [] }; return }
+fn select_one(mut v: View, m: Match, add: bool) {
+    // The target may have moved out from under the pointer since press.
+    let .Some(i) = unit_index(m.units, v.pressed_id) else { if !add { v.selected = [] }; return }
     let u = m.units[i]
     if u.team != v.team { return }
     if !add { v.selected = [] }
@@ -77,6 +92,7 @@ fn select_one(mut v: View, m: Match, s: systole.Sight, add: bool) {
 }
 
 fn focus_base(mut v: View, m: Match) {
+    v.pointer_seen = false
     v.center = if v.team == 0 { Point { x: 20.0, z: 82.0 } } else { Point { x: 80.0, z: 18.0 } }
     v.selected = [u.id for u in m.units if u.team == v.team && u.kind == "hq"]
 }
@@ -85,8 +101,35 @@ fn map_point(p: Point) -> Point {
     bounds(Point { x: (p.x - MAP_X) / MAP_SCALE, z: (p.z - MAP_Y) / MAP_SCALE })
 }
 
+fn panel_at(p: Point) -> bool {
+    p.z < 56.0 || inside(p, 12.0, 506.0, 202.0, 202.0) || inside(p, 224.0, 572.0, 530.0, 136.0) || inside(p, 764.0, 572.0, 504.0, 136.0)
+}
+
+fn edge_strength(x: f64, size: f64, band: f64) -> f64 {
+    std.f64.max(0.0, 1.0 - (size - x) / band) - std.f64.max(0.0, 1.0 - x / band)
+}
+
+fn hot_edges(v: View) -> Point {
+    let p = v.p
+    let zero = Point { x: 0.0, z: 0.0 }
+    if !v.pointer_seen || p.x < 0.0 || p.z < 0.0 || p.x > 1280.0 || p.z > 720.0 || v.drag == "pan" || v.drag == "map" { return zero }
+    // The narrow outer gutter stays hot above and below the clickable HUD.
+    let hud = p.z < 56.0 || p.z >= 506.0
+    let x = edge_strength(p.x, 1280.0, if hud { 12.0 } else { 30.0 })
+    let band = if p.z < 56.0 && p.x > 1000.0 { 8.0 } else if p.z >= 572.0 && p.x < 214.0 { 12.0 } else { 24.0 }
+    let z = edge_strength(p.z, 720.0, band)
+    let scale = std.f64.max(1.0, std.f64.sqrt(x * x + z * z))
+    Point { x: x / scale, z: z / scale }
+}
+
 fn drive_camera(mut v: View, s: systole.Sight, input: systole.Input, previous: Point) {
+    let edge = hot_edges(v)
+    // Accelerate over ~8 frames and stop as soon as the pointer leaves.
+    v.edge.x = if edge.x == 0.0 { 0.0 } else { v.edge.x * 0.72 + edge.x * 0.28 }
+    v.edge.z = if edge.z == 0.0 { 0.0 } else { v.edge.z * 0.72 + edge.z * 0.28 }
     let speed = v.zoom * 0.016
+    v.center.x += speed * 1.9 * v.edge.x
+    v.center.z += speed * 1.9 * v.edge.z
     if input.is_held("left") { v.center.x -= speed }
     if input.is_held("right") { v.center.x += speed }
     if input.is_held("up") { v.center.z -= speed }
@@ -105,7 +148,53 @@ fn drive_camera(mut v: View, s: systole.Sight, input: systole.Input, previous: P
     v.center = bounds(v.center)
 }
 
+fn context_order(v: View, m: Match, s: systole.Sight, on_map: bool) -> Order {
+    let dest = if on_map { map_point(v.p) } else { bounds(ground(s, v.p)) }
+    let order = Order { action: if v.attack_move { "advance" } else { "move" }, x: dest.x, z: dest.z, ids: v.selected.clone() }
+    if !on_map && under_cursor(m, s, v.p) is .Some(i) && m.units[i].team != v.team {
+        order.action = "attack"
+        order.target = m.units[i].id
+        return order
+    }
+    if on_map {
+        for u in m.units {
+            if u.team != v.team && distance(dest, position(u)) < stats(u.kind).r + 1.4 {
+                order.action = "attack"
+                order.target = u.id
+                return order
+            }
+        }
+    }
+    for depot in depots() {
+        if distance(dest, center_of(depot)) <= depot.r {
+            for u in m.units { if u.kind == "truck" && v.selected.contains(u.id) { order.action = "harvest" } }
+        }
+    }
+    order
+}
+
+fn drag_heading(v: View, s: systole.Sight) -> Option<f64> {
+    if distance(v.origin, v.p) < 9.0 { .None } else { .Some(bearing(v.anchor, ground(s, v.p))) }
+}
+
+fn recall(mut v: View, m: Match, i: u64) {
+    v.selected = [u.id for u in m.units if v.groups[i].ids.contains(u.id)]
+    if v.last_group == i + 1 && v.clock - v.last_recall <= 20 && !v.selected.is_empty() {
+        let at = Point { x: 0.0, z: 0.0 }
+        for u in m.units {
+            if v.selected.contains(u.id) { at.x += u.x; at.z += u.z }
+        }
+        let n = v.selected.len().to_f64()
+        v.pointer_seen = false
+        v.center = Point { x: at.x / n, z: at.z / n }
+    }
+    v.last_group = i + 1
+    v.last_recall = v.clock
+}
+
 fn controls(mut v: View, mut m: Match, mut r: Radio, s: systole.Sight, input: systole.Input, previous: Point, mut cmd: systole.Commands) {
+    // A stationary pointer in the gutter must not undo a keyboard recenter.
+    if v.p.x != previous.x || v.p.z != previous.z { v.pointer_seen = true }
     let keys = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
     for i in 0..keys.len() {
         if !input.was_pressed(keys[i]) { continue }
@@ -113,13 +202,14 @@ fn controls(mut v: View, mut m: Match, mut r: Radio, s: systole.Sight, input: sy
             v.groups[i].ids = v.selected.clone()
             feedback(mut v, "Group ${i + 1} stored")
         } else {
-            v.selected = [u.id for u in m.units if v.groups[i].ids.contains(u.id)]
+            recall(mut v, m, i)
         }
     }
     let p = v.p
     let click = input.pointer.pressed
     let on_map = inside(p, MAP_X, MAP_Y, 182.0, 182.0)
-    let panel = p.z < 56.0 || inside(p, 12.0, 506.0, 202.0, 202.0) || inside(p, 224.0, 572.0, 530.0, 136.0) || inside(p, 764.0, 572.0, 504.0, 136.0)
+    let panel = panel_at(p)
+    let valid = inside(p, 0.0, 0.0, 1280.0, 720.0)
     if input.was_pressed("center") || input.was_pressed("home") || (click && inside(p, 20.0, 0.0, 220.0, 55.0)) { focus_base(mut v, m) }
     if input.was_pressed("all") || (click && inside(p, 240.0, 648.0, 114.0, 43.0)) {
         v.selected = [u.id for u in m.units if u.team == v.team && (u.kind == "tank" || u.kind == "buggy")]
@@ -144,41 +234,55 @@ fn controls(mut v: View, mut m: Match, mut r: Radio, s: systole.Sight, input: sy
             break
         }
     }
-    let order_click = (input.pointer.right && !v.right) || (click && v.attack_move)
-    if order_click && (on_map || !panel) {
-        let dest = if on_map { map_point(p) } else { bounds(ground(s, p)) }
-        let order = Order { action: if v.attack_move { "advance" } else { "move" }, x: dest.x, z: dest.z, ids: v.selected.clone() }
-        if !on_map && under_cursor(m, s, p) is .Some(i) && m.units[i].team != v.team {
-            order.action = "attack"
-            order.target = m.units[i].id
+    let add = input.is_held("add")
+    let right_press = input.pointer.right && !v.right
+    if (right_press || (click && v.attack_move)) && valid && (on_map || !panel) {
+        v.drag = ""
+        let order = context_order(v, m, s, on_map)
+        if right_press && !on_map && (order.action == "move" || order.action == "advance") {
+            v.drag = "face"
+            v.origin = p
+            v.anchor = Point { x: order.x, z: order.z }
+        } else {
+            dispatch(mut v, mut m, mut r, order, mut cmd)
+            v.attack_move = false
         }
-        if on_map {
-            for u in m.units {
-                if u.team != v.team && distance(dest, position(u)) < stats(u.kind).r + 1.4 {
-                    order.action = "attack"
-                    order.target = u.id
-                    break
-                }
-            }
-        }
-        for depot in depots() {
-            if order.action != "attack" && distance(dest, Point { x: depot.x, z: depot.z }) <= depot.r {
-                for u in m.units { if u.kind == "truck" && v.selected.contains(u.id) { order.action = "harvest" } }
-            }
-        }
-        dispatch(mut v, mut m, mut r, order, mut cmd)
-        v.attack_move = false
-    } else if click {
+    } else if click && valid {
         v.origin = p
+        v.anchor = ground(s, p)
+        v.pressed_id = 0
         v.drag = if on_map { "map" } else if panel { "" } else if input.is_held("pan") { "pan" } else { "box" }
-    }
-    drive_camera(mut v, s, input, previous)
-    if input.pointer.released {
-        if v.drag == "box" {
-            if distance(v.origin, p) > 6.0 { select_box(mut v, m, s, input.is_held("add")) }
-            else { select_one(mut v, m, s, input.is_held("add")) }
+        if v.drag == "box" && under_cursor(m, s, p) is .Some(i) {
+            let u = m.units[i]
+            v.pressed_id = u.id
+            if !add && u.team == v.team && u.kind != "hq" { v.drag = "unit" }
         }
+    }
+    if v.drag == "unit" && distance(v.origin, p) > 7.0 {
+        if !v.selected.contains(v.pressed_id) {
+            v.selected = [u.id for u in m.units if u.id == v.pressed_id]
+        }
+        v.drag = if v.selected.is_empty() { "" } else { "carry" }
+        v.last_id = 0
+    }
+    if v.drag == "face" && !input.pointer.right {
+        if valid {
+            let order = Order { action: if v.attack_move { "advance" } else { "move" }, x: v.anchor.x,
+                                z: v.anchor.z, ids: v.selected.clone(), facing: drag_heading(v, s) }
+            dispatch(mut v, mut m, mut r, order, mut cmd)
+        }
+        v.attack_move = false
         v.drag = ""
     }
+    if input.pointer.released && v.drag != "face" {
+        if v.drag == "box" && distance(v.origin, p) > 6.0 { select_box(mut v, m, s, add) }
+        else if v.drag == "unit" || v.drag == "box" { select_one(mut v, m, add) }
+        else if v.drag == "carry" && valid && (on_map || !panel) {
+            let order = context_order(v, m, s, on_map)
+            dispatch(mut v, mut m, mut r, order, mut cmd)
+        }
+    }
+    drive_camera(mut v, s, input, previous)
+    if input.pointer.released && v.drag != "face" { v.drag = "" }
     v.right = input.pointer.right
 }

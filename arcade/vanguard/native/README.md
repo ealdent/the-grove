@@ -11,6 +11,18 @@ npm run native
 
 Choose a difficulty and press Enter for a solo game. Destroy the other command center. Trucks deliver 100 supplies per trip. Tanks take double damage from behind. Click Help or press / for controls.
 
+### Battlefield controls
+
+| Action | Input |
+| --- | --- |
+| Pan | Push the pointer to any screen edge. The gold strip shows the active direction. Move closer to the edge to pan faster, or use a corner to move diagonally. WASD, arrows, Alt-drag and minimap dragging also work. |
+| Select | Click a vehicle or drag a box from open ground. Shift-click toggles a vehicle. Shift-drag adds to the selection. Double-click selects the same type. G selects all combat vehicles. |
+| Move or attack | Drag a vehicle onto terrain or an enemy. Dragging a selected vehicle moves its whole group. Right-click on terrain, an enemy or the minimap also works. |
+| Set facing | Press the right button at the destination, drag toward the direction the hulls should face, then release. Rings show the planned ranks. Vehicles turn on arrival. Escape cancels a drag. |
+| Recall | Ctrl + 1–9 stores a group. Tap its number to recall it or double-tap to center the view. Space returns to headquarters. |
+
+### Multiplayer
+
 For LAN play, one computer runs `npm run lan`. Leave that terminal open. The server runs one compiled Blood game per active room. Vite shares the game page and WebSocket on port 5173. Use a trusted network.
 
 | Player | How to connect |

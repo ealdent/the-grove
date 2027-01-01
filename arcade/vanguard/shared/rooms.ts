@@ -1,5 +1,5 @@
 import { Game } from './game.ts'
-import { UNIT_CAP, type Command, type ServerMessage, type State, type Team } from './types.ts'
+import { UNIT_CAP, validFacing, type Command, type ServerMessage, type State, type Team } from './types.ts'
 
 export interface Peer { send(message: ServerMessage): void }
 
@@ -34,7 +34,8 @@ function validCommand(input: unknown): input is Command {
       return 'target' in input && Number.isSafeInteger(input.target)
     case 'move':
     case 'advance':
-      return 'x' in input && 'z' in input && Number.isFinite(input.x) && Number.isFinite(input.z)
+      return 'x' in input && 'z' in input && Number.isFinite(input.x) && Number.isFinite(input.z) &&
+        (!('facing' in input) || validFacing(input.facing))
     case 'stop':
     case 'harvest':
       return true

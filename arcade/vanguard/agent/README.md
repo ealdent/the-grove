@@ -54,3 +54,24 @@ npm run -s agent -- http://192.168.1.5:5173 ABCD --stdio
 Coordinates are world units from 0 to 100. Heading is in radians, with zero along +Z and π/2 along +X. Vehicles take half damage from the front and double from the rear. New trucks harvest automatically. Each delivery earns 100 supplies. See [wire types](../shared/types.ts) for the exact state and order fields.
 
 Run `npx tsx --test agent/*.node.ts` to exercise autonomous matches and the subprocess protocol over loopback WebSockets.
+
+## Live alerts and conditional orders
+
+These are opt-in features of the manual `--stdio` client. Send one object per line, including while waiting for the second player. They use the same public snapshots and orders as any player. The built-in commander stays off.
+
+```jsonl
+{"type":"watch","enabled":true}
+{"type":"arm","name":"replace","when":{"below":3},"then":{"type":"build","kind":"truck"},"repeat":true}
+{"type":"arm","name":"armor","when":{"supplies":300},"then":{"type":"build","kind":"tank"},"repeat":true}
+{"type":"arm","name":"retreat","when":{"hpBelow":25},"then":{"type":"move","ids":"tank","x":18,"z":82},"repeat":true}
+{"type":"arm","name":"guard","when":{"enemyNear":{"x":11,"z":57,"r":18}},"then":{"type":"attack","ids":"army","target":"contact"},"repeat":true}
+{"type":"arm","name":"wave","when":{"idle":true,"minUnits":4,"after":20},"then":{"type":"advance","ids":"tank","x":60,"z":42}}
+```
+
+The examples defend Blue's western depot. Use `map` to find your base and adjust the coordinates for Red.
+
+- **Watch** pushes `intel` messages with `tick`, `supplies` and an `alerts` array on eventful ticks. Each alert has an event, unit ID, kind and rounded x/z. Events include `contact` (enemy within 22 units, even behind cover), `attack` (HQ, truck or rear hit), `low` (30% HP), `lost`, `kill`, `ready` and `deposit`. Repeated attacks are throttled per unit for two seconds. Contact rearms after two seconds clear. Send `{"type":"watch","enabled":false}` to stop. Watching persists across rematches.
+- **Arm** registers up to 16 named orders. Reuse a name to replace its order. Conditions are checked together on every received tick, including match start. `after` is elapsed game seconds, `supplies` a minimum balance and `enemyNear` a circle in world units. Builds wait for affordability, room under the unit cap and an empty queue. `below` limits the living fleet of that kind.
+- **Vehicles** can be selected by ID array, `tank`, `buggy`, `truck` or `army` (all combat vehicles). Optional filters are `idle:true`, `hpBelow` as a percentage, `inside` as an x/z/r circle and `minUnits` as the minimum matching group size. Attack a hostile ID, `hq` or the closest `contact` to the center of `enemyNear`. Contact targeting keeps that target until it leaves the circle or dies.
+- **Repeat** defaults to false. A repeating vehicle rule fires once per qualifying unit until it stops matching or its contact changes. Earlier matching rules reserve eligible units first. A repeating build rule can fire again when the queue empties. `fired` reports the name, triggering tick and dispatched command. As with `sent`, the host can still reject an order.
+- **Manage** with `{"type":"rules"}`, `{"type":"disarm","name":"guard"}` or `{"type":"disarm","name":"*"}`. Disarming leaves already issued commands intact. Rules clear at match end and must be disarmed before enabling auto.

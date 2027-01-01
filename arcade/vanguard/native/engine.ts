@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import type { Command, GameEvent, State, Team } from '../shared/types.ts'
+import { validFacing, type Command, type GameEvent, type State, type Team } from '../shared/types.ts'
 import type { Engine, EngineFactory } from '../shared/rooms.ts'
 import { cwd, executable } from './tools.ts'
 
@@ -21,7 +21,10 @@ function encode(c: Command) {
   if (ids.some(id => id < 0)) return null
   if (action === 'attack') return c.target >= 0 ? { action, ids, target: c.target } : null
   if (action === 'stop' || action === 'harvest') return { action, ids }
-  if ('x' in c && Math.abs(c.x) <= 1000 && Math.abs(c.z) <= 1000) return { action, ids, x: c.x, z: c.z }
+  if ('x' in c && Math.abs(c.x) <= 1000 && Math.abs(c.z) <= 1000) {
+    if (!validFacing(c.facing)) return null
+    return { action, ids, x: c.x, z: c.z, facing: c.facing }
+  }
   return null
 }
 

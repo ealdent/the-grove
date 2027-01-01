@@ -1617,6 +1617,33 @@ Blood 0.0.23 and Systole 0.2.0 run the native game and LAN simulation. The brows
 
 The Blood suite passed 17 checks. Three native integration tests passed, including real Systole mouse and keyboard input, plus 16 TypeScript tests and seven gallery checks. The browser build passed strict TypeScript and Vite. Muted Chrome completed a 53-second static game, rematch and disconnect without console or network errors. Chrome and Systole also exchanged orders through the Blood host on the Mac’s LAN address. A native player and an agent agreed on Red’s victory at tick 1656, rematched and exited. Verified the printed invitation in a live native window. All network tests used one Mac. Physical cross-device play, other operating systems and listening quality remain unverified.
 
+# Vanguard conditional orders and rematch
+
+- [x] Measure the timing of a Blood-hosted room and manual order dispatch.
+- [x] Let manual agents arm, inspect and cancel conditional orders. Push compact tactical alerts on state changes without changing default clients or enabling the AI.
+- [x] Test rules, alerts and room lifecycle. Launch the native rematch with the built-in commander off.
+- [x] Play the rematch when Jason joins the room.
+
+## Rematch review
+
+Two real loopback clients measured 220 tick intervals at 19.65 Hz. Across 100 manual agent commands the other player saw the order change after a median 26.72 ms and p95 49.27 ms. These measure host snapshots, not display latency. In a separate run the compiled host applied a timed patrol on tick 11 and a contact order on tick 32, each one tick after its trigger. TypeScript passed and all 24 game and agent tests passed. The native window loaded the rematch lobby with the invite prefilled.
+
+The native rematch ended at tick 2190 (109.5 seconds). Blue used the manual JSON lines client with live alerts, explicit conditional orders and direct target and movement calls. The built-in commander stayed off. Blue won with 14 kills and 5,100 supplies delivered. Red had seven kills and 2,600 delivered. The client reported the opponent leaving and exited cleanly.
+
+# Vanguard command controls and five-game AI series
+
+- [x] Give native players smooth edge and corner scrolling, reliable picking and box selection, and direct drag orders with visible destinations. Exercise actual pointer input.
+- [x] Run five full Blood simulations with two autonomous players on equal timing and record the game states and results.
+- [x] Render individual videos and a combined, chaptered broadcast from those recordings. Check camera framing, sound, playback, results and timings.
+- [x] Record proof and limitations, and deliver each game with a short account of what happened.
+
+## Controls and series review
+
+Both clients now support edge and corner scrolling, a selection box anchored to the terrain, direct vehicle or group dragging and right-drag formation previews. Move and advance orders carry an optional hull direction through the LAN host. The browser production build and native macOS export were rebuilt. The native game reloaded at its menu and the idle loopback Blood server was refreshed.
+
+Checks passed on macOS with 18 Blood cases, 6 native integrations, 27 TypeScript tests, the production build and a clean whitespace check. Systole input and muted Chrome exercised moving selections, drag orders and LAN formation arrival. The browser recenter check kept the pointer on the right edge and confirmed Space, group double-tap and G double-tap stayed centered. Physical mouse behavior outside the macOS window was not exercised.
+
+Five Blood games produced 12,662 consecutive public snapshots. Repeating the series command produced identical recording files and orders. Cobalt won 3–2. The per-game vehicle kills were 6–17, 22–15, 11–27, 15–5 and 20–6 in blue–red order. The 1080p30 spectator edit uses the game's Three.js renderer, a directed camera and the existing score and effects. All 20,727 frames of the chaptered MP4 decoded without errors. Muted Chrome played all six files and checked the opening, midgame, HQ loss and result of each combined chapter.
 
 ## Jumping jacks robot asset (2026-12-31)
 - [x] Generate an editable female fitness robot in Thrixel.
