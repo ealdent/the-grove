@@ -50,3 +50,9 @@
 - **Simplicity First**: Make every change as simple as possible. Impact minimal code.
 - **No Laziness**: Find root causes. No temporary fixes. Senior developer standards.
 - **Minimal Impact**: Changes should only touch what's necessary. Avoid introducing bugs.
+
+## Git Identity
+
+- Author and commit only as `34518+ealdent@users.noreply.github.com`. Never put any other address of the repo owner in the author, committer or trailers.
+- Cloud and container sessions may start with a different identity: before the first commit, run `git config user.email 34518+ealdent@users.noreply.github.com`.
+- Before every push, check what is going out: `git log origin/main..HEAD --format='%h %ae %ce'`.
