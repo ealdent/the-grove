@@ -1,6 +1,6 @@
 # Carpet Burn: Schmutz Grand Prix
 
-A racing game seen from a vacuum cleaner. Eight houses, 35 machines in five classes, four kinds of job, 60 fridge magnets.
+A racing game seen from a vacuum cleaner. Eight houses, 35 machines in five classes, four kinds of job, 66 fridge magnets.
 
 Open `index.html` from any static server. There is no build step: plain ES modules, and three.js bundled in `vendor/`. The `modulepreload` links in `index.html` list every module the menu needs, so a new import in `src/` needs a new line there. Houses load when they are picked.
 
@@ -53,7 +53,7 @@ Each machine takes six upgrades in three grades: motor, belt, wheels, brush roll
 
 Fridge magnets are the achievements. Each pays once, and the number you have opens pots of paint for any machine.
 
-Rivals make mistakes. They drift wide, get stuck on crumbs, stop to look at things, and settle into a place ahead of or behind you instead of driving a perfect line. `src/drivers.js` holds those numbers. Three settings on the house picker set how hard they try, a run of bad results quietly eases them, and winning by a wide margin makes them drive harder next time.
+Rivals make mistakes. They drift wide, get stuck on crumbs, stop to look at things, and settle into a place ahead of or behind you instead of driving a perfect line. `src/drivers.js` holds those numbers. Three settings on the house picker set how hard they try and what beating them is worth: Sunday drivers add nothing, House rules add 20 marks and 20% pay, Deep clean adds 50 marks and 35% pay, and six magnets only count there. The numbers are `RIVALS` in the same file. A Blown Fuse takes the pay but has no marks; the other two jobs have no rivals. A run of bad results quietly eases them, and winning by a wide margin makes them drive harder next time.
 
 ## Where things are
 
@@ -73,7 +73,7 @@ Rivals make mistakes. They drift wide, get stuck on crumbs, stop to look at thin
 | `src/vac.js`, `src/race.js` | The machines and how they drive; the race, scoring, camera |
 | `src/stage.js`, `src/post.js`, `src/fx.js` | Lighting, route finding; ambient occlusion, blur, bloom, grade; dust and sparks |
 | `src/targets.js`, `src/verdict.js` | The targets on the picker; the results card and the receipt |
-| `src/magnets.js`, `src/fridge.js`, `src/finish.js` | The 60 magnets and their conditions; the fridge door; paint |
+| `src/magnets.js`, `src/fridge.js`, `src/finish.js` | The 66 magnets and their conditions; the fridge door; paint |
 | `src/main.js`, `src/ui.js`, `src/garage.js`, `src/audio.js`, `src/input.js` | Everything around the race |
 
 ### How things collide

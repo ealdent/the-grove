@@ -1,7 +1,8 @@
 // The other five. They know a good line when they see one and mostly fail to drive it.
 import { LEAGUES, league, tierNo } from './machines.js';
 import { clamp, lerp, damp, wrapPi } from './util.js';
-export const RIVALS = { gentle: { name: 'Sunday drivers', k: -.07, q: -.15 }, fair: { name: 'House rules', k: 0, q: 0 }, fierce: { name: 'Deep clean', k: .06, q: .22 } };
+// k: pace, q: steadiness. pay and pts: what racing them is worth on top, as a share of the wage and in marks. Slipping from first to second costs 30, so the best company pays for it
+export const RIVALS = { gentle: { name: 'Sunday drivers', k: -.07, q: -.15, pay: 0, pts: 0 }, fair: { name: 'House rules', k: 0, q: 0, pay: .2, pts: 20 }, fierce: { name: 'Deep clean', k: .06, q: .22, pay: .35, pts: 50 } };
 // share of their machine's pace, quickest to slowest; then steadiness 0..1
 const PACE = [[.84, .765, .71, .655, .6], [.885, .825, .77, .715, .66], [.925, .875, .825, .775, .725], [.92, .87, .82, .77, .725], [.92, .87, .825, .78, .735]], NERVE = [.28, .4, .5, .6, .7];
 // where each of them is content to be, in metres ahead of you: easy company down in the attic, less so upstairs

@@ -1729,8 +1729,18 @@ Jason: machines drive into each other, furniture barely reacts, races are too sh
 ## Review
 
 - Collisions: in every house, at 7 and 14 m/s, no machine's centre stays inside furniture for more than two frames. Overlap in the three new houses peaks at 8 mm. Ramps used to trap a machine that came at the side (29 of 84 tries), now none.
-- Grade: a tidy, fast robot driver scores 851 to 969 in every house and class tried, so A+++ (900) is in reach everywhere. The receipt names the job that lost the most marks and what to do about it.
+- Grade: a tidy, fast robot driver scores 851 to 969 in every house and class tried, so A+++ (915) is in reach everywhere. The receipt names the job that lost the most marks and what to do about it.
 - Difficulty: the first-timer robot places about third of six. A good driver who keeps winning easily meets faster rivals, and the winning margin falls from about 20 s to between 1 and 11 s in the four houses tried last.
 - Speed: 4.6 to 5.1 ms of frame work at 2560x1440, no shader built mid-race, menu 0.78 MB, memory level after all eight houses twice.
 - Checked: 557 unit checks, five menu and career scripts, all 35 machines over the eight houses, Chrome and Firefox.
 - Not checked: Safari, real phones, sounds by ear, a person playing it.
+
+# Carpet Burn: a reason to race Deep clean
+
+Jason: a cash and points bonus for Deep clean, a slightly smaller one for House rules, none for Sunday drivers, and magnets only Deep clean gives.
+
+- [x] House rules +20 marks and +20% pay; Deep clean +50 and +35%. Shown on the picker, in the results, on the receipt and in the help.
+- [x] Six Deep clean magnets, 66 in all. The picker marks a house once it is beaten on Deep clean.
+- [x] Robot drivers: a first-timer places 2.2, 3.3 and 4.3 on the three settings for 643, 596 and 602 marks, so nobody has to pick one for the grade. More than 1,000 marks happened twice in 15 good Deep clean races.
+- [x] 609 unit checks and the five menu and career scripts.
+- [ ] Publish and check the live page.

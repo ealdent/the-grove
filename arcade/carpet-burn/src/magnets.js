@@ -1,4 +1,4 @@
-// Sixty magnets for the fridge, and the one pair of eyes that watches for them.
+// Sixty-six magnets for the fridge, and the one pair of eyes that watches for them.
 // Nothing in here touches the page or the picture: the watcher is fed race events and answers with what was just earned.
 //
 // A magnet: id, pic (assets/magnets/<pic>.webp), g (group on the door), name, how, pay in $, and
@@ -8,7 +8,7 @@
 //   sum  count this across all races instead of asking n
 //   at, tier, mode   only in this house, this class, this job
 //   hint shown instead of `how` while a secret one is missing
-export const GROUPS = [['shag', 'Shag Nights'], ['nana', 'Nana’s Parlour'], ['nap', 'Nap Time'], ['hotel', 'Hotel Penumbra'], ['smart', 'Smart Home'], ['casino', 'The Lucky Sock'], ['bowl', 'Gutter Galaxy'], ['jet', 'Red-Eye 909'], ['class', 'Classes'], ['drive', 'Driving'], ['mischief', 'Mischief'], ['jobs', 'Other jobs'], ['stuff', 'The cupboard'], ['secret', 'Not telling']];
+export const GROUPS = [['shag', 'Shag Nights'], ['nana', 'Nana’s Parlour'], ['nap', 'Nap Time'], ['hotel', 'Hotel Penumbra'], ['smart', 'Smart Home'], ['casino', 'The Lucky Sock'], ['bowl', 'Gutter Galaxy'], ['jet', 'Red-Eye 909'], ['class', 'Classes'], ['deep', 'Deep clean'], ['drive', 'Driving'], ['mischief', 'Mischief'], ['jobs', 'Other jobs'], ['stuff', 'The cupboard'], ['secret', 'Not telling']];
 const clean = w => w.lapBill === 0 && !w.lapBroke;
 export const MAGNETS = [
   // ---- three to a house
@@ -42,6 +42,13 @@ export const MAGNETS = [
   { id: 'weather', pic: 'storm', g: 'class', tier: 'cyclone', mode: 'race', name: 'Bad Weather', how: 'Win three Cyclonic races in a row.', pay: 400, ev: 'end', n: (w, d) => d.streak.cyclone || 0, of: 3 },
   { id: 'headcount', pic: 'robot', g: 'class', tier: 'robot', mode: 'race', name: 'Headcount', how: 'Win with four different robots.', pay: 600, ev: 'end', n: (w, d) => Object.keys(d.won).filter(id => w.tierOf(id) === 'robot').length, of: 4 },
   { id: 'notforsale', pic: 'planet', g: 'class', tier: 'proto', mode: 'race', name: 'Not for Sale', how: 'Get an A++ or better in four houses with a prototype.', pay: 900, ev: 'end', n: (w, d) => Object.values(d.best.proto || {}).filter(b => b.cls <= 1).length, of: 4 },
+  // ---- only against the best rivals
+  { id: 'deepend', pic: 'bucket', g: 'deep', mode: 'race', name: 'In at the Deep End', how: 'Win a race against Deep clean rivals.', pay: 200, ev: 'end', n: (w, d, R) => deep(R) },
+  { id: 'photo', pic: 'camera', g: 'deep', mode: 'race', name: 'Photo Finish', how: 'Beat Deep clean rivals by less than half a second.', pay: 300, ev: 'end', n: (w, d, R) => deep(R) && R.order[1]?.time - R.time < .5 },
+  { id: 'lights', pic: 'bulb', g: 'deep', mode: 'fuse', name: 'Who Got the Lights', how: 'Win a Blown Fuse against Deep clean rivals.', pay: 300, ev: 'end', n: (w, d, R) => deep(R) },
+  { id: 'extra', pic: 'apple', g: 'deep', mode: 'race', name: 'Extra Credit', how: 'Get more than 1,000 marks out of 1,000, against Deep clean rivals.', pay: 750, ev: 'end', n: (w, d, R) => R.rivals === 'fierce' && R.total > 1000 },
+  { id: 'rung', pic: 'ladder', g: 'deep', mode: 'race', name: 'Every Rung', how: 'Win a race against Deep clean rivals in each of the five classes.', pay: 900, ev: 'end', n: (w, d) => Object.values(d.deep || {}).filter(t => Object.values(t).includes(1)).length, of: 5 },
+  { id: 'keys', pic: 'keys', g: 'deep', mode: 'race', name: 'Trusted With the Keys', how: 'Win a race against Deep clean rivals in all eight houses, in any class.', pay: 1200, ev: 'end', n: (w, d) => new Set(Object.values(d.deep || {}).flatMap(t => Object.keys(t).filter(h => t[h] === 1))).size, of: 8 },
   // ---- how you drive
   { id: 'static', pic: 'wool', g: 'drive', name: 'Static Cling', how: 'Drift for 15 seconds in one race.', pay: 80, ev: 'poll end', n: w => w.stats.drift || 0, of: 15 },
   { id: 'hangtime', pic: 'wings', g: 'drive', name: 'Hang Time', how: 'Stay in the air for 0.7 seconds in one jump.', pay: 100, ev: 'land', n: w => w.air >= .7 },
@@ -79,7 +86,7 @@ export const MAGNETS = [
   { id: 'norush', pic: 'deckchair', g: 'secret', mode: 'race', name: 'No Rush', how: 'You sat on the start line for eight seconds and still came in the top three.', hint: 'What is the hurry?', pay: 250, ev: 'end', n: (w, d, R) => w.still >= 8 && R.place <= 3 },
   { id: 'laundry', pic: 'peg', g: 'secret', name: 'Laundry Day', how: 'You got three socks stuck in one race.', hint: 'Once is an accident.', pay: 100, ev: 'clog', n: w => w.c('clog'), of: 3 },
 ];
-const houses = d => [...new Set(Object.values(d.medals).flatMap(m => Object.keys(m)))], fitted = (d, id) => Object.values(d.ups[id] || {}).reduce((a, b) => a + b, 0);
+const deep = R => R.rivals === 'fierce' && R.place === 1, houses = d => [...new Set(Object.values(d.medals).flatMap(m => Object.keys(m)))], fitted = (d, id) => Object.values(d.ups[id] || {}).reduce((a, b) => a + b, 0);
 export const magnet = id => MAGNETS.find(m => m.id === id);
 // one house may have brought several kinds of the same thing: the last word counts as the thing ("suitcase-red" is a suitcase)
 const kind = id => String(id || '').split(/[-_]/)[0];
